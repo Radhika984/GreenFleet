@@ -1,0 +1,90 @@
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express, { type Express } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import helmet from 'helmet';
+import type { Env } from './config/env.js';
+import { AppError } from './core/errors.js';
+import { errorHandler, notFoundHandler, requestLogger } from './core/http.js';
+import type { Logger } from './core/log.js';
+import { healthRouter, type HealthDeps } from './routes/health.js';
+
+export interface AppDeps {
+  env: Pick<Env, 'NODE_ENV' | 'CLIENT_ORIGIN' | 'STORAGE_LIMIT_MB'>;
+  log: Logger;
+  version: string;
+  startedAt?: number;
+  health?: Partial<HealthDeps>;
+  /** General API limit per IP per minute (docs/data-api.md §8). */
+  apiLimitPerMin?: number;
+}
+
+export function createApp(deps: AppDeps): Express {
+  const { env, log } = deps;
+  const isProd = env.NODE_ENV === 'production';
+  const app = express();
+
+  app.disable('x-powered-by');
+  // One hop when hosted behind the platform's proxy, so rate limits see the client IP.
+  app.set('trust proxy', isProd ? 1 : false);
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+          'default-src': ["'self'"],
+          'connect-src': isProd ? ["'self'", 'wss:'] : ["'self'"],
+          'img-src': ["'self'", 'data:'],
+          'font-src': ["'self'"],
+          'style-src': ["'self'"],
+          'script-src': ["'self'"],
+          'object-src': ["'none'"],
+          'frame-ancestors': ["'none'"],
+          // Only when served over HTTPS (hosted); locally the app runs on plain http.
+          'upgrade-insecure-requests': isProd ? [] : null,
+        },
+      },
+      hsts: isProd,
+    }),
+  );
+  app.use(
+    cors({
+      origin: (origin, cb) => cb(null, !origin || origin === env.CLIENT_ORIGIN),
+      credentials: true,
+    }),
+  );
+  app.use(requestLogger(log));
+  app.use(express.json({ limit: '32kb', strict: true }));
+  app.use(cookieParser());
+
+  app.use(
+    '/api',
+    rateLimit({
+      windowMs: 60_000,
+      limit: deps.apiLimitPerMin ?? 300,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      handler: (_req, _res, next, options) =>
+        next(
+          new AppError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.', undefined, {
+            retryAfterS: Math.ceil(options.windowMs / 1000),
+          }),
+        ),
+    }),
+  );
+
+  app.use(
+    '/api',
+    healthRouter({
+      version: deps.version,
+      limitMb: env.STORAGE_LIMIT_MB,
+      startedAt: deps.startedAt ?? Date.now(),
+      ...deps.health,
+    }),
+  );
+
+  app.use('/api', notFoundHandler);
+  app.use(errorHandler(log));
+  return app;
+}

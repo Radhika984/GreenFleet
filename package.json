@@ -1,0 +1,28 @@
+{
+  "name": "greenfleet",
+  "private": true,
+  "version": "0.1.0",
+  "description": "GreenFleet Optimizer: electric delivery fleet operations",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "workspaces": [
+    "shared",
+    "server"
+  ],
+  "scripts": {
+    "build": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/server",
+    "typecheck": "npm run build -w @greenfleet/shared && npm run typecheck -w @greenfleet/server",
+    "dev": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/server",
+    "start": "npm run start -w @greenfleet/server",
+    "migrate": "npm run build -w @greenfleet/shared && npm run migrate -w @greenfleet/server",
+    "test": "npm run build -w @greenfleet/shared && npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
