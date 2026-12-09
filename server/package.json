@@ -10,17 +10,19 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "migrate": "tsx src/migrate.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "seed": "tsx src/seed/index.ts"
   },
   "dependencies": {
+    "@greenfleet/shared": "0.1.0",
+    "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.1",
     "mongoose": "^9.13.3",
-    "zod": "^4.6.7",
-    "@greenfleet/shared": "0.1.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",

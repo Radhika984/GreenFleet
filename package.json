@@ -17,7 +17,8 @@
     "dev": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/server",
     "start": "npm run start -w @greenfleet/server",
     "migrate": "npm run build -w @greenfleet/shared && npm run migrate -w @greenfleet/server",
-    "test": "npm run build -w @greenfleet/shared && npm run test --workspaces --if-present"
+    "test": "npm run build -w @greenfleet/shared && npm run test --workspaces --if-present",
+    "seed": "npm run build -w @greenfleet/shared && npm run seed -w @greenfleet/server"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

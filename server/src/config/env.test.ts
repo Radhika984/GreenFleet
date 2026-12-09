@@ -36,6 +36,12 @@ describe('env', () => {
     }
   });
 
+  it('validates DISPATCH_PHONE when set', () => {
+    expect(parseEnv({ ...base, DISPATCH_PHONE: '+91 120 400 0000' }).DISPATCH_PHONE).toBe('+91 120 400 0000');
+    expect(parseEnv({ ...base, DISPATCH_PHONE: '' }).DISPATCH_PHONE).toBeUndefined();
+    expect(() => parseEnv({ ...base, DISPATCH_PHONE: 'call me' })).toThrow(EnvError);
+  });
+
   it('rejects an invalid port', () => {
     expect(() => parseEnv({ ...base, PORT: '70000' })).toThrow(EnvError);
   });

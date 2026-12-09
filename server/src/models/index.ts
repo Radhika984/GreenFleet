@@ -5,3 +5,8 @@ import './jobRun.js';
 import './migration.js';
 import './org.js';
 import './user.js';
+import '../modules/chargers/model.js';
+import '../modules/map/model.js';
+import '../modules/telemetry/model.js';
+import '../modules/vans/model.js';
+import '../modules/workorders/model.js';

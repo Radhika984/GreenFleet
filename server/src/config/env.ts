@@ -50,6 +50,11 @@ export const envSchema = z.object({
   MICROSOFT_CLIENT_SECRET: optionalText,
   MICROSOFT_TENANT: z.string().default('common'),
   OAUTH_REDIRECT_BASE: z.url().default('http://localhost:4000'),
+
+  /** Default for the org's dispatch number ("Call dispatch"); editable in Settings › Organisation. */
+  DISPATCH_PHONE: optionalText.pipe(
+    z.string().regex(/^\+?[0-9][0-9 -]{5,18}[0-9]$/, 'must be a phone number like +91 120 400 0000').optional(),
+  ),
 });
 
 export type Env = z.infer<typeof envSchema>;
