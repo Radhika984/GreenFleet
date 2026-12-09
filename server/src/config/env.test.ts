@@ -4,6 +4,8 @@ import { EnvError, describeEnv, parseEnv } from './env.js';
 const base = {
   MONGODB_URI: 'mongodb://user:hunter2@127.0.0.1:27017/greenfleet',
   JWT_SECRET: 'x'.repeat(32),
+  MQTT_SIM_PASS: 'p'.repeat(16),
+  SIM_DEVICE_TOKEN: 'd'.repeat(24),
 };
 
 describe('env', () => {
@@ -13,6 +15,9 @@ describe('env', () => {
     expect(env.STORAGE_LIMIT_MB).toBe(512);
     expect(env.DEMO_MODE).toBe(false);
     expect(env.SIMULATOR_MODE).toBe('separate');
+    expect(env.MQTT_BIND).toBe('127.0.0.1');
+    expect(env.MQTT_SIM_USER).toBe('simulator');
+    expect(env.OPS_AROUND_THE_CLOCK).toBe(true);
     expect(env.OCM_API_KEY).toBeUndefined();
   });
 
@@ -53,5 +58,14 @@ describe('env', () => {
     expect(d.OCM_API_KEY).toBe('set');
     expect(d.GOOGLE_CLIENT_SECRET).toBe('not set');
     expect(JSON.stringify(d)).not.toMatch(/hunter2|ocm-key-123|xxxxxxxx/);
+  });
+  it('requires the MQTT and device credentials (module 2)', () => {
+    const { MQTT_SIM_PASS: _p, ...noPass } = base;
+    expect(() => parseEnv(noPass)).toThrow(/MQTT_SIM_PASS/);
+    expect(() => parseEnv({ ...base, SIM_DEVICE_TOKEN: 'short' })).toThrow(/SIM_DEVICE_TOKEN/);
+    expect(parseEnv({ ...base, OPS_AROUND_THE_CLOCK: 'false' }).OPS_AROUND_THE_CLOCK).toBe(false);
+    const d = describeEnv(parseEnv(base));
+    expect(d.MQTT_SIM_PASS).toBe('set');
+    expect(d.SIM_DEVICE_TOKEN).toBe('set');
   });
 });

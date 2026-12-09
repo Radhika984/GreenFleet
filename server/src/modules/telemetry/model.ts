@@ -39,6 +39,8 @@ const vanDailySchema = new Schema(
     dropsDone: { type: Number, required: true },
     dropsOnTime: { type: Number, required: true },
     maxTempC: { type: Number, default: null },
+    idleMin: { type: Number, default: 0 }, // live days only: idle minutes / on-route minutes give idlePct
+    routeMin: { type: Number, default: 0 },
     soh: { type: Number, required: true },
     seeded: { type: Boolean, default: false },
   },
@@ -94,3 +96,65 @@ const vanEventSchema = new Schema(
 );
 vanEventSchema.index({ v: 1, at: -1 });
 export const VanEvent = model('VanEvent', vanEventSchema, 'vanEvents');
+
+/** Raw 1 Hz telemetry, one document per message, kept 1 hour (TTL on t). */
+const telemetryRawSchema = new Schema(
+  {
+    v: { type: String, required: true },
+    t: { type: Date, required: true },
+    lat: Number,
+    lon: Number,
+    hdg: Number,
+    spd: Number,
+    soc: Number,
+    tp: Number,
+    mt: [Number],
+    kw: Number,
+    volt: Number,
+    odo: Number,
+    ts: Number,
+  },
+  { versionKey: false },
+);
+telemetryRawSchema.index({ v: 1, t: 1 });
+telemetryRawSchema.index({ t: 1 }, { expireAfterSeconds: 3600 });
+export const TelemetryRaw = model('TelemetryRaw', telemetryRawSchema, 'telemetryRaw');
+
+/** Per van per hour (kept, C2). Written with $inc once a minute. */
+const telemetryHourSchema = new Schema(
+  {
+    v: { type: String, required: true },
+    h: { type: Date, required: true },
+    km: { type: Number, default: 0 },
+    kwh: { type: Number, default: 0 }, // battery energy used driving
+    kwhCharged: { type: Number, default: 0 }, // energy at the charger
+    tSum: { type: Number, default: 0 }, // Σ per-minute mean pack °C (avg = tSum / n)
+    n: { type: Number, default: 0 }, // minutes with data
+    tMax: { type: Number, default: null },
+    driveMin: { type: Number, default: 0 },
+    idleMin: { type: Number, default: 0 },
+    stopMin: { type: Number, default: 0 },
+    chargeMin: { type: Number, default: 0 },
+  },
+  { versionKey: false },
+);
+telemetryHourSchema.index({ v: 1, h: 1 }, { unique: true });
+export const TelemetryHour = model('TelemetryHour', telemetryHourSchema, 'telemetryHour');
+
+/** Latest known state per van, snapshotted from the in-memory cache every 60 s. */
+const vanStateSchema = new Schema(
+  {
+    v: { type: String, required: true, unique: true },
+    last: { type: Schema.Types.Mixed, required: true }, // latest telemetry message
+    status: { type: String, required: true, enum: ['moving', 'charging', 'depot', 'watch', 'critical'] },
+    activity: { type: String, required: true },
+    staleSince: { type: Date, default: null },
+    kmToday: { type: Number, default: 0 },
+    kwhPerKm14d: { type: Number, required: true },
+    plugged: { type: Schema.Types.Mixed, default: null },
+    ocv: { type: Schema.Types.Mixed, default: null }, // rest-sample OCV fit sums (voltage sag)
+    updatedAt: { type: Date, required: true },
+  },
+  { versionKey: false },
+);
+export const VanState = model('VanState', vanStateSchema, 'vanState');

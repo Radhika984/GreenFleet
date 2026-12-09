@@ -28,4 +28,19 @@ describe('cited factors', () => {
     expect(factors.solarRebate.value).toBe(0.2);
     expect(factors.tariffBase.status).toBe('verified');
   });
+
+  it('at the seeded 0.138 kWh/km an EV emits less CO₂ per km than diesel, by what the cited factors give', () => {
+    // Hand-computed from the cited values:
+    // diesel = (2.68 + 0.62409) ÷ 22 = 0.150186 kg/km
+    // EV     = 0.138 ÷ 0.90 ÷ (1 − 0.1763) × 0.675 = 0.125653 kg/km
+    // saving = 0.024533 kg/km (16.34 % of diesel)
+    expect(factors.baselineEnergyUse.value).toBe(0.138);
+    const diesel = dieselKgPerKm();
+    const ev = gridKgForKwh(factors.baselineEnergyUse.value);
+    expect(diesel).toBeCloseTo(0.150186, 6);
+    expect(ev).toBeCloseTo(0.125653, 6);
+    expect(ev).toBeLessThan(diesel);
+    expect(diesel - ev).toBeCloseTo(0.024533, 6);
+    expect(((diesel - ev) / diesel) * 100).toBeCloseTo(16.34, 2);
+  });
 });

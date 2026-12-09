@@ -1,0 +1,136 @@
+import type { Server as HttpServer } from 'node:http';
+import { rng, type Pipeline } from '@greenfleet/shared';
+import { Bus } from './core/bus.js';
+import type { Clock } from './core/clock.js';
+import type { Logger } from './core/log.js';
+import { startTelemetryRetention } from './jobs/telemetryRetention.js';
+import { MapLayer } from './modules/map/model.js';
+import { Operations } from './modules/ops/operations.js';
+import { Planner, type Place } from './modules/ops/planner.js';
+import { loadRoadGraph, type RoadGraph } from './modules/routing/graph.js';
+import { Ingest, STALE_MS } from './modules/telemetry/ingest.js';
+import { startBroker, type Broker } from './mqtt/broker.js';
+import { startRealtime, type Realtime } from './realtime/io.js';
+import { Org } from './models/org.js';
+
+/**
+ * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
+ * operations → socket.io, plus the in-process simulator in hosted mode.
+ */
+
+export interface RuntimeOptions {
+  http: HttpServer;
+  log: Logger;
+  clock: Clock;
+  mqtt: { bind: string; port: number; user: string; pass: string };
+  jwtSecret: string;
+  deviceToken: string;
+  clientOrigin: string;
+  aroundTheClock: boolean;
+  /** Start the simulator in this process (hosted mode, tests). */
+  simulator?: { mongoUri: string; serverUrl: string; seed?: string; phoneDelayMs?: () => number } | null;
+  seed?: string;
+}
+
+export interface Runtime {
+  bus: Bus;
+  broker: Broker;
+  ingest: Ingest;
+  ops: Operations;
+  realtime: Realtime;
+  graph: RoadGraph;
+  planner: Planner;
+  pipeline(): Pipeline;
+  stop(): Promise<void>;
+}
+
+export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
+  const t0 = performance.now();
+  const graph = await loadRoadGraph();
+  const labels = await MapLayer.findOne({ zoom: 0, layer: 'labels' }, { labels: 1 }).lean();
+  const places: Place[] = (labels?.labels ?? [])
+    .filter((l) => l.kind === 'place' && l.text && typeof l.x === 'number' && typeof l.y === 'number')
+    .map((l) => ({ text: l.text!, x: l.x!, y: l.y! }));
+  const r = rng(o.seed ?? `ops:${Date.now()}`);
+  const rand = () => r.next();
+  const planner = new Planner(graph, places, rand);
+  o.log.info('road graph loaded', { nodes: graph.size, edges: graph.edges.length, places: places.length, anchors: planner.anchorPlaces.length, ms: Math.round(performance.now() - t0) });
+
+  const org = await Org.findOne({}, { 'depot.nodeId': 1 }).lean();
+  if (!org?.depot?.nodeId || !graph.has(org.depot.nodeId)) throw new Error('depot node missing from the road graph (run the seed)');
+
+  const bus = new Bus((event, err) => o.log.error('bus listener failed', { event, err }));
+  let simState: 'online' | 'offline' = 'offline';
+  bus.on('simStatus', (s) => {
+    simState = s.state;
+  });
+
+  const broker = await startBroker({ bind: o.mqtt.bind, port: o.mqtt.port, simUser: o.mqtt.user, simPass: o.mqtt.pass, log: o.log, bus });
+  const ingest = new Ingest({ bus, log: o.log, clock: o.clock, depot: graph.xyOf(org.depot.nodeId) });
+  await ingest.start();
+  const stopRetention = startTelemetryRetention({ clock: o.clock, log: o.log });
+  const realtime = startRealtime({
+    http: o.http, bus, ingest, log: o.log, clock: o.clock, jwtSecret: o.jwtSecret, deviceToken: o.deviceToken, clientOrigin: o.clientOrigin,
+  });
+  const ops = new Operations({ bus, sink: broker, ingest, graph, planner, log: o.log, clock: o.clock, rand, aroundTheClock: o.aroundTheClock });
+  await ops.start();
+
+  let sim: { stop(): Promise<void> } | null = null;
+  if (o.simulator) {
+    const { startSimulator } = await import('@greenfleet/simulator');
+    sim = await startSimulator({
+      mqttUrl: `mqtt://127.0.0.1:${broker.port}`,
+      mqttUser: o.mqtt.user,
+      mqttPass: o.mqtt.pass,
+      serverUrl: o.simulator.serverUrl,
+      deviceToken: o.deviceToken,
+      mongoUri: o.simulator.mongoUri,
+      log: o.log,
+      ...(o.simulator.seed ? { seed: o.simulator.seed } : {}),
+      ...(o.simulator.phoneDelayMs ? { phoneDelayMs: o.simulator.phoneDelayMs } : {}),
+    });
+    o.log.info('simulator started in process');
+  }
+
+  // Messages per second over a 10 s window, for the status line.
+  let lastReceived = 0;
+  let rate = 0;
+  const rateTimer = setInterval(() => {
+    const now = ingest.getStats().received;
+    rate = (now - lastReceived) / 10;
+    lastReceived = now;
+  }, 10_000);
+  rateTimer.unref();
+
+  const pipeline = (): Pipeline => {
+    const now = o.clock.now().getTime();
+    let last = 0;
+    let reporting = 0;
+    for (const v of ingest.vans.values()) {
+      last = Math.max(last, v.recvAt);
+      if (now - v.recvAt <= STALE_MS) reporting++;
+    }
+    const b = broker.stats();
+    return {
+      broker: true,
+      simulator: simState,
+      vansReporting: reporting,
+      messagesPerS: Math.round(rate * 10) / 10,
+      invalid: Object.values(b.invalid).reduce((a, n) => a + n, 0),
+      lastMessageAt: last ? new Date(last).toISOString() : null,
+    };
+  };
+
+  return {
+    bus, broker, ingest, ops, realtime, graph, planner, pipeline,
+    async stop() {
+      clearInterval(rateTimer);
+      stopRetention();
+      if (sim) await sim.stop();
+      await ops.stop();
+      await ingest.stop();
+      await broker.close();
+      await realtime.stop();
+    },
+  };
+}

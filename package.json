@@ -9,16 +9,18 @@
   },
   "workspaces": [
     "shared",
+    "simulator",
     "server"
   ],
   "scripts": {
-    "build": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/server",
-    "typecheck": "npm run build -w @greenfleet/shared && npm run typecheck -w @greenfleet/server",
-    "dev": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/server",
+    "build": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run build -w @greenfleet/server",
+    "typecheck": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run typecheck -w @greenfleet/server && npm run typecheck -w @greenfleet/simulator",
+    "dev": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run dev -w @greenfleet/server",
     "start": "npm run start -w @greenfleet/server",
     "migrate": "npm run build -w @greenfleet/shared && npm run migrate -w @greenfleet/server",
-    "test": "npm run build -w @greenfleet/shared && npm run test --workspaces --if-present",
-    "seed": "npm run build -w @greenfleet/shared && npm run seed -w @greenfleet/server"
+    "test": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run test --workspaces --if-present",
+    "seed": "npm run build -w @greenfleet/shared && npm run seed -w @greenfleet/server",
+    "dev:sim": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/simulator"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

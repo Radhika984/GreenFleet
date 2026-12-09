@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { createApp } from './app.js';
 import { EnvError, describeEnv, loadDotEnv, parseEnv } from './config/env.js';
 import { systemClock } from './core/clock.js';
@@ -8,9 +8,10 @@ import { connectMongo, disconnectMongo, syncAllIndexes } from './db/mongo.js';
 import { startStorageGuard } from './jobs/storageGuard.js';
 import { migrations } from './migrations/index.js';
 import './models/index.js';
+import { startRuntime, type Runtime } from './runtime.js';
 import { VERSION } from './version.js';
 
-/** Start order (architecture §4): env → db → migrations/indexes → jobs → http. */
+/** Start order (architecture §4): env → db → migrations/indexes → jobs → http → live pipeline. */
 async function main(): Promise<void> {
   const log = createLogger();
   let env;
@@ -35,8 +36,26 @@ async function main(): Promise<void> {
 
   const stopGuard = startStorageGuard({ limitMb: env.STORAGE_LIMIT_MB, log, clock: systemClock });
 
-  const app = createApp({ env, log, version: VERSION });
-  const server: Server = app.listen(env.PORT, () => log.info('listening', { port: env.PORT }));
+  let runtime: Runtime | null = null;
+  const app = createApp({ env, log, version: VERSION, health: { pipeline: () => runtime?.pipeline() ?? null } });
+  const server: Server = createServer(app);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(env.PORT, () => resolve());
+  });
+  log.info('listening', { port: env.PORT });
+
+  runtime = await startRuntime({
+    http: server,
+    log,
+    clock: systemClock,
+    mqtt: { bind: env.MQTT_BIND, port: env.MQTT_PORT, user: env.MQTT_SIM_USER, pass: env.MQTT_SIM_PASS },
+    jwtSecret: env.JWT_SECRET,
+    deviceToken: env.SIM_DEVICE_TOKEN,
+    clientOrigin: env.CLIENT_ORIGIN,
+    aroundTheClock: env.OPS_AROUND_THE_CLOCK,
+    simulator: env.SIMULATOR_MODE === 'inprocess' ? { mongoUri: env.MONGODB_URI, serverUrl: `http://127.0.0.1:${env.PORT}` } : null,
+  });
 
   let stopping = false;
   const shutdown = (signal: string) => {
@@ -44,10 +63,13 @@ async function main(): Promise<void> {
     stopping = true;
     log.info('shutting down', { signal });
     stopGuard();
-    server.close(() => {
-      void disconnectMongo().finally(() => process.exit(0));
-    });
     setTimeout(() => process.exit(1), 10_000).unref();
+    // runtime.stop() flushes telemetry and closes socket.io, which also closes the HTTP server.
+    void (runtime?.stop() ?? Promise.resolve())
+      .catch((err: unknown) => log.error('shutdown error', { err }))
+      .finally(() => {
+        void disconnectMongo().finally(() => process.exit(0));
+      });
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));

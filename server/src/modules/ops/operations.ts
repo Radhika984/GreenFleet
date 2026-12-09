@@ -1,0 +1,502 @@
+import { randomUUID } from 'node:crypto';
+import { localDay, localHourOf, project, type Cmd, type Leg, type VanEventMsg } from '@greenfleet/shared';
+import type { Types } from 'mongoose';
+import type { Bus } from '../../core/bus.js';
+import type { Clock } from '../../core/clock.js';
+import type { Logger } from '../../core/log.js';
+import { Org } from '../../models/org.js';
+import { Bay } from '../chargers/model.js';
+import type { RoadGraph } from '../routing/graph.js';
+import type { Ingest } from '../telemetry/ingest.js';
+import { VanState } from '../telemetry/model.js';
+import { Van } from '../vans/model.js';
+import { DayPlan, Route } from './model.js';
+import type { Planner } from './planner.js';
+
+/**
+ * Fleet operations (EXT-SIM-03): the server is the dispatcher of the simulated world.
+ * It sends each van its start state, its delivery trips, the way back to the depot and
+ * a depot bay; the simulator only drives what it is told. Later modules take over parts
+ * of this through hooks: M5 (low charge, reroutes, approvals) and M8 (the charging plan).
+ *
+ * Simulation assumptions (OPS constants), flagged in the report:
+ * - around-the-clock operation (one shift plan after another) so the demo works at any hour;
+ *   with it off, new plans start only between 08:00 and 20:00 local;
+ * - a van charges at the depot when it ends a plan below 55 %, otherwise it reloads (10 min)
+ *   and starts the next plan;
+ * - a 10 % reserve on arrival back at the depot.
+ */
+
+export const OPS = {
+  shiftStartHour: 8,
+  shiftEndHour: 20,
+  chargeBelowPct: 55,
+  reservePct: 10,
+  reloadMin: 10,
+  tickMs: 5000,
+  stateFreshMs: 60 * 60_000,
+} as const;
+
+/** Start-of-demo charge levels from the design (Command and Fleet screens). Others: 35–90 %. */
+export const DESIGN_START: Record<string, { soc: number; at: 'road' | 'bay' | 'depot' }> = {
+  'EV-07': { soc: 31, at: 'road' },
+  'EV-12': { soc: 14, at: 'road' },
+  'EV-03': { soc: 58, at: 'road' },
+  'EV-02': { soc: 72, at: 'road' },
+  'EV-05': { soc: 64, at: 'road' },
+  'EV-11': { soc: 81, at: 'road' },
+  'EV-14': { soc: 55, at: 'road' },
+  'EV-21': { soc: 49, at: 'road' },
+  'EV-16': { soc: 22, at: 'bay' },
+  'EV-09': { soc: 46, at: 'bay' },
+  'EV-24': { soc: 67, at: 'bay' },
+  'EV-18': { soc: 100, at: 'depot' },
+  'EV-27': { soc: 100, at: 'depot' },
+  'EV-30': { soc: 100, at: 'depot' },
+};
+
+type Phase = 'unknown' | 'trip' | 'to_depot' | 'waiting_bay' | 'charging' | 'reloading' | 'parked';
+
+interface OpsVan {
+  code: string;
+  id: Types.ObjectId;
+  driver: boolean;
+  capacityKwh: number;
+  phase: Phase;
+  routeId: string | null;
+  routeKwhStart: number;
+  bayN: number | null;
+  readyAt: number;
+  /** When the van was last initialised: its position is known from the first telemetry after this. */
+  initAt: number;
+  chain: Promise<void>;
+}
+
+export interface CmdSink {
+  publishCmd(van: string, cmd: Cmd): Promise<void>;
+}
+
+export interface OperationsDeps {
+  bus: Bus;
+  sink: CmdSink;
+  ingest: Ingest;
+  graph: RoadGraph;
+  planner: Planner;
+  log: Logger;
+  clock: Clock;
+  rand: () => number;
+  aroundTheClock: boolean;
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+export class Operations {
+  readonly vans = new Map<string, OpsVan>();
+  private orgId!: Types.ObjectId;
+  private depotNode!: number;
+  private depot!: { x: number; y: number };
+  private targetPct = 100;
+  private timer: NodeJS.Timeout | null = null;
+  private readonly off: (() => void)[] = [];
+  private simOnline = false;
+  private initialising: Promise<void> | null = null;
+
+  constructor(private readonly d: OperationsDeps) {}
+
+  async start(): Promise<void> {
+    const org = await Org.findOne().lean();
+    if (!org?.depot?.nodeId) throw new Error('operations: org or depot node missing (run the seed)');
+    this.orgId = org._id;
+    this.depotNode = org.depot.nodeId;
+    this.depot = this.d.graph.xyOf(this.depotNode);
+    this.targetPct = org.chargingPolicy?.targetPct ?? 100;
+    for (const v of await Van.find().sort({ code: 1 }).lean()) this.track(v);
+    this.off.push(this.d.bus.on('simStatus', (s) => this.onSimStatus(s.state)));
+    this.off.push(this.d.bus.on('vanEvent', (e) => this.serial(e.id, () => this.onEvent(e))));
+    this.off.push(this.d.bus.on('simChargers', (c) => this.mirrorBays(c.bays)));
+    this.timer = setInterval(() => void this.tick(), OPS.tickMs);
+    this.timer.unref();
+  }
+
+  async stop(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    for (const f of this.off) f();
+    await Promise.all([...this.vans.values()].map((v) => v.chain));
+  }
+
+  private track(v: { _id: Types.ObjectId; code: string; driverId?: unknown; capacityKwh: number }): OpsVan {
+    const ov: OpsVan = {
+      code: v.code, id: v._id, driver: !!v.driverId, capacityKwh: v.capacityKwh, phase: 'unknown', routeId: null,
+      routeKwhStart: 0, bayN: null, readyAt: 0, initAt: 0, chain: Promise.resolve(),
+    };
+    this.vans.set(v.code, ov);
+    return ov;
+  }
+
+  /** Runs one van's work strictly in order (events, ticks and inits never interleave). */
+  private serial(code: string, fn: () => Promise<void>): Promise<void> {
+    const v = this.vans.get(code);
+    if (!v) return Promise.resolve();
+    v.chain = v.chain.then(fn).catch((err: unknown) => this.d.log.error('operations error', { van: code, err }));
+    return v.chain;
+  }
+
+  private cmd<T extends Cmd['type']>(code: string, type: T, data: Extract<Cmd, { type: T }>['data']): Promise<void> {
+    return this.d.sink.publishCmd(code, { v: 1, cmdId: randomUUID().slice(0, 18), type, data } as Cmd);
+  }
+
+  private shiftAllowed(): boolean {
+    if (this.d.aroundTheClock) return true;
+    const h = localHourOf(this.d.clock.now());
+    return h >= OPS.shiftStartHour && h < OPS.shiftEndHour;
+  }
+
+  // ---- simulator lifecycle -----------------------------------------------------------------
+
+  private onSimStatus(state: 'online' | 'offline'): void {
+    const was = this.simOnline;
+    this.simOnline = state === 'online';
+    if (state === 'online' && !was) {
+      this.d.log.info('simulator online: initialising the fleet', { vans: this.vans.size });
+      this.initialising = this.initFleet().finally(() => (this.initialising = null));
+    }
+    if (state === 'offline' && was) this.d.log.warn('simulator offline');
+  }
+
+  /** Sends every van its start state (last known, or the design's start of day) and its first job. */
+  async initFleet(): Promise<void> {
+    await Bay.updateMany({ orgId: this.orgId, state: { $ne: 'fault' } }, { $set: { state: 'free', vanId: null, sessionId: null } });
+    await Route.updateMany({ active: true }, { $set: { active: false, endedAt: this.d.clock.now() }, $unset: { geom: '', nodeIds: '' } });
+    const states = new Map((await VanState.find().lean()).map((s) => [s.v, s]));
+    const vans = await Van.find().sort({ code: 1 }).lean();
+    const now = this.d.clock.now().getTime();
+    for (const v of vans) {
+      const ov = this.vans.get(v.code) ?? this.track(v);
+      const st = states.get(v.code);
+      const last = st && now - st.updatedAt.getTime() < OPS.stateFreshMs ? (st.last as { lat: number; lon: number; hdg: number; soc: number; odo: number }) : null;
+      let x: number, y: number, hdg = 0, soc: number;
+      const odo = last?.odo ?? v.odoKmAtSeed;
+      if (last) {
+        [x, y] = project(last.lat, last.lon);
+        hdg = last.hdg;
+        soc = last.soc;
+      } else {
+        const ds = DESIGN_START[v.code];
+        const atRoad = ds ? ds.at === 'road' : !!v.driverId;
+        soc = ds?.soc ?? Math.round(35 + this.d.rand() * 55);
+        if (atRoad && v.driverId) {
+          const node = this.d.planner.randomNodeIn(this.d.planner.pickAnchor());
+          ({ x, y } = this.d.graph.xyOf(node));
+          hdg = Math.floor(this.d.rand() * 360);
+        } else {
+          ({ x, y } = this.depot);
+        }
+      }
+      await this.serial(v.code, async () => {
+        ov.phase = 'unknown';
+        ov.routeId = null;
+        ov.bayN = null;
+        ov.initAt = this.d.clock.now().getTime();
+        await this.cmd(v.code, 'init', {
+          x: round1(x), y: round1(y), hdg, soc, odo, kwhPerKm: this.d.ingest.kwhPerKmOf(v.code), capacityKwh: v.capacityKwh, driver: !!v.driverId,
+        });
+      });
+    }
+    // The tick gives each van its next job once its first telemetry after init has arrived.
+  }
+
+  /**
+   * EXT-SIM-05: a van added in Fleet (M7) joins the running simulation at the depot, fully
+   * charged (assumption: new vans are delivered charged), without a restart.
+   */
+  async addVan(code: string): Promise<void> {
+    const v = await Van.findOne({ code }).lean();
+    if (!v) throw new Error(`unknown van ${code}`);
+    const ov = this.vans.get(code) ?? this.track(v);
+    ov.driver = !!v.driverId;
+    await this.serial(code, async () => {
+      ov.phase = 'unknown';
+      ov.routeId = null;
+      ov.bayN = null;
+      ov.initAt = this.d.clock.now().getTime();
+      await this.cmd(code, 'add_van', {
+        x: round1(this.depot.x), y: round1(this.depot.y), hdg: 0, soc: 100, odo: v.odoKmAtSeed,
+        kwhPerKm: this.d.ingest.kwhPerKmOf(code), capacityKwh: v.capacityKwh, driver: ov.driver,
+      });
+    });
+  }
+
+  // ---- decisions ---------------------------------------------------------------------------
+
+  private live(code: string) {
+    return this.d.ingest.vans.get(code) ?? null;
+  }
+
+  private atDepot(code: string, pos?: { x: number; y: number }): boolean {
+    const p = pos ?? this.live(code);
+    return !!p && Math.hypot(p.x - this.depot.x, p.y - this.depot.y) <= 150;
+  }
+
+  /** Chooses a van's next job from where it is. */
+  private async decide(ov: OpsVan): Promise<void> {
+    const live = this.live(ov.code);
+    if (!live || live.last.t < ov.initAt) {
+      ov.phase = 'unknown';
+      return; // the tick retries once telemetry from the initialised van arrives
+    }
+    const soc = live.last.soc;
+    if (this.atDepot(ov.code)) {
+      if (!ov.driver) {
+        if (soc < this.targetPct - 5) return this.requestBay(ov);
+        return this.park(ov);
+      }
+      if (soc < OPS.chargeBelowPct) return this.requestBay(ov);
+      if (!this.shiftAllowed()) return this.park(ov);
+      return this.startNextTrip(ov);
+    }
+    if (!ov.driver) return this.sendToDepot(ov, 'depot');
+    return this.startNextTrip(ov);
+  }
+
+  private async park(ov: OpsVan): Promise<void> {
+    ov.phase = 'parked';
+    await this.cmd(ov.code, 'park', {});
+  }
+
+  /** The van's active plan, or a new one when it has none (and shifts are running). */
+  private async activePlan(ov: OpsVan, startNodeId: number, anchorNear?: { x: number; y: number }) {
+    const plan = await DayPlan.findOne({ v: ov.code, state: 'active' }).sort({ 'shift.start': -1 });
+    if (plan && plan.drops.some((dr) => dr.status === 'pending')) return plan;
+    if (plan) {
+      plan.state = 'done';
+      plan.set('shift.end', this.d.clock.now());
+      await plan.save();
+    }
+    if (!this.shiftAllowed()) return null;
+    const now = this.d.clock.now();
+    const anchor = anchorNear ? this.d.planner.pickAnchor(anchorNear) : undefined;
+    const drops = this.d.planner.plan({ startNodeId, startAt: now, ...(anchor ? { anchor } : {}) });
+    const d = localDay(now);
+    const seq = (await DayPlan.countDocuments({ v: ov.code, d })) + 1;
+    const created = await DayPlan.create({ v: ov.code, d, seq, shift: { start: now, end: null }, drops, state: 'active' });
+    await this.syncDrops(ov.code);
+    return created;
+  }
+
+  /** Energy (kWh) to drive a length at the van's measured rate. */
+  private kwhFor(code: string, lengthM: number): number {
+    return (lengthM / 1000) * (this.live(code)?.kwhPerKm14d ?? this.d.ingest.kwhPerKmOf(code));
+  }
+
+  private async startNextTrip(ov: OpsVan): Promise<void> {
+    const live = this.live(ov.code)!;
+    const start = this.d.graph.nearest(live.x, live.y);
+    if (!start) return this.d.log.warn('van off the road graph', { van: ov.code });
+    const atDepot = this.atDepot(ov.code);
+    const plan = await this.activePlan(ov, start.osmId, atDepot ? undefined : live);
+    if (!plan) return atDepot ? this.park(ov) : this.sendToDepot(ov, 'depot');
+    const pending = plan.drops.filter((dr) => dr.status === 'pending');
+    const trip = pending[0]!.trip;
+    const drops = pending.filter((dr) => dr.trip === trip);
+
+    const legs: Leg[] = [];
+    let prev = start.osmId;
+    let lengthM = 0;
+    let durationS = 0;
+    for (const dr of drops) {
+      const p = this.d.graph.shortestPath(prev, dr.nodeId);
+      if (!p) continue;
+      legs.push({ kind: 'drop', dropN: dr.n, points: p.points.map(([x, y]) => [round1(x), round1(y)]), speeds: p.speeds, dwellS: this.d.planner.dwellS(dr.parcels) });
+      lengthM += p.lengthM;
+      durationS += p.durationS / 0.775 + this.d.planner.dwellS(dr.parcels);
+      prev = dr.nodeId;
+    }
+    // Enough charge for this trip and the way back, with the reserve? (M5 replaces this with the low-charge rule.)
+    const back = this.d.graph.shortestPath(prev, this.depotNode);
+    const needKwh = this.kwhFor(ov.code, lengthM + (back?.lengthM ?? 0));
+    const haveKwh = ((live.last.soc - OPS.reservePct) / 100) * ov.capacityKwh;
+    if (needKwh > haveKwh || legs.length === 0) {
+      if (atDepot) return this.requestBay(ov);
+      return this.sendToDepot(ov, 'charge');
+    }
+    const fromPlace = atDepot ? 'Depot' : (this.d.planner.placeOf(live.x, live.y) ?? 'On the road');
+    const toPlace = drops[drops.length - 1]!.place ?? 'Drops';
+    await this.sendRoute(ov, { purpose: 'drops', legs, lengthM, durationS, from: fromPlace, to: toPlace, drops: drops.map((dr) => dr.n), trip, planId: plan._id });
+    ov.phase = 'trip';
+  }
+
+  private async sendToDepot(ov: OpsVan, purpose: 'depot' | 'charge'): Promise<void> {
+    const live = this.live(ov.code)!;
+    const start = this.d.graph.nearest(live.x, live.y);
+    const p = start ? this.d.graph.shortestPath(start.osmId, this.depotNode) : null;
+    if (!p) return this.d.log.warn('no route to the depot', { van: ov.code });
+    const leg: Leg = { kind: 'depot', points: p.points.map(([x, y]) => [round1(x), round1(y)]), speeds: p.speeds, dwellS: 0 };
+    await this.sendRoute(ov, {
+      purpose, legs: [leg], lengthM: p.lengthM, durationS: p.durationS / 0.775,
+      from: this.d.planner.placeOf(live.x, live.y) ?? 'On the road', to: 'Depot', drops: [], trip: null, planId: null,
+    });
+    ov.phase = 'to_depot';
+  }
+
+  private async sendRoute(
+    ov: OpsVan,
+    r: { purpose: 'drops' | 'depot' | 'charge'; legs: Leg[]; lengthM: number; durationS: number; from: string; to: string; drops: number[]; trip: number | null; planId: Types.ObjectId | null },
+  ): Promise<void> {
+    const live = this.live(ov.code)!;
+    const now = this.d.clock.now();
+    await this.releaseBay(ov);
+    await Route.updateMany({ v: ov.code, active: true }, { $set: { active: false, endedAt: now }, $unset: { geom: '', nodeIds: '' } });
+    const routeId = `R-${ov.code}-${now.getTime().toString(36)}`;
+    await Route.create({
+      v: ov.code, routeId, purpose: r.purpose, planId: r.planId, trip: r.trip, from: r.from, to: r.to, drops: r.drops,
+      geom: r.legs.flatMap((l, i) => (i === 0 ? l.points : l.points.slice(1))), lengthM: Math.round(r.lengthM),
+      startedAt: now, etaAt: new Date(now.getTime() + r.durationS * 1000), createdBy: 'operations', active: true,
+      startOdo: live.last.odo,
+    });
+    ov.routeId = routeId;
+    ov.routeKwhStart = live.kwhCounter;
+    await this.cmd(ov.code, 'route', { routeId, purpose: r.purpose, legs: r.legs });
+  }
+
+  /** Assigns the lowest free working bay and starts charging, or waits for one. */
+  private async requestBay(ov: OpsVan): Promise<void> {
+    const bay = await Bay.findOneAndUpdate(
+      { orgId: this.orgId, state: 'free' },
+      { $set: { state: 'charging', vanId: ov.id } },
+      { sort: { n: 1 }, returnDocument: 'after' },
+    ).lean();
+    if (!bay) {
+      ov.phase = 'waiting_bay';
+      return;
+    }
+    ov.bayN = bay.n;
+    ov.phase = 'charging';
+    await this.cmd(ov.code, 'charge', { where: 'bay', bayN: bay.n, powerKw: bay.powerKw, targetPct: this.targetPct });
+  }
+
+  private async releaseBay(ov: OpsVan): Promise<void> {
+    if (ov.bayN === null) return;
+    await Bay.updateOne({ orgId: this.orgId, n: ov.bayN, vanId: ov.id }, { $set: { state: 'free', vanId: null, sessionId: null } });
+    ov.bayN = null;
+  }
+
+  // ---- events --------------------------------------------------------------------------------
+
+  private async onEvent(e: VanEventMsg): Promise<void> {
+    const ov = this.vans.get(e.id);
+    if (!ov) return;
+    const now = this.d.clock.now();
+    switch (e.type) {
+      case 'drop_delivered': {
+        const n = e.data.dropN;
+        if (typeof n !== 'number') return;
+        const route = await Route.findOne({ routeId: String(e.data.routeId) }, { planId: 1 }).lean();
+        if (!route?.planId) return;
+        await DayPlan.updateOne(
+          { _id: route.planId, drops: { $elemMatch: { n, status: 'pending' } } },
+          { $set: { 'drops.$.status': 'delivered', 'drops.$.deliveredAt': now } },
+        );
+        await this.syncDrops(ov.code);
+        return;
+      }
+      case 'plan_complete': {
+        if (String(e.data.routeId) !== ov.routeId) return; // a superseded route
+        await this.finishRoute(ov);
+        const purpose = e.data.purpose;
+        if (purpose === 'depot' || purpose === 'charge') {
+          ov.phase = 'parked';
+          const soc = this.live(ov.code)?.last.soc ?? 0;
+          if (purpose === 'charge' || soc < OPS.chargeBelowPct || (!ov.driver && soc < this.targetPct - 5)) return this.requestBay(ov);
+          if (!ov.driver || !this.shiftAllowed()) return this.park(ov);
+          ov.phase = 'reloading';
+          ov.readyAt = now.getTime() + OPS.reloadMin * 60_000;
+          return;
+        }
+        return this.startNextTrip(ov);
+      }
+      case 'charge_complete': {
+        if (ov.bayN !== null) await Bay.updateOne({ orgId: this.orgId, n: ov.bayN, vanId: ov.id }, { $set: { state: 'complete' } });
+        if (!ov.driver || !this.shiftAllowed()) {
+          ov.phase = 'parked';
+          return;
+        }
+        ov.phase = 'reloading';
+        ov.readyAt = now.getTime();
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private async finishRoute(ov: OpsVan): Promise<void> {
+    if (!ov.routeId) return;
+    const live = this.live(ov.code);
+    await Route.updateOne(
+      { routeId: ov.routeId },
+      {
+        $set: { active: false, endedAt: this.d.clock.now(), endOdo: live?.last.odo ?? null, kwh: live ? Math.round((live.kwhCounter - ov.routeKwhStart) * 1000) / 1000 : 0 },
+        $unset: { geom: '', nodeIds: '' },
+      },
+    );
+    ov.routeId = null;
+  }
+
+  /** Today's drop totals for the van (all of today's plans) → live daily totals. */
+  private async syncDrops(code: string): Promise<void> {
+    const plans = await DayPlan.find({ v: code, d: localDay(this.d.clock.now()) }, { drops: 1 }).lean();
+    let total = 0;
+    let done = 0;
+    let onTime = 0;
+    for (const p of plans)
+      for (const dr of p.drops) {
+        total++;
+        if (dr.status === 'delivered') {
+          done++;
+          if (dr.deliveredAt && dr.deliveredAt <= dr.due) onTime++;
+        }
+      }
+    this.d.ingest.setDrops(code, { total, done, onTime });
+  }
+
+  /** Mirrors bay hardware from the simulator: a fault takes the bay out, a repair frees it. */
+  private async mirrorBays(bays: { n: number; hw: 'ok' | 'fault' }[]): Promise<void> {
+    for (const b of bays) {
+      if (b.hw === 'fault') {
+        const res = await Bay.findOneAndUpdate(
+          { orgId: this.orgId, n: b.n, state: { $ne: 'fault' } },
+          { $set: { state: 'fault', fault: 'Charger fault (simulated hardware)' } },
+        ).lean();
+        // A van charging there is moved to another bay.
+        const ov = res?.vanId ? [...this.vans.values()].find((v) => v.id.equals(res.vanId!)) : undefined;
+        if (ov) {
+          ov.bayN = null;
+          void this.serial(ov.code, () => this.requestBay(ov));
+        }
+      } else {
+        await Bay.updateOne({ orgId: this.orgId, n: b.n, state: 'fault' }, { $set: { state: 'free', fault: null, vanId: null } });
+      }
+    }
+  }
+
+  // ---- periodic ------------------------------------------------------------------------------
+
+  private async tick(): Promise<void> {
+    if (!this.simOnline || this.initialising) return;
+    const now = this.d.clock.now().getTime();
+    for (const ov of this.vans.values()) {
+      if (ov.phase === 'unknown') void this.serial(ov.code, () => this.decide(ov));
+      else if (ov.phase === 'waiting_bay') void this.serial(ov.code, () => this.requestBay(ov));
+      else if (ov.phase === 'reloading' && now >= ov.readyAt) void this.serial(ov.code, () => this.startNextTrip(ov));
+      else if (ov.phase === 'parked' && ov.driver && this.shiftAllowed() && this.atDepot(ov.code)) {
+        const soc = this.live(ov.code)?.last.soc ?? 0;
+        void this.serial(ov.code, () => (soc >= OPS.chargeBelowPct ? this.startNextTrip(ov) : this.requestBay(ov)));
+      }
+    }
+  }
+
+  /** For status and tests. */
+  phases(): Record<string, Phase> {
+    return Object.fromEntries([...this.vans.values()].map((v) => [v.code, v.phase]));
+  }
+}

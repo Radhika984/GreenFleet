@@ -85,7 +85,9 @@ describe('storage guard (G1)', () => {
     await seed();
     const used = await getUsageMb();
     const log = createMemoryLogger();
-    const r = await runStorageGuard({ limitMb: used / 0.85, log, clock });
+    // At 85 % (1e-9 above, against float rounding): the guard sees the same measured size (a second dbStats reading can drift
+    // upwards while WiredTiger settles, which would make this boundary test flaky).
+    const r = await runStorageGuard({ limitMb: (used / 0.85) * (1 + 1e-9), log, clock, measureMb: async () => used });
     expect(r.status).toBe('ok');
     expect(r.deletedBuckets).toBe(0);
     expect(await col('telemetryMin').countDocuments()).toBe(1000);

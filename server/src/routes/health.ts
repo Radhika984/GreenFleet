@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { Health } from '@greenfleet/shared';
+import type { Health, Pipeline } from '@greenfleet/shared';
 import { isDbConnected, getUsageMb } from '../db/mongo.js';
 
 export interface HealthDeps {
@@ -9,6 +9,8 @@ export interface HealthDeps {
   measureMb?: () => Promise<number>;
   isConnected?: () => boolean;
   cacheMs?: number;
+  /** Telemetry pipeline status, once the runtime is up. */
+  pipeline?: () => Pipeline | null;
 }
 
 /** GET /api/health. Public. Database size is cached for 60 s (dbStats is not free). */
@@ -41,6 +43,8 @@ export function healthRouter(deps: HealthDeps): Router {
         pct: sizeMb === null ? null : Math.round((sizeMb / deps.limitMb) * 1000) / 10,
       },
     };
+    const pipeline = deps.pipeline?.();
+    if (pipeline) body.pipeline = pipeline;
     res.status(isUp ? 200 : 503).set('Cache-Control', 'no-store').json(body);
   });
   return router;

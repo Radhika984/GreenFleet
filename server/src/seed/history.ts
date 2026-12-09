@@ -1,5 +1,6 @@
 import { dieselKgPerKm, factors, gridKgForKwh } from '@greenfleet/shared';
-import { rng, type Rng } from './random.js';
+import { IST_OFFSET_MS, localDay, localMidnight, rng, type Rng } from '@greenfleet/shared';
+export { IST_OFFSET_MS, localDay, localMidnight };
 import { DAY_MS, SERVICE_INTERVAL_DAYS, type VanProfile } from './profiles.js';
 
 /**
@@ -14,7 +15,6 @@ import { DAY_MS, SERVICE_INTERVAL_DAYS, type VanProfile } from './profiles.js';
  * Climate normals and habit ranges are seed assumptions.
  */
 
-export const IST_OFFSET_MS = 5.5 * 3_600_000; // Asia/Kolkata, no DST
 export const SHIFT_HOURS = { start: 8, end: 20 } as const; // local, end exclusive
 export const SLIM_DAYS = 30;
 export const TYRE_ROTATION_KM = 10_000;
@@ -32,14 +32,6 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
-/** Local (IST) calendar date key of an instant. */
-export function localDay(at: Date): string {
-  return new Date(at.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
-}
-/** UTC instant of local midnight for a date key. */
-export function localMidnight(day: string): Date {
-  return new Date(Date.parse(`${day}T00:00:00Z`) - IST_OFFSET_MS);
-}
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 export interface VanDailyRow {

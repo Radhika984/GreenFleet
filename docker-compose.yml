@@ -1,5 +1,6 @@
-# Local stack. Copy .env.example to .env first (JWT_SECRET is required).
-# The simulator service is added in backend module ②; the client build in Phase 8.
+# Local stack. Copy .env.example to .env first (JWT_SECRET, MQTT_SIM_PASS and
+# SIM_DEVICE_TOKEN are required). The client build is added in Phase 8.
+# MQTT stays on Compose's private network: port 1883 is not published to the host.
 name: greenfleet
 
 services:
@@ -32,11 +33,35 @@ services:
     environment:
       MONGODB_URI: mongodb://mongo:27017/greenfleet?replicaSet=rs0
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (see .env.example)}
+      MQTT_SIM_PASS: ${MQTT_SIM_PASS:?Set MQTT_SIM_PASS in .env (see .env.example)}
+      SIM_DEVICE_TOKEN: ${SIM_DEVICE_TOKEN:?Set SIM_DEVICE_TOKEN in .env (see .env.example)}
+      # The simulator container reaches the broker over the private network.
+      MQTT_BIND: 0.0.0.0
+      SIMULATOR_MODE: separate
     ports:
       - "4000:4000"
     depends_on:
       mongo:
         condition: service_healthy
+    restart: unless-stopped
+
+  simulator:
+    build: .
+    command: ["node", "simulator/dist/main.js"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/greenfleet?replicaSet=rs0
+      MQTT_HOST: server
+      SIM_SERVER_URL: http://server:4000
+      MQTT_SIM_PASS: ${MQTT_SIM_PASS:?Set MQTT_SIM_PASS in .env (see .env.example)}
+      SIM_DEVICE_TOKEN: ${SIM_DEVICE_TOKEN:?Set SIM_DEVICE_TOKEN in .env (see .env.example)}
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      disable: true
     restart: unless-stopped
 
 volumes:

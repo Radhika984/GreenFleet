@@ -1,0 +1,28 @@
+{
+  "name": "@greenfleet/simulator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@greenfleet/shared": "0.1.0",
+    "mongoose": "^9.13.3",
+    "mqtt": "^5.17.0",
+    "socket.io-client": "^4.8.4",
+    "zod": "^4.6.7"
+  }
+}

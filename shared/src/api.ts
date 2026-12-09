@@ -30,7 +30,18 @@ export const errorBodySchema = z.object({
 });
 export type ErrorBody = z.infer<typeof errorBodySchema>;
 
-/** GET /api/health. mqtt and simulator are added when module ② exists. */
+/** Live telemetry pipeline (module ②): broker, simulator and ingest counters. */
+export const pipelineSchema = z.object({
+  broker: z.boolean(),
+  simulator: z.enum(['online', 'offline']),
+  vansReporting: z.number(), // vans with telemetry in the last 3 min
+  messagesPerS: z.number(),
+  invalid: z.number(), // dropped invalid or oversized payloads since start
+  lastMessageAt: z.string().nullable(),
+});
+export type Pipeline = z.infer<typeof pipelineSchema>;
+
+/** GET /api/health. */
 export const healthSchema = z.object({
   ok: z.boolean(),
   version: z.string(),
@@ -41,5 +52,6 @@ export const healthSchema = z.object({
     limitMb: z.number(),
     pct: z.number().nullable(),
   }),
+  pipeline: pipelineSchema.optional(),
 });
 export type Health = z.infer<typeof healthSchema>;

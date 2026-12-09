@@ -1,4 +1,4 @@
-import { rng } from './random.js';
+import { rng } from '@greenfleet/shared';
 import { roster } from './fleetData.js';
 
 /**
