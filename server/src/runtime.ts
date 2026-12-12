@@ -8,10 +8,13 @@ import { MapLayer } from './modules/map/model.js';
 import { Operations } from './modules/ops/operations.js';
 import { Planner, type Place } from './modules/ops/planner.js';
 import { loadRoadGraph, type RoadGraph } from './modules/routing/graph.js';
-import { Ingest, STALE_MS } from './modules/telemetry/ingest.js';
+import { Ingest } from './modules/telemetry/ingest.js';
 import { startBroker, type Broker } from './mqtt/broker.js';
 import { startRealtime, type Realtime } from './realtime/io.js';
 import { Org } from './models/org.js';
+import { Baselines } from './modules/anomaly/baselines.js';
+import { Detector } from './modules/anomaly/detector.js';
+import { RuleStore } from './modules/rules/store.js';
 
 /**
  * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
@@ -38,6 +41,9 @@ export interface Runtime {
   ingest: Ingest;
   ops: Operations;
   realtime: Realtime;
+  rules: RuleStore;
+  baselines: Baselines;
+  detector: Detector;
   graph: RoadGraph;
   planner: Planner;
   pipeline(): Pipeline;
@@ -65,9 +71,21 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     simState = s.state;
   });
 
+  const rules = new RuleStore(o.log);
+  await rules.start();
+  const baselines = new Baselines(o.log, o.clock);
+  const b = await baselines.load();
+  o.log.info('anomaly baselines', { ...b, entries: baselines.size() });
+
   const broker = await startBroker({ bind: o.mqtt.bind, port: o.mqtt.port, simUser: o.mqtt.user, simPass: o.mqtt.pass, log: o.log, bus });
-  const ingest = new Ingest({ bus, log: o.log, clock: o.clock, depot: graph.xyOf(org.depot.nodeId) });
+  const ingest = new Ingest({
+    bus, log: o.log, clock: o.clock, depot: graph.xyOf(org.depot.nodeId),
+    staleMs: () => (rules.get('telemetry_delay').params.min ?? 3) * 60_000,
+  });
   await ingest.start();
+  // After the ingest: it scores each sample once the ingest has applied it.
+  const detector = new Detector({ bus, ingest, baselines, rules, log: o.log, clock: o.clock });
+  detector.start();
   const stopRetention = startTelemetryRetention({ clock: o.clock, log: o.log });
   const realtime = startRealtime({
     http: o.http, bus, ingest, log: o.log, clock: o.clock, jwtSecret: o.jwtSecret, deviceToken: o.deviceToken, clientOrigin: o.clientOrigin,
@@ -108,7 +126,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     let reporting = 0;
     for (const v of ingest.vans.values()) {
       last = Math.max(last, v.recvAt);
-      if (now - v.recvAt <= STALE_MS) reporting++;
+      if (now - v.recvAt <= ingest.staleMs()) reporting++;
     }
     const b = broker.stats();
     return {
@@ -122,13 +140,15 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   };
 
   return {
-    bus, broker, ingest, ops, realtime, graph, planner, pipeline,
+    bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector,
     async stop() {
       clearInterval(rateTimer);
       stopRetention();
       if (sim) await sim.stop();
       await ops.stop();
       await ingest.stop();
+      await detector.stop();
+      rules.stop();
       await broker.close();
       await realtime.stop();
     },

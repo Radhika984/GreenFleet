@@ -8,6 +8,7 @@ import { Bay } from '../modules/chargers/model.js';
 import { Van } from '../modules/vans/model.js';
 import { Workshop } from '../modules/workorders/model.js';
 import { DEMO_DRIVER_VAN, DISPATCHER, emailFor } from './fleetData.js';
+import { ensureDefaultRules } from '../modules/rules/model.js';
 import { vanProfiles } from './profiles.js';
 
 /**
@@ -62,6 +63,7 @@ export async function seedFleet(input: FleetSeedInput): Promise<FleetSeedResult>
   );
   if (!org) throw new Error('org upsert failed');
   const orgId = org._id;
+  await ensureDefaultRules(orgId);
   if (input.dispatchPhone && !org.dispatchPhone) {
     await Org.updateOne({ _id: orgId, dispatchPhone: null }, { $set: { dispatchPhone: input.dispatchPhone } });
   }

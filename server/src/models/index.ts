@@ -8,6 +8,7 @@ import './user.js';
 import '../modules/chargers/model.js';
 import '../modules/map/model.js';
 import '../modules/ops/model.js';
+import '../modules/rules/model.js';
 import '../modules/telemetry/model.js';
 import '../modules/vans/model.js';
 import '../modules/workorders/model.js';

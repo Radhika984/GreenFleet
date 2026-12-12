@@ -44,6 +44,22 @@ export interface Simulator {
   stop(): Promise<void>;
 }
 
+/**
+ * Next 1 Hz tick against the absolute start time. If the process was paused (a suspended
+ * laptop, a stalled event loop) and is more than 2 ticks behind, the missed ticks are skipped
+ * and the schedule re-anchored, not replayed back to back: replaying ~1,000 ticks in a few
+ * milliseconds published messages whose timestamps barely moved while the vans' state
+ * advanced 1,000 s, which the forecast read as a steep fleet-wide rise (M3 run 7).
+ */
+export function nextTick(start: number, k: number, nowMs: number, tickMs: number): { k: number; delayMs: number; skipped: number } {
+  const due = start + (k + 1) * tickMs;
+  if (nowMs - due > 2 * tickMs) {
+    const nk = Math.floor((nowMs - start) / tickMs) + 1;
+    return { k: nk, delayMs: Math.max(0, start + nk * tickMs - nowMs), skipped: nk - (k + 1) };
+  }
+  return { k: k + 1, delayMs: Math.max(0, due - nowMs), skipped: 0 };
+}
+
 export async function startSimulator(opts: SimulatorOptions): Promise<Simulator> {
   const now = opts.now ?? (() => Date.now());
   const r = rng(opts.seed ?? `sim:${now()}`);
@@ -165,11 +181,13 @@ export async function startSimulator(opts: SimulatorOptions): Promise<Simulator>
   let stopped = false;
   const schedule = () => {
     if (stopped) return;
-    k++;
+    const next = nextTick(start, k, Date.now(), tickMs);
+    if (next.skipped > 0) opts.log.warn('simulator fell behind: missed ticks skipped, not replayed', { skipped: next.skipped });
+    k = next.k;
     timer = setTimeout(() => {
       tickOnce();
       schedule();
-    }, Math.max(0, start + k * tickMs - Date.now()));
+    }, next.delayMs);
   };
   const tickOnce = () => {
     const t = now();

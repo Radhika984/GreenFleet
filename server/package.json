@@ -11,7 +11,8 @@
     "start": "node dist/index.js",
     "migrate": "tsx src/migrate.ts",
     "test": "vitest run",
-    "seed": "tsx src/seed/index.ts"
+    "seed": "tsx src/seed/index.ts",
+    "sweep": "tsx test/sweep/sweep.ts"
   },
   "dependencies": {
     "@greenfleet/shared": "0.1.0",

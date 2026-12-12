@@ -46,7 +46,7 @@ describe('module ① seed (fixtures)', () => {
     expect(await RoadEdge.countDocuments()).toBe(24);
     expect(await MapLayer.countDocuments({ layer: 'labels' })).toBe(4);
     const labels = (await MapLayer.findOne({ zoom: 0, layer: 'labels' }).lean())!.labels;
-    expect(labels.map((l) => l.text).sort()).toEqual(['Hindon', 'Sahibabad']);
+    expect(labels.map((l) => `${l.text}:${l.source}`).sort()).toEqual(['Hindon:osm', 'Indirapuram:wikidata', 'Sahibabad:osm']);
 
     const org = (await Org.findOne().lean())!;
     expect(org).toMatchObject({ name: 'GreenFleet demo', timeZone: 'Asia/Kolkata', autopilot: { enabled: true } });
@@ -87,6 +87,16 @@ describe('module ① seed (fixtures)', () => {
     // A real (live) minute bucket must survive a re-seed.
     const real = await TelemetryMin.findOne({ v: 'EV-03' }).lean();
     await TelemetryMin.updateOne({ _id: real!._id }, { $set: { seeded: false, n: 7 } });
+    // Live daily, fleet-daily and health rows on seeded days: a re-seed must not collide
+    // with them (it did: E11000 on vanDaily after the module ② live runs) or replace them.
+    const day = (await VanDaily.findOne({ v: 'EV-03' }).sort({ d: -1 }).lean())!;
+    await VanDaily.deleteOne({ _id: day._id });
+    const { _id: _drop, ...rest } = day;
+    await VanDaily.create({ ...rest, km: 12.5, seeded: false });
+    const fday = (await FleetDaily.findOne().sort({ d: -1 }).lean())!;
+    await FleetDaily.updateOne({ _id: fday._id }, { $set: { seeded: false } });
+    const health = (await HealthMonthly.findOne({ v: 'EV-03' }).sort({ m: -1 }).lean())!;
+    await HealthMonthly.updateOne({ _id: health._id }, { $set: { seeded: false } });
 
     const again = await runSeed(opts());
     expect(again.history).toEqual(first.history);
@@ -100,5 +110,9 @@ describe('module ① seed (fixtures)', () => {
     expect((await Org.findOne().lean())!.autopilot!.enabled).toBe(false);
     expect((await TelemetryMin.findById(real!._id).lean())!.n).toBe(7);
     expect(await TelemetryMin.countDocuments()).toBe(first.history.minuteBuckets);
+    const liveDay = (await VanDaily.findOne({ v: 'EV-03', d: day.d }).lean())!;
+    expect(liveDay).toMatchObject({ km: 12.5, seeded: false });
+    expect(await FleetDaily.countDocuments({ d: fday.d, seeded: false })).toBe(1);
+    expect(await HealthMonthly.countDocuments({ v: 'EV-03', m: health.m, seeded: false })).toBe(1);
   }, 300_000);
 });

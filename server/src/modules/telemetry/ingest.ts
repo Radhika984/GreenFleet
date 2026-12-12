@@ -1,10 +1,9 @@
 import {
-  SOLAR_WINDOW,
   dieselKgPerKm,
   factors,
   gridKgForKwh,
+  inSolarWindow,
   localDay,
-  localHourOf,
   project,
   rangeKm,
   type Telemetry,
@@ -13,7 +12,7 @@ import {
 import type { Bus } from '../../core/bus.js';
 import type { Clock } from '../../core/clock.js';
 import type { Logger } from '../../core/log.js';
-import { FleetDaily, HealthMonthly, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanState } from './model.js';
+import { FleetDaily, HealthMonthly, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanEvent, VanState } from './model.js';
 
 /**
  * Telemetry ingest (EXT-SIM-02, FR-01, docs/data-api.md §2.3 and §7).
@@ -33,6 +32,7 @@ export const DEPOT_RADIUS_M = 150;
 export const DEFAULT_KWH_PER_KM = 0.138; // before 14 days of data exist (data-api §7)
 const MAX_GAP_S = 5; // longer gaps between messages count no energy (lost samples)
 const MAX_KM_STEP = 2; // a larger odometer jump between messages is ignored
+const OCV_MARGIN_PCT = 2; // the OCV fit is used up to 2·sd + 2 % SoC beyond its mean
 
 /** Scaled integer encodings of the per-minute arrays (int32). */
 export const SCALE = { lat: 1e5, lon: 1e5, soc: 10, tAvg: 10, tMax: 10, mod: 10, kw: 10, volt: 10, spd: 10, km: 1000, kwh: 1000 } as const;
@@ -88,11 +88,19 @@ export class OcvFit {
     this.sxx += soc * soc;
     this.sxy += soc * volt;
   }
-  /** Expected OCV at soc, or null until the fit has ≥ 60 rest samples spread over ≥ 5 % SoC. */
+  /**
+   * Expected OCV at soc, or null until the fit has ≥ 60 rest samples spread over ≥ 5 % SoC,
+   * and only near the SoC range it was fitted on: mean ± (2·sd + 2) %. Extrapolating far
+   * outside it tilts with the 0.1 V rounding of the voltage: a fit at 66 ± 2.2 % read 0.33 V
+   * high at 36 % and raised two false voltage-sag alarms in the M3 re-run (EV-08).
+   */
   at(soc: number): number | null {
     if (this.n < 60) return null;
     const den = this.n * this.sxx - this.sx * this.sx;
-    if (den / (this.n * this.n) < 4) return null; // SoC variance < 4 (sd < 2 %): no slope yet
+    const variance = den / (this.n * this.n);
+    if (variance < 4) return null; // SoC variance < 4 (sd < 2 %): no slope yet
+    const mean = this.sx / this.n;
+    if (Math.abs(soc - mean) > 2 * Math.sqrt(variance) + OCV_MARGIN_PCT) return null;
     const b = (this.n * this.sxy - this.sx * this.sy) / den;
     const a = (this.sy - b * this.sx) / this.n;
     return a + b * soc;
@@ -115,8 +123,14 @@ export interface VanLive {
   recvAt: number;
   plugged: { where: string; bayN: number | null; chargerId: string | null } | null;
   idle: boolean;
+  /** Telemetry time the current idle spell started (idle_start), or null. */
+  idleSince: number | null;
   queued: boolean;
   atDrop: boolean;
+  /** The van's BMS reports a thermal derate (bms_derate … bms_derate_end). */
+  derating: boolean;
+  /** Latest voltage sag (V), null until the van's OCV fit exists. */
+  sag: number | null;
   kwhPerKm14d: number;
   capacityKwh: number;
   /** Cumulative kWh driven since the server started (trip energy = difference). */
@@ -134,6 +148,10 @@ export interface IngestOptions {
   /** Open-incident severity per van (M5). */
   attention?: (code: string) => 'critical' | 'watch' | null;
   capacityKwh?: number;
+  /** "Telemetry delayed" threshold (Alert rules); default 3 min. */
+  staleMs?: () => number;
+  /** false: raw 1 Hz rows are not buffered for writing (the offline false-alarm sweep). */
+  keepRaw?: boolean;
 }
 
 const emptyDay = (d: string): DayTotals => ({
@@ -149,7 +167,7 @@ export class Ingest {
   private soh = new Map<string, number>();
   private timers: NodeJS.Timeout[] = [];
   private flushing = Promise.resolve();
-  private stats = { received: 0, rawWritten: 0, rawFailed: 0, minutesWritten: 0 };
+  private stats = { received: 0, ignored: 0, rawWritten: 0, rawFailed: 0, minutesWritten: 0 };
   private readonly unsubscribe: (() => void)[] = [];
 
   constructor(private readonly o: IngestOptions) {}
@@ -167,6 +185,7 @@ export class Ingest {
       const live = this.newLive(last);
       live.plugged = (s.plugged as VanLive['plugged']) ?? null;
       live.ocv = OcvFit.from((s as { ocv?: unknown }).ocv);
+      live.derating = (s as { derating?: boolean }).derating === true;
       live.recvAt = last.t;
       this.vans.set(s.v, live);
     }
@@ -218,7 +237,7 @@ export class Ingest {
   private newLive(t: Telemetry): VanLive {
     const [x, y] = project(t.lat, t.lon);
     return {
-      code: t.id, last: t, x, y, recvAt: this.o.clock.now().getTime(), plugged: null, idle: false, queued: false, atDrop: false,
+      code: t.id, last: t, x, y, recvAt: this.o.clock.now().getTime(), plugged: null, idle: false, idleSince: null, queued: false, atDrop: false, derating: false, sag: null,
       kwhPerKm14d: this.kwhPerKm.get(t.id) ?? DEFAULT_KWH_PER_KM,
       capacityKwh: this.o.capacityKwh ?? factors.batteryCapacity.value,
       kwhCounter: 0, ocv: new OcvFit(), min: null, day: emptyDay(localDay(t.t)),
@@ -234,7 +253,10 @@ export class Ingest {
       this.vans.set(t.id, live);
     }
     const prev = live.last;
-    if (!isNew && t.t <= prev.t) return; // duplicate or out of order
+    if (!isNew && t.t <= prev.t) {
+      this.stats.ignored++; // duplicate or out of order
+      return;
+    }
     // Energy and distance since the previous message (simulated seconds = wall seconds × ts).
     const gapS = isNew ? 0 : (t.t - prev.t) / 1000;
     const dtS = gapS > MAX_GAP_S ? 0 : gapS * t.ts;
@@ -254,6 +276,7 @@ export class Ingest {
     if (Math.abs(t.kw) < 0.3 && t.spd < 0.5) live.ocv.add(t.soc, t.volt);
     const ocv = live.ocv.at(t.soc);
     const sag = ocv === null ? null : Math.max(0, ocv - t.volt);
+    live.sag = sag;
 
     // Day rollover (org-local).
     const d = localDay(t.t);
@@ -265,8 +288,7 @@ export class Ingest {
     day.km += km;
     day.kwhDriven += kwh;
     day.kwhCharged += kwhCh;
-    const h = localHourOf(t.t);
-    if (h >= SOLAR_WINDOW.startHour && h < SOLAR_WINDOW.endHour) day.kwhSolar += kwhCh;
+    if (inSolarWindow(t.t)) day.kwhSolar += kwhCh;
     day.maxTempC = Math.max(day.maxTempC ?? -Infinity, t.tp);
 
     // Per-minute accumulator.
@@ -300,7 +322,7 @@ export class Ingest {
     else if (t.spd > 2) m.drive++;
     else if (live.idle) m.idle++;
 
-    this.raw.push({
+    if (this.o.keepRaw !== false) this.raw.push({
       v: t.id, t: new Date(t.t), lat: t.lat, lon: t.lon, hdg: t.hdg, spd: t.spd, soc: t.soc, tp: t.tp, mt: t.mt, kw: t.kw,
       volt: t.volt, odo: t.odo, ts: t.ts,
     });
@@ -327,9 +349,11 @@ export class Ingest {
         break;
       case 'idle_start':
         live.idle = true;
+        live.idleSince = e.t;
         break;
       case 'idle_end':
         live.idle = false;
+        live.idleSince = null;
         break;
       case 'arrived':
         live.atDrop = e.data.kind === 'drop';
@@ -338,7 +362,26 @@ export class Ingest {
       case 'plan_complete':
         live.atDrop = false;
         live.idle = false;
+        live.idleSince = null;
         break;
+      // BMS thermal protection: one timeline event per derate episode.
+      case 'bms_derate': {
+        live.derating = true;
+        const doc = { v: e.id, type: 'bms_derate' as const, at: new Date(e.t), seeded: false, data: { ...e.data, endAt: null } };
+        this.queue(async () => void (await VanEvent.create(doc)));
+        break;
+      }
+      case 'bms_derate_end': {
+        live.derating = false;
+        const end = e.data;
+        this.queue(async () => {
+          const open = await VanEvent.findOne({ v: e.id, type: 'bms_derate', 'data.endAt': null }).sort({ at: -1 });
+          if (!open) return;
+          const durationS = Math.round((e.t - open.at.getTime()) / 1000);
+          await VanEvent.updateOne({ _id: open._id }, { $set: { 'data.endAt': new Date(e.t), 'data.durationS': durationS, 'data.peakC': end.peakC ?? null, 'data.minLimitPct': end.minLimitPct ?? null, 'data.endC': end.moduleC ?? null } });
+        });
+        break;
+      }
     }
   }
 
@@ -353,8 +396,12 @@ export class Ingest {
 
   // ---- derived live state -------------------------------------------------------------
 
+  staleMs(): number {
+    return this.o.staleMs?.() ?? STALE_MS;
+  }
+
   isStale(live: VanLive, now = this.o.clock.now().getTime()): boolean {
-    return now - live.recvAt > STALE_MS;
+    return now - live.recvAt > this.staleMs();
   }
 
   atDepot(live: VanLive): boolean {
@@ -439,10 +486,11 @@ export class Ingest {
   }
 
   /**
-   * Writes finished minutes (and, when `all`, the current ones) into the hour buckets, the
-   * hour aggregates, today's per-van totals and today's fleet totals.
+   * Takes the finished minutes (and, when `all`, the current ones) and emits each as a
+   * 'minute' event (the anomaly baselines learn from it). flushMinutes writes what it returns;
+   * the offline false-alarm sweep calls it directly, with no database.
    */
-  async flushMinutes(all: boolean): Promise<void> {
+  takeMinutes(all: boolean): { code: string; m: MinuteAcc }[] {
     const now = this.o.clock.now().getTime();
     for (const live of this.vans.values()) {
       // A minute is finished once its end is 5 s in the past (late messages of a stalled van).
@@ -453,6 +501,20 @@ export class Ingest {
     }
     const minutes = this.pendingMinutes;
     this.pendingMinutes = [];
+    for (const { code, m } of minutes) {
+      this.o.bus.emit('minute', {
+        v: code, start: m.start, tp: m.tSum / m.n, kw: m.kwSum / m.n, sag: m.sagN > 0 ? m.sagSum / m.sagN : null, spd: m.spdSum / m.n,
+      });
+    }
+    return minutes;
+  }
+
+  /**
+   * Writes finished minutes (and, when `all`, the current ones) into the hour buckets, the
+   * hour aggregates, today's per-van totals and today's fleet totals.
+   */
+  async flushMinutes(all: boolean): Promise<void> {
+    const minutes = this.takeMinutes(all);
     const days = this.pendingDays;
     this.pendingDays = [];
     if (minutes.length === 0 && days.length === 0) return;
@@ -569,7 +631,7 @@ export class Ingest {
           $set: {
             last: l.last, status: this.status(l), activity: this.activity(l),
             staleSince: this.isStale(l) ? new Date(l.recvAt) : null, kmToday: r2(l.day.km), kwhPerKm14d: l.kwhPerKm14d,
-            plugged: l.plugged, ocv: l.ocv.toJSON(), updatedAt: now,
+            plugged: l.plugged, ocv: l.ocv.toJSON(), derating: l.derating, updatedAt: now,
           },
         },
         upsert: true,

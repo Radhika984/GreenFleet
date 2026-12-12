@@ -26,13 +26,32 @@ export const SIM = {
   thermalPerKwC: 1.1,
   thermalTauS: 480,
   /**
-   * Injected cooling fault: heat source in °C/min on the faulty module; neighbours 0.8×,
-   * other modules 0.6× (the whole pack warms, the faulty module most). Normal cooling
-   * still pulls each module towards its target with the thermal time constant.
+   * Injected cooling fault: a heat source in °C/min on the faulty module,
+   * neighbours 0.8×, other modules 0.6×, and the cooling stops working: the faulty module
+   * gets no cooling and its neighbours half, so the temperature keeps rising until the
+   * fault is cleared. Other modules keep normal cooling. After clearing, cooling returns.
+   * DEMO ASSUMPTION: 10 °C/min, chosen so a driving van alarms within
+   * 60 s for the interview demo with margin (6 °C/min measured 62 s; 8 °C/min 55–61 s,
+   * depending on the van). It sets how severe the simulated fault is, not how it is
+   * detected; detection is unchanged. The BMS protection below still caps it at 65 °C.
    */
-  faultRampCPerMin: 3,
+  faultRampCPerMin: 10,
   faultNeighbourShare: 0.8,
   faultOtherShare: 0.6,
+  faultCoolingFaulty: 0,
+  faultCoolingNeighbour: 0.5,
+  /**
+   * BMS thermal protection. SIMULATOR ASSUMPTION. When the hottest module
+   * reaches 60 °C the BMS derates: the power limit falls linearly from 100 % at 60 °C to a
+   * limp-home 30 % at 65 °C, capping the van's speed (so its drive power) and the charging
+   * power. The BMS cutting current to the hot module is modelled as the fault's heat input
+   * falling linearly to zero between 60 and 65 °C, so the faulty module levels off at or just
+   * under 65 °C instead of climbing without limit. The derate ends below 58 °C (2 °C hysteresis).
+   */
+  bmsDerateStartC: 60,
+  bmsCutoffC: 65,
+  bmsDerateEndC: 58,
+  bmsLimpFraction: 0.3,
   /** Acceleration (km/h per second) and a per-leg traffic factor range. */
   accelKphPerS: 6,
   trafficMin: 0.55,

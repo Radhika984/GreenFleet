@@ -14,6 +14,7 @@ import { generateHistory } from './history.js';
 import { buildLayers, type LayerDoc } from './layers.js';
 import { fetchOverpass, OSM_LICENCE, OVERPASS_QUERIES, type OsmWay, type OverpassLayer, type OverpassResponse } from './overpass.js';
 import { vanProfiles } from './profiles.js';
+import { WIKIDATA_LICENCE, WIKIDATA_PLACES } from './wikidata.js';
 
 export const MAX_DEPOT_SNAP_M = 100;
 export const MIN_SCC_PCT = 95;
@@ -46,6 +47,23 @@ interface Inserter {
 
 async function insertChunks(model: Inserter, docs: object[], size = 5000) {
   for (let i = 0; i < docs.length; i += size) await model.insertMany(docs.slice(i, i + size), { ordered: false, lean: true });
+}
+
+interface Upserter {
+  bulkWrite(ops: object[], opts: { ordered: boolean }): Promise<unknown>;
+}
+
+/**
+ * Seeded rows never overwrite or collide with real (live) ones: each is inserted only if no
+ * row with the same unique key exists. A re-seed after live runs keeps the live days.
+ */
+async function insertMissing(model: Upserter, docs: Record<string, unknown>[], keys: string[], size = 2000) {
+  for (let i = 0; i < docs.length; i += size) {
+    await model.bulkWrite(
+      docs.slice(i, i + size).map((d) => ({ updateOne: { filter: Object.fromEntries(keys.map((k) => [k, d[k]])), update: { $setOnInsert: d }, upsert: true } })),
+      { ordered: false },
+    );
+  }
 }
 
 async function osmLayer(layer: OverpassLayer, opts: SeedOptions): Promise<OverpassResponse> {
@@ -82,6 +100,7 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   const layers: LayerDoc[] = buildLayers({
     roads: osm.roads!.elements, landuse: osm.landuse!.elements, parks: osm.parks!.elements,
     water: osm.water!.elements, places: osm.places!.elements, buildings: osm.buildings!.elements,
+    extraPlaces: WIKIDATA_PLACES,
   });
   await MapLayer.deleteMany({});
   await insertChunks(MapLayer, layers, 20);
@@ -106,6 +125,9 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
     ocmPois.map(fromOcm),
     osm.chargers!.elements.map(fromOsm).filter((c): c is ChargerInput => c !== null),
   );
+  const wikidataUsed = WIKIDATA_PLACES.filter((w) =>
+    (layers.find((l) => l.zoom === 0 && l.layer === 'labels')?.labels ?? []).some((l) => l.source === 'wikidata' && l.text === w.text));
+  log.info('seed labels from Wikidata', { labels: wikidataUsed.map((w) => w.text) });
   const placeLabels = (layers.find((l) => l.zoom === 0 && l.layer === 'labels')?.labels ?? []).filter((l) => l.kind === 'place');
   await seedChargers(fleet.orgId, merged.chargers, graph, placeLabels);
   const bySource = merged.chargers.reduce<Record<string, number>>((acc, c) => ({ ...acc, [c.source]: (acc[c.source] ?? 0) + 1 }), {});
@@ -118,17 +140,12 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   await HealthMonthly.deleteMany({ seeded: true });
   await VanEvent.deleteMany({ seeded: true });
   await TelemetryMin.deleteMany({ seeded: true });
-  await insertChunks(VanDaily, history.vanDaily);
-  await insertChunks(FleetDaily, history.fleetDaily);
-  await insertChunks(HealthMonthly, history.health);
+  // Never overwrite or collide with a real (live) row: daily, fleet-daily, health and minute rows.
+  await insertMissing(VanDaily, history.vanDaily as unknown as Record<string, unknown>[], ['v', 'd']);
+  await insertMissing(FleetDaily, history.fleetDaily as unknown as Record<string, unknown>[], ['d']);
+  await insertMissing(HealthMonthly, history.health as unknown as Record<string, unknown>[], ['v', 'm']);
   await insertChunks(VanEvent, history.events);
-  // Never overwrite a real (live) bucket with a seeded one.
-  for (let i = 0; i < history.minutes.length; i += 2000) {
-    await TelemetryMin.bulkWrite(
-      history.minutes.slice(i, i + 2000).map((b) => ({ updateOne: { filter: { v: b.v, h: b.h }, update: { $setOnInsert: b }, upsert: true } })),
-      { ordered: false },
-    );
-  }
+  await insertMissing(TelemetryMin, history.minutes as unknown as Record<string, unknown>[], ['v', 'h']);
   await Van.bulkWrite(
     history.vanUpdates.map((u) => ({
       updateOne: { filter: { code: u.code, seeded: true }, update: { $set: { odoKmAtSeed: u.odoKmAtSeed, service: u.service } } },
@@ -156,6 +173,11 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
       licence: 'Open Charge Map data: Creative Commons Attribution 4.0 (CC BY 4.0) unless a data provider states otherwise; see https://openchargemap.org/site/about/terms',
     },
     chargers: { ...merged.stats, bySource, dedupeMetres: 50, rule: 'OCM record preferred within 50 m; never invented' },
+    wikidata: {
+      licence: WIKIDATA_LICENCE,
+      rule: 'Only for a design place label that OSM does not map as a place; OSM always wins. Label source: wikidata.',
+      usedFor: wikidataUsed.map((w) => ({ label: w.text, item: `https://www.wikidata.org/wiki/${w.qid}`, property: 'P625 coordinate location', lat: w.lat, lon: w.lon, revision: w.revision, retrievedAt: w.retrievedAt })),
+    },
   };
   if (!opts.osm) await writeFile(join(opts.dataDir, 'sources.json'), JSON.stringify(sources, null, 2) + '\n');
 

@@ -34,6 +34,9 @@ export const telemetrySchema = z.strictObject({
   volt: z.number().min(0).max(1000),
   odo: z.number().min(0),
   ts: z.number().min(1).max(60), // time scale (1, or 30 for an injected incident van)
+  // Ambient air °C from the van's outside sensor: sets the hot-day heat
+  // guard. Optional: without it the guard and forecast target stay at their fixed 45 / 50 °C.
+  amb: z.number().min(-30).max(60).optional(),
 });
 export type Telemetry = z.infer<typeof telemetrySchema>;
 
@@ -48,6 +51,8 @@ export const EVENT_TYPES = [
   'idle_start',
   'idle_end',
   'fault_cleared',
+  'bms_derate', // BMS thermal protection started (hottest module ≥ 60 °C)
+  'bms_derate_end', // ended (hottest module < 58 °C)
 ] as const;
 export const eventSchema = z.strictObject({
   v: z.literal(1),

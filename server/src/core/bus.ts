@@ -8,6 +8,24 @@ export interface BusEvents {
   simChargers: [SimChargers];
   simStatus: [SimStatus];
   driverAck: [{ pushId: string; device: string; vanCode: string; at: Date }];
+  /** One finished minute of a van (ingest → baselines). */
+  minute: [{ v: string; start: number; tp: number; kw: number; sag: number | null; spd: number }];
+  /** Anomaly or rule detection opened / cleared (module ③ → incidents in module ⑤). */
+  detection: [Detection];
+  detectionCleared: [{ kind: DetectionKind; v: string; at: number; reason: string }];
+}
+
+/** pack_hot: pack at the absolute guard with z below the rule's z, "High pack temperature", warning. */
+export type DetectionKind = 'battery_heat' | 'pack_hot' | 'discharge_high' | 'voltage_sag' | 'low_charge' | 'idle' | 'telemetry_delay';
+
+export interface Detection {
+  kind: DetectionKind;
+  v: string;
+  /** Detection time (epoch ms): the end of the debounce, or the boundary crossing for rules. */
+  at: number;
+  facts: Record<string, number | string | boolean | null>;
+  /** Battery detections: normal band and the last 30 min of pack temperature (10 s points). */
+  chart?: { band: { lo: number; hi: number } | null; points: [number, number][]; limitC: number; forecastAt: number | null };
 }
 
 export class Bus {

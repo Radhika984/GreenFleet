@@ -9,6 +9,8 @@
  *   assumption – our assumption, labelled as such in the UI
  */
 
+import { localHourOf } from '../time.js';
+
 export type FactorStatus = 'verified' | 'secondary' | 'assumption';
 
 export interface Factor {
@@ -133,6 +135,23 @@ export type FactorKey = keyof typeof factors;
 
 /** Solar window from the tariff order, in org local time (hours, end exclusive). */
 export const SOLAR_WINDOW = { startHour: 9, endHour: 16 } as const;
+
+/** True when a moment falls in the tariff's solar window (09:00–16:00 local, end exclusive). */
+export function inSolarWindow(at: Date | number): boolean {
+  const h = localHourOf(at);
+  return h >= SOLAR_WINDOW.startHour && h < SOLAR_WINDOW.endHour;
+}
+
+/** Energy charge in ₹/kWh at a moment: the LMV-11(3) base rate, 20 % off in the solar window. */
+export function tariffRateAt(at: Date | number): number {
+  return factors.tariffBase.value * (inSolarWindow(at) ? 1 - factors.solarRebate.value : 1);
+}
+
+/** Cost in ₹ of a day's charging, given total kWh at the charger and the part charged in the solar window. */
+export function chargingCostInr(kwhCharged: number, kwhSolar: number): number {
+  const base = factors.tariffBase.value;
+  return (kwhCharged - kwhSolar) * base + kwhSolar * base * (1 - factors.solarRebate.value);
+}
 
 /** Diesel CO₂ per km = (tailpipe + well-to-tank) ÷ economy. */
 export function dieselKgPerKm(): number {

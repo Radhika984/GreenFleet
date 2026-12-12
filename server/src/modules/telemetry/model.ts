@@ -87,7 +87,7 @@ export const HealthMonthly = model('HealthMonthly', healthMonthlySchema, 'health
 const vanEventSchema = new Schema(
   {
     v: { type: String, required: true },
-    type: { type: String, required: true, enum: ['battery_warm', 'tyre_rotation', 'service', 'heat_event'] },
+    type: { type: String, required: true, enum: ['battery_warm', 'tyre_rotation', 'service', 'heat_event', 'bms_derate'] },
     at: { type: Date, required: true },
     data: { type: Schema.Types.Mixed, default: {} },
     seeded: { type: Boolean, default: false },
@@ -152,6 +152,7 @@ const vanStateSchema = new Schema(
     kmToday: { type: Number, default: 0 },
     kwhPerKm14d: { type: Number, required: true },
     plugged: { type: Schema.Types.Mixed, default: null },
+    derating: { type: Boolean, default: false },
     ocv: { type: Schema.Types.Mixed, default: null }, // rest-sample OCV fit sums (voltage sag)
     updatedAt: { type: Date, required: true },
   },

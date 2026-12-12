@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FACTOR_STATUS_TEXT, dieselKgPerKm, factors, gridKgForKwh } from './factors.js';
+import { FACTOR_STATUS_TEXT, chargingCostInr, dieselKgPerKm, factors, gridKgForKwh, inSolarWindow, tariffRateAt } from './factors.js';
 
 describe('cited factors', () => {
   it('every factor has a source and a valid status', () => {
@@ -42,5 +42,22 @@ describe('cited factors', () => {
     expect(ev).toBeLessThan(diesel);
     expect(diesel - ev).toBeCloseTo(0.024533, 6);
     expect(((diesel - ev) / diesel) * 100).toBeCloseTo(16.34, 2);
+  });
+});
+
+describe('tariff (EXT-TAR-01, 02, LMV-11(3))', () => {
+  const ist = (hhmm: string) => new Date(`2026-12-10T${hhmm}:00+05:30`);
+  it('is ₹7.70/kWh outside 09:00–16:00 IST and 20 % less inside, end exclusive', () => {
+    expect(tariffRateAt(ist('08:59'))).toBeCloseTo(7.7, 9);
+    expect(tariffRateAt(ist('09:00'))).toBeCloseTo(6.16, 9);
+    expect(tariffRateAt(ist('15:59'))).toBeCloseTo(6.16, 9);
+    expect(tariffRateAt(ist('16:00'))).toBeCloseTo(7.7, 9);
+    expect(inSolarWindow(ist('12:00'))).toBe(true);
+    expect(inSolarWindow(ist('23:30'))).toBe(false);
+  });
+  it('costs a day of charging from total and solar kWh', () => {
+    expect(chargingCostInr(10, 0)).toBeCloseTo(77, 9);
+    expect(chargingCostInr(10, 10)).toBeCloseTo(61.6, 9);
+    expect(chargingCostInr(10, 4)).toBeCloseTo(6 * 7.7 + 4 * 6.16, 9);
   });
 });

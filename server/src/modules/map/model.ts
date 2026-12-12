@@ -54,6 +54,7 @@ const mapLayerSchema = new Schema(
           text: String,
           kind: { type: String, enum: ['place', 'river', 'road'] },
           angle: Number,
+          source: { type: String, enum: ['osm', 'wikidata'], default: 'osm' },
         },
       ],
       default: [],

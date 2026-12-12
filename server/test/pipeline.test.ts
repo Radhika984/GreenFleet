@@ -164,11 +164,18 @@ describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.
 
   it('persists ≥ 99 % of received telemetry, and every position is on a road', async () => {
     await wait(3000);
-    await rt.ingest.drain();
+    // Read the count before draining: every message received up to here is then either
+    // written or in the raw buffer, and drain() writes the buffer. (Reading it after the
+    // drain counted a tick that arrived during the flush and was still buffered: 1 in ~6
+    // runs under load, 6 of ~80 messages.)
     const { received } = rt.ingest.getStats();
+    await rt.ingest.drain();
+    const stats = rt.ingest.getStats();
     const stored = await TelemetryRaw.countDocuments();
-    expect(received).toBeGreaterThanOrEqual(world.vans.length * 8);
-    expect(stored / received).toBeGreaterThanOrEqual(0.99);
+    const diag = JSON.stringify({ receivedBeforeDrain: received, ...stats, stored, broker: rt.broker.stats() });
+    expect(received, diag).toBeGreaterThanOrEqual(world.vans.length * 8);
+    expect(stats.rawFailed, diag).toBe(0);
+    expect(stored / received, diag).toBeGreaterThanOrEqual(0.99);
 
     // Every stored position lies on a graph edge (within 2 m; coordinates are rounded to 1e-6°).
     const edges = rt.graph.edges.map((e) => e.geom);

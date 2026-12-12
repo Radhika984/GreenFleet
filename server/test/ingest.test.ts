@@ -6,7 +6,7 @@ import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
 import { stripOldFull } from '../src/jobs/telemetryRetention.js';
 import { Ingest, SCALE } from '../src/modules/telemetry/ingest.js';
-import { FleetDaily, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanState } from '../src/modules/telemetry/model.js';
+import { FleetDaily, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanEvent, VanState } from '../src/modules/telemetry/model.js';
 import { clearDb, startTestDb } from './mongo.js';
 
 let db: Awaited<ReturnType<typeof startTestDb>>;
@@ -151,6 +151,25 @@ describe('telemetry ingest (EXT-SIM-02, data-api §2.3)', () => {
     await ingest.stop();
     const st = (await VanState.findOne({ v: 'EV-03' }).lean())! as { ocv: { n: number } };
     expect(st.ocv.n).toBe(80);
+  });
+
+  it('records each BMS derate as one episode on the van timeline', async () => {
+    feed(msg('EV-07', T0));
+    bus.emit('vanEvent', { v: 1, id: 'EV-07', t: T0 + 1000, type: 'bms_derate', data: { module: 7, moduleC: 60.1, limitPct: 99 } });
+    expect(ingest.vans.get('EV-07')!.derating).toBe(true); // the detector keeps a heat alarm open meanwhile
+    await ingest.stop();
+    const again = new Ingest({ bus, log: createMemoryLogger(), clock, depot: DEPOT });
+    await again.start();
+    expect(again.vans.get('EV-07')!.derating).toBe(true); // survives a restart
+    ingest = again;
+    bus.emit('vanEvent', { v: 1, id: 'EV-07', t: T0 + 600_000, type: 'bms_derate_end', data: { moduleC: 57.9, peakC: 64.9, minLimitPct: 30 } });
+    expect(ingest.vans.get('EV-07')!.derating).toBe(false);
+    await ingest.drain();
+    const ev = await VanEvent.find({ v: 'EV-07', type: 'bms_derate' }).lean();
+    expect(ev).toHaveLength(1);
+    expect(ev[0]!.at.getTime()).toBe(T0 + 1000);
+    expect(ev[0]!.data).toMatchObject({ module: 7, moduleC: 60.1, limitPct: 99, peakC: 64.9, minLimitPct: 30, endC: 57.9, durationS: 599 });
+    expect(new Date(ev[0]!.data.endAt).getTime()).toBe(T0 + 600_000);
   });
 
   it('restores state after a restart and keeps today\'s totals', async () => {

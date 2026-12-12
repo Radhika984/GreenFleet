@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T16:18:25.111Z",
+  "generatedAt": "2026-12-11T03:46:58.193Z",
   "area": {
     "bbox": {
       "south": 28.605,
@@ -34,8 +34,8 @@
         "query": "(way[\"natural\"=\"water\"](28.605,77.325,28.68,77.44);relation[\"natural\"=\"water\"](28.605,77.325,28.68,77.44);way[\"waterway\"=\"riverbank\"](28.605,77.325,28.68,77.44);relation[\"waterway\"=\"riverbank\"](28.605,77.325,28.68,77.44);way[\"waterway\"~\"^(river|canal)$\"](28.605,77.325,28.68,77.44););out geom;"
       },
       "places": {
-        "elements": 19,
-        "query": "node[\"place\"~\"^(suburb|neighbourhood|quarter)$\"](28.605,77.325,28.68,77.44);out body;"
+        "elements": 36,
+        "query": "nwr[\"place\"~\"^(suburb|quarter|neighbourhood|village|hamlet)$\"](28.605,77.325,28.68,77.44);out center tags;"
       },
       "buildings": {
         "elements": 27178,
@@ -65,5 +65,20 @@
     },
     "dedupeMetres": 50,
     "rule": "OCM record preferred within 50 m; never invented"
+  },
+  "wikidata": {
+    "licence": "Wikidata: Creative Commons CC0 1.0 (public domain dedication), https://www.wikidata.org/wiki/Wikidata:Licensing",
+    "rule": "Only for a design place label that OSM does not map as a place; OSM always wins. Label source: wikidata.",
+    "usedFor": [
+      {
+        "label": "Indirapuram",
+        "item": "https://www.wikidata.org/wiki/Q6025086",
+        "property": "P625 coordinate location",
+        "lat": 28.636758333333,
+        "lon": 77.363147222222,
+        "revision": 2520883626,
+        "retrievedAt": "2026-12-11"
+      }
+    ]
   }
 }

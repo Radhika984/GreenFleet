@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { AREA } from '@greenfleet/shared';
 import type { Logger } from '../core/log.js';
@@ -54,7 +55,9 @@ export const OVERPASS_QUERIES = {
   landuse: `(way["landuse"~"^(residential|commercial|industrial|retail|grass|recreation_ground)$"](${BBOX});relation["landuse"~"^(residential|commercial|industrial|retail|grass|recreation_ground)$"](${BBOX}););out geom;`,
   parks: `(way["leisure"~"^(park|garden)$"](${BBOX});relation["leisure"~"^(park|garden)$"](${BBOX}););out geom;`,
   water: `(way["natural"="water"](${BBOX});relation["natural"="water"](${BBOX});way["waterway"="riverbank"](${BBOX});relation["waterway"="riverbank"](${BBOX});way["waterway"~"^(river|canal)$"](${BBOX}););out geom;`,
-  places: `node["place"~"^(suburb|neighbourhood|quarter)$"](${BBOX});out body;`,
+  // Places are mapped as points or as areas (ways, relations): all three, areas at their centre
+  //. Settlement types only; city-level labels are not drawn.
+  places: `nwr["place"~"^(suburb|quarter|neighbourhood|village|hamlet)$"](${BBOX});out center tags;`,
   buildings: `way["building"](${BBOX});out geom;`,
   chargers: `nwr["amenity"="charging_station"](${BBOX});out center tags;`,
 } as const;
@@ -82,7 +85,9 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  */
 export async function fetchOverpass(layer: OverpassLayer, opts: FetchOptions): Promise<OverpassResponse> {
   const dir = join(opts.dataDir, 'osm');
-  const file = join(dir, `${layer}.json`);
+  // The cache name carries a hash of the query, so a changed query downloads again.
+  const hash = createHash('sha256').update(OVERPASS_QUERIES[layer]).digest('hex').slice(0, 8);
+  const file = join(dir, `${layer}-${hash}.json`);
   if (!opts.refresh && existsSync(file)) {
     return JSON.parse(await readFile(file, 'utf8')) as OverpassResponse;
   }

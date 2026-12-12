@@ -20,7 +20,8 @@
     "migrate": "npm run build -w @greenfleet/shared && npm run migrate -w @greenfleet/server",
     "test": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run test --workspaces --if-present",
     "seed": "npm run build -w @greenfleet/shared && npm run seed -w @greenfleet/server",
-    "dev:sim": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/simulator"
+    "dev:sim": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/simulator",
+    "sweep": "npm run sweep -w @greenfleet/server --"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

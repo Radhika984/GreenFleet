@@ -5,6 +5,7 @@ import { ChargePoints } from './chargers.js';
 import { SIM } from './config.js';
 import { confirmDelayMs } from './phones.js';
 import { SimVan, trafficEnergyFactor, type Emit } from './van.js';
+import { nextTick } from './index.js';
 
 const r = rng('test');
 const rand = () => r.next();
@@ -47,6 +48,53 @@ describe('battery', () => {
     expect(b.cooled(5, 20)).toBe(true);
   });
 
+  it('a cooling fault keeps heating up to the BMS protection, whatever the air temperature; then it cools back', () => {
+    for (const air of [8, 24, 38]) {
+      const b = new Battery(21.3, 50, air, rand);
+      for (let i = 0; i < 1800; i++) b.step(5, 1, air);
+      const normal = b.packC;
+      b.injectHeat(6);
+      const at: number[] = [];
+      let derateAt = -1;
+      for (let m = 1; m <= 40; m++) {
+        for (let s = 0; s < 60; s++) b.step(5, 1, air);
+        at.push(b.packC);
+        if (derateAt < 0 && b.hottestC >= SIM.bmsDerateStartC) derateAt = m - 1;
+      }
+      // The pack rises every minute until the BMS derates; then the faulty module
+      // (10 °C/min, demo assumption, no cooling) levels off at ≤ 65 °C and stays there.
+      expect(derateAt).toBeGreaterThan(0);
+      for (let m = 1; m <= derateAt; m++) expect(at[m]!).toBeGreaterThan(at[m - 1]!);
+      expect(b.modules[6]!).toBeGreaterThan(64);
+      expect(b.hottestC).toBeLessThanOrEqual(SIM.bmsCutoffC);
+      expect(b.powerLimit).toBeCloseTo(SIM.bmsLimpFraction, 1);
+      b.clearHeat();
+      for (let i = 0; i < 3 * 3600; i++) b.step(5, 1, air);
+      expect(b.cooled(5, air)).toBe(true);
+      expect(Math.abs(b.packC - normal)).toBeLessThan(1);
+      expect(b.powerLimit).toBe(1);
+    }
+  });
+
+  it('BMS protection: with the fault active for 30 simulated minutes no module goes above 65 °C, at 1× and at the 30× demo clock', () => {
+    for (const air of [8, 24, 38, 45]) {
+      for (const dtS of [1, 30]) {
+        for (const kw of [0.05, 5, 12, -7]) {
+          const b = new Battery(21.3, 60, air, rand);
+          for (let i = 0; i < 1800 / dtS; i++) b.step(kw, dtS, air);
+          b.injectHeat(6);
+          let max = -Infinity;
+          for (let i = 0; i < 1800 / dtS; i++) {
+            b.step(kw * b.powerLimit, dtS, air);
+            max = Math.max(max, b.hottestC);
+          }
+          expect(max).toBeLessThanOrEqual(65);
+          expect(max).toBeGreaterThan(60); // it does level off in the 60–65 °C band, not lower
+        }
+      }
+    }
+  });
+
   it('voltage sags under load and rises with charge', () => {
     const b = new Battery(21.3, 50, 20, rand);
     expect(b.voltage(10)).toBeLessThan(b.voltage(0));
@@ -55,6 +103,29 @@ describe('battery', () => {
 });
 
 describe('van', () => {
+  it('BMS derate caps speed, reports start and end events for the timeline', () => {
+    const van = new SimVan({ code: 'EV-07', x: 0, y: 0, hdg: 0, soc: 95, odo: 1000, kwhPerKm: 0.14, capacityKwh: 21.3 }, 24, rand);
+    const { events, emit } = recorder();
+    van.setRoute({ routeId: 'long', purpose: 'drops', legs: [{ kind: 'drop', dropN: 1, points: [[0, 0], [200_000, 0]], speeds: [50], dwellS: 0 }] }, emit, noHubs());
+    for (let i = 0; i < 600; i++) van.tick(1, 24, emit, noHubs());
+    van.injectHeat(6);
+    for (let i = 0; i < 1800; i++) van.tick(1, 24, emit, noHubs());
+    const start = events.find((e) => e.type === 'bms_derate');
+    expect(start?.data).toMatchObject({ module: 7 });
+    expect(start!.data.moduleC as number).toBeGreaterThanOrEqual(60);
+    expect(van.battery.hottestC).toBeLessThanOrEqual(65);
+    expect(van.spd).toBeLessThanOrEqual(50 * van.battery.powerLimit + 1e-9); // limp-home speed
+    expect(van.spd).toBeLessThan(50 * 0.35);
+    expect(events.some((e) => e.type === 'bms_derate_end')).toBe(false);
+    van.clearHeat();
+    for (let i = 0; i < 3600 && !events.some((e) => e.type === 'bms_derate_end'); i++) van.tick(1, 24, emit, noHubs());
+    const end = events.find((e) => e.type === 'bms_derate_end');
+    expect(end?.data).toMatchObject({ minLimitPct: 30 });
+    expect(end!.data.peakC as number).toBeLessThanOrEqual(65);
+    expect(end!.data.moduleC as number).toBeLessThanOrEqual(58); // < 58 °C, rounded to 0.1
+    expect(events.filter((e) => e.type === 'bms_derate')).toHaveLength(1); // no flapping
+  });
+
   const init = { code: 'EV-07', x: 0, y: 0, hdg: 0, soc: 80, odo: 1000, kwhPerKm: 0.14, capacityKwh: 21.3 };
   const route: Route = {
     routeId: 'r1',
@@ -80,6 +151,7 @@ describe('van', () => {
     expect(van.odo - 1000).toBeCloseTo(0.5, 2);
     expect(van.battery.soc).toBeLessThan(80);
     expect(telemetrySchema.safeParse(van.telemetry(Date.now())).success).toBe(true);
+    expect(van.telemetry(Date.now()).amb).toBe(20); // the air temperature it drove in
   });
 
   it('energy per km is all-in: a delivery round uses the kWh/km of the van', () => {
@@ -187,5 +259,15 @@ describe('phones', () => {
     expect(d.at(-1)).toBeLessThanOrEqual(90_000);
     expect(d[1000]! / 1000).toBeGreaterThan(17);
     expect(d[1000]! / 1000).toBeLessThan(23);
+  });
+});
+
+describe('1 Hz scheduler', () => {
+  it('stays drift-free when on time, and skips (never replays) ticks missed during a pause', () => {
+    expect(nextTick(0, 0, 0, 1000)).toEqual({ k: 1, delayMs: 1000, skipped: 0 });
+    expect(nextTick(0, 4, 4300, 1000)).toEqual({ k: 5, delayMs: 700, skipped: 0 });
+    expect(nextTick(0, 4, 6500, 1000)).toEqual({ k: 5, delayMs: 0, skipped: 0 }); // 1.5 ticks late: catch up
+    // Suspended for 974 s: resume with the next whole tick; the 974 missed ticks are skipped.
+    expect(nextTick(0, 4, 978_400, 1000)).toEqual({ k: 979, delayMs: 600, skipped: 974 });
   });
 });

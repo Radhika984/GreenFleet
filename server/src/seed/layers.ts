@@ -1,4 +1,4 @@
-import { AREA_SIZE_M, project } from '@greenfleet/shared';
+import { AREA_SIZE_M, haversineM, project } from '@greenfleet/shared';
 import {
   assembleRings,
   clipLine,
@@ -13,6 +13,7 @@ import {
 } from './geometry.js';
 import { MAJOR } from './graph.js';
 import type { OsmElement, OsmNode, OsmPoint, OsmWay } from './overpass.js';
+import type { WikidataPlace } from './wikidata.js';
 
 /**
  * Map layers per zoom level (design-lock §7.2 and §7.4, D4).
@@ -38,6 +39,8 @@ export interface LayerLabel {
   text: string;
   kind: 'place' | 'river' | 'road';
   angle: number;
+  /** Where the label's name and position come from (Wikidata only for places OSM lacks). */
+  source: 'osm' | 'wikidata';
 }
 export interface LayerDoc {
   zoom: number;
@@ -54,6 +57,8 @@ export interface LayerInput {
   water: OsmElement[];
   places: OsmElement[];
   buildings: OsmElement[];
+  /** Wikidata fallback for design labels OSM does not map as a place. */
+  extraPlaces?: readonly WikidataPlace[];
 }
 
 const proj = (pts: OsmPoint[]): Pt[] => pts.map((p) => project(p.lat, p.lon));
@@ -150,7 +155,7 @@ function riverLabels(rivers: OsmWay[]): LayerLabel[] {
           if (angle < -90) angle += 180;
           best.set(text, {
             len,
-            label: { x: Math.round(a[0] + t * (b[0] - a[0])), y: Math.round(a[1] + t * (b[1] - a[1])), text, kind: 'river', angle: Math.round(angle) },
+            label: { x: Math.round(a[0] + t * (b[0] - a[0])), y: Math.round(a[1] + t * (b[1] - a[1])), text, kind: 'river', angle: Math.round(angle), source: 'osm' },
           });
           break;
         }
@@ -176,13 +181,10 @@ export function buildLayers(input: LayerInput): LayerDoc[] {
   const waterPolys = input.water.filter((e) => e.tags?.natural === 'water' || e.tags?.waterway === 'riverbank');
   const rivers = input.water.filter(isWay).filter((w) => w.tags?.waterway === 'river');
 
-  const placeLabels: LayerLabel[] = input.places
-    .filter((e): e is OsmNode => e.type === 'node' && !!(e.tags?.['name:en'] ?? e.tags?.name))
-    .map((n) => {
-      const [x, y] = project(n.lat, n.lon);
-      return { x: Math.round(x), y: Math.round(y), text: (n.tags!['name:en'] ?? n.tags!.name)!, kind: 'place' as const, angle: 0 };
-    })
-    .filter((l) => l.x >= 0 && l.y >= 0 && l.x <= AREA_SIZE_M.w && l.y <= AREA_SIZE_M.h);
+  const placeLabels: LayerLabel[] = withWikidata(placePoints(input.places), input.extraPlaces ?? []).map((p) => {
+    const [x, y] = project(p.lat, p.lon);
+    return { x: Math.round(x), y: Math.round(y), text: p.text, kind: 'place' as const, angle: 0, source: p.source === 'wikidata' ? 'wikidata' as const : 'osm' as const };
+  });
   const labels = [...placeLabels, ...riverLabels(rivers)];
 
   const docs: LayerDoc[] = [];
@@ -207,4 +209,56 @@ export function buildLayers(input: LayerInput): LayerDoc[] {
     docs.push({ zoom, layer: 'labels', chunk: 0, paths: [], labels });
   }
   return docs;
+}
+
+export interface PlacePoint {
+  text: string;
+  lat: number;
+  lon: number;
+  source: 'node' | 'way' | 'relation' | 'wikidata';
+  /** OSM element id; 0 for a Wikidata place. */
+  osmId: number;
+  qid?: string;
+}
+
+/**
+ * Adds Wikidata places whose name OSM has no place for (case-insensitive), inside the
+ * area only. OSM always wins; nothing is added that is not in either source.
+ */
+export function withWikidata(osm: PlacePoint[], extra: readonly WikidataPlace[]): PlacePoint[] {
+  const names = new Set(osm.map((p) => p.text.toLowerCase()));
+  const added = extra
+    .filter((w) => !names.has(w.text.toLowerCase()))
+    .filter((w) => {
+      const [x, y] = project(w.lat, w.lon);
+      return x >= 0 && y >= 0 && x <= AREA_SIZE_M.w && y <= AREA_SIZE_M.h;
+    })
+    .map((w) => ({ text: w.text, lat: w.lat, lon: w.lon, source: 'wikidata' as const, osmId: 0, qid: w.qid }));
+  return [...osm, ...added];
+}
+
+/**
+ * OSM places → label points: nodes at their position, ways and
+ * relations at their centre. Only named places inside the agreed area. The same name
+ * within 1 km is one place (a node and its area): the node, placed by mappers, wins.
+ */
+export function placePoints(elements: OsmElement[]): PlacePoint[] {
+  const all: PlacePoint[] = [];
+  for (const e of elements) {
+    const text = e.tags?.['name:en'] ?? e.tags?.name;
+    if (!text) continue;
+    const at = e.type === 'node' ? { lat: e.lat, lon: e.lon } : e.center;
+    if (!at) continue;
+    const [x, y] = project(at.lat, at.lon);
+    if (x < 0 || y < 0 || x > AREA_SIZE_M.w || y > AREA_SIZE_M.h) continue;
+    all.push({ text, lat: at.lat, lon: at.lon, source: e.type, osmId: e.id });
+  }
+  const rank = { node: 0, way: 1, relation: 2, wikidata: 3 } as const;
+  all.sort((a, b) => rank[a.source] - rank[b.source] || a.osmId - b.osmId);
+  const kept: PlacePoint[] = [];
+  for (const p of all) {
+    const dup = kept.some((k) => k.text.toLowerCase() === p.text.toLowerCase() && haversineM(k, p) < 1000);
+    if (!dup) kept.push(p);
+  }
+  return kept;
 }

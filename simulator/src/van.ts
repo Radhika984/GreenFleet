@@ -47,6 +47,10 @@ export class SimVan {
   private idleLeftS = 0;
   private charge: ChargeData | null = null;
   private faultClearing = false;
+  /** Open BMS derate episode (lowest limit and peak module °C so far), or null. */
+  private derate: { minLimit: number; peakC: number } | null = null;
+  /** Air temperature at the last tick: reported as the ambient sensor reading. */
+  private airC: number;
 
   constructor(init: VanInit, airC: number, private readonly rand: () => number) {
     this.code = init.code;
@@ -55,6 +59,7 @@ export class SimVan {
     this.hdg = init.hdg;
     this.odo = init.odo;
     this.kwhPerKm = init.kwhPerKm;
+    this.airC = airC;
     this.battery = new Battery(init.capacityKwh, init.soc, airC, rand);
   }
 
@@ -134,6 +139,7 @@ export class SimVan {
 
   /** Advances the van by dtS simulated seconds. */
   tick(dtS: number, airC: number, emit: Emit, chargers: ChargePoints): void {
+    this.airC = airC;
     switch (this.state) {
       case 'driving':
         this.drive(dtS, emit);
@@ -156,16 +162,35 @@ export class SimVan {
         this.kw = SIM.auxParkedKw;
     }
     this.battery.step(this.kw, dtS, airC);
+    this.bmsEvents(emit);
     if (this.faultClearing && this.battery.cooled(this.kw, airC)) {
       this.faultClearing = false;
       emit('fault_cleared', { packC: Math.round(this.battery.packC * 10) / 10 });
     }
   }
 
+  /** BMS derate episodes for the van's timeline. */
+  private bmsEvents(emit: Emit): void {
+    const hot = this.battery.hottestC;
+    const r1 = (n: number) => Math.round(n * 10) / 10;
+    if (this.derate === null && hot >= SIM.bmsDerateStartC) {
+      this.derate = { minLimit: this.battery.powerLimit, peakC: hot };
+      emit('bms_derate', { module: this.battery.modules.indexOf(hot) + 1, moduleC: r1(hot), limitPct: Math.round(this.battery.powerLimit * 100) });
+    } else if (this.derate !== null) {
+      this.derate.minLimit = Math.min(this.derate.minLimit, this.battery.powerLimit);
+      this.derate.peakC = Math.max(this.derate.peakC, hot);
+      if (hot < SIM.bmsDerateEndC) {
+        emit('bms_derate_end', { moduleC: r1(hot), peakC: r1(this.derate.peakC), minLimitPct: Math.round(this.derate.minLimit * 100) });
+        this.derate = null;
+      }
+    }
+  }
+
   private drive(dtS: number, emit: Emit): void {
     const legs = this.route!.legs;
     let leg = legs[this.legIdx]!;
-    const target = (leg.speeds[this.segIdx] ?? 25) * this.traffic;
+    // The BMS power limit caps speed, so drive power (kWh/km × km/h) falls with it.
+    const target = (leg.speeds[this.segIdx] ?? 25) * this.traffic * this.battery.powerLimit;
     const dv = SIM.accelKphPerS * dtS;
     this.spd = this.spd < target ? Math.min(target, this.spd + dv) : Math.max(target, this.spd - dv);
     let remaining = (this.spd / 3.6) * dtS;
@@ -253,7 +278,7 @@ export class SimVan {
     const soc = this.battery.soc;
     const taper = soc <= SIM.taperFromPct ? 1 : 1 - ((1 - SIM.taperMinFraction) * (soc - SIM.taperFromPct)) / (100 - SIM.taperFromPct);
     this.spd = 0;
-    this.kw = -c.powerKw * taper;
+    this.kw = -c.powerKw * taper * this.battery.powerLimit;
     if (soc >= c.targetPct) {
       emit('charge_complete', { soc: Math.round(soc * 10) / 10, where: c.where, bayN: c.bayN ?? null, chargerId: c.chargerId ?? null });
       this.stopCharging(emit, chargers);
@@ -280,6 +305,7 @@ export class SimVan {
       volt: r1(this.battery.voltage(this.kw)),
       odo: Math.round(this.odo * 1000) / 1000,
       ts: this.ts,
+      amb: Math.round(this.airC * 10) / 10,
     };
   }
 }
