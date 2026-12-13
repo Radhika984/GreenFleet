@@ -12,6 +12,7 @@ export const ERROR_CODES = [
   'PLATE_TAKEN',
   'STATE_CHANGED',
   'NO_OPTIONS',
+  'NO_DRIVER',
   'OUT_OF_AREA',
   'RATE_LIMITED',
   'UNAVAILABLE',

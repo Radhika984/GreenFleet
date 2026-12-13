@@ -19,6 +19,10 @@ import { Detector } from './modules/anomaly/detector.js';
 import { RuleStore } from './modules/rules/store.js';
 import { DemoFaults } from './modules/demo/faults.js';
 import { IncidentService } from './modules/incidents/service.js';
+import { MessageService } from './modules/messages/service.js';
+import { NotificationService } from './modules/notifications/service.js';
+import { VanService } from './modules/vans/service.js';
+import { WorkOrderService } from './modules/workorders/service.js';
 
 /**
  * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
@@ -33,6 +37,8 @@ export interface RuntimeOptions {
   jwtSecret: string;
   deviceToken: string;
   clientOrigin: string;
+  /** Ends a user's sessions (module ⑥), used when a driver is given a new van (module ⑦). */
+  revokeUser?: (userId: string) => Promise<void>;
   /** Session revocation check for socket.io (module ⑥). */
   sessionValid?: (s: { userId: string; role: string; jti: string | null }) => Promise<boolean>;
   aroundTheClock: boolean;
@@ -56,6 +62,12 @@ export interface Runtime {
   planner: Planner;
   faults: DemoFaults;
   incidents: IncidentService;
+  /** Module ⑦. */
+  notifications: NotificationService;
+  messages: MessageService;
+  workOrders: WorkOrderService;
+  vanService: VanService;
+  orgId: import('mongoose').Types.ObjectId;
   pipeline(): Pipeline;
   stop(): Promise<void>;
 }
@@ -116,9 +128,23 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   o.log.info('route optimizer ready', { hubs: hubs.length });
   const faults = new DemoFaults({ bus, sink: broker, log: o.log, initialised: () => ops.whenInitialised(), now: () => o.clock.now().getTime() });
   faults.start();
+  const emit = (room: string, event: string, payload: unknown) => realtime.io.to(room).emit(event, payload);
+  const notifications = new NotificationService({ orgId: org._id, clock: o.clock, log: o.log, emit });
+  const notify = (n: Parameters<NotificationService['safeNotify']>[0]) => notifications.safeNotify(n);
   incidents = new IncidentService({
-    bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id,
-    emit: (room, event, payload) => realtime.io.to(room).emit(event, payload),
+    bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id, emit, notify,
+  });
+  const inc = incidents;
+  const messages = new MessageService({
+    orgId: org._id, clock: o.clock, log: o.log, emit, driverConnected: (van) => realtime.driverConnected(van),
+    acknowledgeReports: (van, by) => inc.acknowledgeReports(van, by),
+  });
+  const workOrders = new WorkOrderService({
+    orgId: org._id, clock: o.clock, log: o.log, emit, notify, resolveReport: (code, wo, by) => inc.resolveReportByWorkOrder(code, wo, by),
+  });
+  const vanService = new VanService({
+    orgId: org._id, clock: o.clock, log: o.log, notify, addToSimulation: (code) => ops.addVan(code),
+    ...(o.revokeUser ? { revokeUser: o.revokeUser } : {}),
   });
   await incidents.start();
   o.log.info('incidents ready', { open: incidents.openCount(), autopilot: incidents.autopilotState.enabled });
@@ -171,6 +197,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
 
   return {
     bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, incidents: incidents,
+    notifications, messages, workOrders, vanService, orgId: org._id,
     async stop() {
       await incidents!.stop();
       faults.stop();

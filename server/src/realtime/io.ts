@@ -51,6 +51,8 @@ export interface Realtime {
   io: Server;
   /** Disconnects every socket of a signed-out session (EXT-AUTH-11). */
   endSession(jti: string): void;
+  /** Whether the van's driver app or simulated phone is connected now (message delivery, M7). */
+  driverConnected(van: string): Promise<boolean>;
   stop(): Promise<void>;
 }
 
@@ -182,6 +184,13 @@ export function startRealtime(o: RealtimeOptions): Realtime {
   return {
     io,
     endSession: (jti) => io.in(`session:${jti}`).disconnectSockets(true),
+    driverConnected: async (van) => {
+      const sockets = await io.in(`van:${van}`).fetchSockets();
+      return sockets.some((s) => {
+        const u = s.data.user as SocketUser | undefined;
+        return !!u && (u.kind === 'device' || (u.role === 'driver' && u.van === van));
+      });
+    },
     stop: () =>
       new Promise((resolve) => {
         clearInterval(timer);

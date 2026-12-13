@@ -13,6 +13,7 @@ import { seedFleet } from './fleet.js';
 import { buildGraph, nearestNode, type RoadGraph } from './graph.js';
 import { generateHistory } from './history.js';
 import { seedIncidents } from './incidents.js';
+import { seedWorkOrders } from './workorders.js';
 import { buildLayers, type LayerDoc } from './layers.js';
 import { fetchOverpass, OSM_LICENCE, OVERPASS_QUERIES, type OsmWay, type OverpassLayer, type OverpassResponse } from './overpass.js';
 import { vanProfiles } from './profiles.js';
@@ -42,6 +43,7 @@ export interface SeedReport {
   fleet: { vans: number; users: number };
   history: { periodStart: string; periodEnd: string; vanDaily: number; fleetDaily: number; health: number; events: number; minuteBuckets: number };
   incidents: { codes: string[]; considered: number; belowRule: number };
+  workOrders: { count: number; first: string | null; last: string | null };
 }
 
 interface Inserter {
@@ -162,6 +164,8 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
 
   // ⑤ Seeded resolved incidents from the history's heat and warm episodes.
   const incidents = await seedIncidents({ log, orgId: fleet.orgId, today: opts.today, depotNodeId: depot.node.id });
+  // ⑥ Completed work orders from the history's maintenance events, from WO-0101.
+  const workOrders = await seedWorkOrders({ log, orgId: fleet.orgId });
 
   // sources.json (committed): what was downloaded, when, from where, under which licence. No keys.
   await mkdir(opts.dataDir, { recursive: true });
@@ -201,6 +205,7 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
       fleetDaily: history.fleetDaily.length, health: history.health.length, events: history.events.length, minuteBuckets: history.minutes.length,
     },
     incidents,
+    workOrders,
   };
 }
 

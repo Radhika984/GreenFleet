@@ -4,6 +4,7 @@ import { HUB_POWER_WHEN_UNKNOWN_KW, factors } from '@greenfleet/shared';
 import { recordAudit } from '../../core/audit.js';
 import type { Bus, Detection, DetectionKind } from '../../core/bus.js';
 import type { Clock } from '../../core/clock.js';
+import type { NotifyInput } from '../notifications/service.js';
 import { AppError } from '../../core/errors.js';
 import type { Logger } from '../../core/log.js';
 import { Counter, nextSeq } from '../../models/counter.js';
@@ -87,6 +88,8 @@ export interface IncidentServiceDeps {
   emit: (room: string, event: string, payload: unknown) => void;
   /** Interval of the resolution check, ms (default 1000). */
   checkMs?: number;
+  /** The bell (module ⑦): a row when an incident opens and when it resolves. Must not throw. */
+  notify?: (n: NotifyInput) => Promise<void>;
 }
 
 interface OpenRef {
@@ -220,6 +223,7 @@ export class IncidentService {
     const ref: OpenRef = { id: doc._id, code, vanId: det.v, type: map.type, severity: map.severity };
     this.open.set(code, ref);
     this.d.log.info('incident opened', { code, van: det.v, type: map.type, managedBy, injected });
+    await this.notifyIncident(code, 'incident_opened');
 
     if (managedBy === 'alert') return this.publish(code);
 
@@ -533,6 +537,7 @@ export class IncidentService {
       events: [{ at, kind: 'note', text: `Driver report: ${issue}`, sub: note.slice(0, 240) }],
     });
     this.open.set(code, { id: doc._id, code, vanId: vanCode, type: 'driver_report', severity: 'warning' });
+    await this.notifyIncident(code, 'incident_opened');
     await recordAudit({ orgId: this.d.orgId, actor: { type: 'user', id: userId }, action: 'incident.driver_report', target: { type: 'incident', id: code }, after: { issue } }, this.d.clock);
     await this.publish(code);
     return { incidentCode: code };
@@ -655,6 +660,24 @@ export class IncidentService {
     this.d.log.info('incident resolved', { code: ref.code, van: ref.vanId, why: text });
     await this.publish(ref.code);
     this.d.emit('org', 'incident:closed', { id: ref.code });
+    await this.notifyIncident(ref.code, 'incident_resolved');
+  }
+
+  private async notifyIncident(code: string, kind: 'incident_opened' | 'incident_resolved'): Promise<void> {
+    if (!this.d.notify) return;
+    const inc = await Incident.findOne({ code }, { chart: 0, events: 0, candidates: 0 }).lean();
+    if (!inc) return;
+    const item = listItem(inc);
+    await this.d.notify({
+      kind,
+      refType: 'incident',
+      refId: code,
+      title: kind === 'incident_opened' ? `${item.title} · ${inc.vanId}` : `Resolved · ${item.title}`,
+      sub: kind === 'incident_opened' ? `${code} · ${item.status}` : `${code} · ${inc.resolution ?? 'resolved'}`,
+      tone: item.tone as NotifyInput['tone'],
+      href: `/incidents/${code}`,
+      at: kind === 'incident_opened' ? new Date(inc.openedAt) : new Date(inc.resolvedAt ?? this.d.clock.now()),
+    });
   }
 
   /** After a simulator re-init, the fleet's routes are reset: re-send each open incident's active reroute. */

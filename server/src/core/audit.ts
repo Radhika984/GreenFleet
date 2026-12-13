@@ -1,4 +1,4 @@
-import type { Types } from 'mongoose';
+import type { ClientSession, Types } from 'mongoose';
 import { Audit } from '../models/audit.js';
 import type { Clock } from './clock.js';
 
@@ -12,8 +12,8 @@ export interface AuditEntry {
   requestId?: string | null;
 }
 
-export async function recordAudit(entry: AuditEntry, clock: Clock): Promise<void> {
-  await Audit.create({
+export async function recordAudit(entry: AuditEntry, clock: Clock, session?: ClientSession): Promise<void> {
+  await Audit.create([{
     orgId: entry.orgId ?? null,
     actor: { type: entry.actor.type, id: entry.actor.id ?? null },
     action: entry.action,
@@ -22,5 +22,5 @@ export async function recordAudit(entry: AuditEntry, clock: Clock): Promise<void
     after: entry.after ?? null,
     at: clock.now(),
     requestId: entry.requestId ?? null,
-  });
+  }], session ? { session } : {});
 }

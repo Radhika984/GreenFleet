@@ -55,6 +55,7 @@ async function main(): Promise<void> {
     auth: { jwtSecret: env.JWT_SECRET, sessionValid },
     authRoutes: { service: authService, oauth, oauthRedirectBase: env.OAUTH_REDIRECT_BASE },
     incidents: () => runtime?.incidents ?? null,
+    work: () => runtime,
   });
   const server: Server = createServer(app);
   await new Promise<void>((resolve, reject) => {
@@ -70,6 +71,7 @@ async function main(): Promise<void> {
     mqtt: { bind: env.MQTT_BIND, port: env.MQTT_PORT, user: env.MQTT_SIM_USER, pass: env.MQTT_SIM_PASS },
     jwtSecret: env.JWT_SECRET,
     sessionValid,
+    revokeUser: (id) => authService.revokeUser(id),
     deviceToken: env.SIM_DEVICE_TOKEN,
     clientOrigin: env.CLIENT_ORIGIN,
     aroundTheClock: env.OPS_AROUND_THE_CLOCK,

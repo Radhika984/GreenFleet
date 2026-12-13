@@ -12,6 +12,7 @@ import { incidentsRouter } from './routes/incidents.js';
 import type { IncidentService } from './modules/incidents/service.js';
 import type { AuthOptions } from './core/auth.js';
 import { authRouter, type AuthRouterDeps } from './routes/auth.js';
+import { workRouter, type WorkServices } from './routes/work.js';
 
 export interface AppDeps {
   env: Pick<Env, 'NODE_ENV' | 'CLIENT_ORIGIN' | 'STORAGE_LIMIT_MB'>;
@@ -27,6 +28,8 @@ export interface AppDeps {
   incidents?: () => IncidentService | null;
   /** Sign-in, OAuth, invites and the team list (module ⑥). Needs `auth`. */
   authRoutes?: Omit<AuthRouterDeps, 'auth' | 'log' | 'isProd' | 'clientOrigin'>;
+  /** Module ⑦ services, once the runtime is up. */
+  work?: () => WorkServices | null;
   /** Overrides 'trust proxy' (tests use it to vary the client IP). */
   trustProxy?: boolean | number;
 }
@@ -99,6 +102,7 @@ export function createApp(deps: AppDeps): Express {
   if (deps.auth && deps.authRoutes) {
     app.use('/api', authRouter({ ...deps.authRoutes, auth: deps.auth, log, isProd, clientOrigin: env.CLIENT_ORIGIN }));
   }
+  if (deps.auth && deps.work) app.use('/api', workRouter({ auth: deps.auth, services: deps.work }));
   if (deps.auth) app.use('/api', incidentsRouter({ auth: deps.auth, incidents: deps.incidents ?? (() => null) }));
 
   app.use('/api', notFoundHandler);

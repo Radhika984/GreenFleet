@@ -1,10 +1,13 @@
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import '../src/models/index.js';
 
-/** One in-memory MongoDB (8.0.38, see package.json config) per test file. */
+/**
+ * One in-memory MongoDB (8.0.38, see package.json config) per test file, run as a single-node
+ * replica set so transactions work exactly as on Docker (rs0) and Atlas.
+ */
 export async function startTestDb(): Promise<{ stop: () => Promise<void>; uri: string }> {
-  const server = await MongoMemoryServer.create();
+  const server = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
   const uri = server.getUri('greenfleet_test');
   await mongoose.connect(uri);
   return {
