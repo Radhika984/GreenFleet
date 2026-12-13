@@ -12,6 +12,7 @@
     "migrate": "tsx src/migrate.ts",
     "test": "vitest run",
     "seed": "tsx src/seed/index.ts",
+    "admin-link": "tsx src/seed/adminLink.ts",
     "sweep": "tsx test/sweep/sweep.ts"
   },
   "dependencies": {

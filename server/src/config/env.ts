@@ -29,6 +29,9 @@ export const envSchema = z.object({
   JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
   STORAGE_LIMIT_MB: z.coerce.number().positive().default(512),
 
+  /** The owner's admin account (seeded as an active dispatcher with no password). */
+  ADMIN_EMAIL: optionalText.pipe(z.email('must be an email address').optional()),
+
   DEMO_MODE: bool,
   DEMO_DISPATCHER_EMAIL: optionalText,
   DEMO_DISPATCHER_PASSWORD: optionalText,

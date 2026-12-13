@@ -9,6 +9,8 @@ import { startStorageGuard } from './jobs/storageGuard.js';
 import { migrations } from './migrations/index.js';
 import './models/index.js';
 import { startRuntime, type Runtime } from './runtime.js';
+import { providerConfigs } from './modules/auth/oauth.js';
+import { AuthService } from './modules/auth/service.js';
 import { VERSION } from './version.js';
 
 /** Start order (architecture §4): env → db → migrations/indexes → jobs → http → live pipeline. */
@@ -37,9 +39,22 @@ async function main(): Promise<void> {
   const stopGuard = startStorageGuard({ limitMb: env.STORAGE_LIMIT_MB, log, clock: systemClock });
 
   let runtime: Runtime | null = null;
+  const authService = new AuthService({
+    jwtSecret: env.JWT_SECRET,
+    clock: systemClock,
+    log,
+    demo: { enabled: env.DEMO_MODE, dispatcherEmail: env.DEMO_DISPATCHER_EMAIL, driverEmail: env.DEMO_DRIVER_EMAIL },
+    dispatchPhone: env.DISPATCH_PHONE,
+    clientOrigin: env.CLIENT_ORIGIN,
+  });
+  const sessionValid = (s: { userId: string; role: string; jti: string | null }) => authService.sessionValid(s);
+  const oauth = providerConfigs(env);
+  log.info('oauth providers', { google: !!oauth.google, microsoft: !!oauth.microsoft });
   const app = createApp({
     env, log, version: VERSION, health: { pipeline: () => runtime?.pipeline() ?? null },
-    auth: { jwtSecret: env.JWT_SECRET }, incidents: () => runtime?.incidents ?? null,
+    auth: { jwtSecret: env.JWT_SECRET, sessionValid },
+    authRoutes: { service: authService, oauth, oauthRedirectBase: env.OAUTH_REDIRECT_BASE },
+    incidents: () => runtime?.incidents ?? null,
   });
   const server: Server = createServer(app);
   await new Promise<void>((resolve, reject) => {
@@ -54,11 +69,14 @@ async function main(): Promise<void> {
     clock: systemClock,
     mqtt: { bind: env.MQTT_BIND, port: env.MQTT_PORT, user: env.MQTT_SIM_USER, pass: env.MQTT_SIM_PASS },
     jwtSecret: env.JWT_SECRET,
+    sessionValid,
     deviceToken: env.SIM_DEVICE_TOKEN,
     clientOrigin: env.CLIENT_ORIGIN,
     aroundTheClock: env.OPS_AROUND_THE_CLOCK,
     simulator: env.SIMULATOR_MODE === 'inprocess' ? { mongoUri: env.MONGODB_URI, serverUrl: `http://127.0.0.1:${env.PORT}` } : null,
   });
+
+  authService.setEndSockets((jti) => runtime?.realtime.endSession(jti));
 
   let stopping = false;
   const shutdown = (signal: string) => {

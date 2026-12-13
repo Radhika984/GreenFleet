@@ -43,12 +43,14 @@ export interface RealtimeOptions {
   clientOrigin: string;
   /** Records a driver confirmation (module ⑤); the reply tells the app whether it was the first. */
   onAck?: (a: { pushId: string; device: string; vanCode: string; at: Date }) => Promise<{ firstAck: boolean; ackAt: string; arriveAt: string | null } | null>;
-  /** Extra check of a session (revocation, M6). */
-  sessionValid?: (claims: z.infer<typeof claimsSchema> & { jti?: string }) => Promise<boolean>;
+  /** Revocation check of a session (module ⑥): its `logins` document exists and the user still matches. */
+  sessionValid?: (s: { userId: string; role: string; jti: string | null }) => Promise<boolean>;
 }
 
 export interface Realtime {
   io: Server;
+  /** Disconnects every socket of a signed-out session (EXT-AUTH-11). */
+  endSession(jti: string): void;
   stop(): Promise<void>;
 }
 
@@ -102,7 +104,10 @@ export function startRealtime(o: RealtimeOptions): Realtime {
       } catch {
         return next(new Error('unauthorized'));
       }
-      if (o.sessionValid && !(await o.sessionValid(claims))) return next(new Error('unauthorized'));
+      if (o.sessionValid && !(await o.sessionValid({ userId: claims.sub, role: claims.role, jti: claims.jti ?? null }))) {
+        return next(new Error('unauthorized'));
+      }
+      socket.data.jti = claims.jti ?? null;
       socket.data.user = (
         claims.role === 'dispatcher'
           ? { kind: 'user', userId: claims.sub, role: 'dispatcher', van: null }
@@ -118,6 +123,7 @@ export function startRealtime(o: RealtimeOptions): Realtime {
       void socket.join(`van:${user.van}`);
     } else {
       void socket.join(`user:${user.userId}`);
+      if (typeof socket.data.jti === 'string') void socket.join(`session:${socket.data.jti}`);
       if (user.role === 'dispatcher') void socket.join('org');
       else if (user.van) void socket.join(`van:${user.van}`);
     }
@@ -175,6 +181,7 @@ export function startRealtime(o: RealtimeOptions): Realtime {
 
   return {
     io,
+    endSession: (jti) => io.in(`session:${jti}`).disconnectSockets(true),
     stop: () =>
       new Promise((resolve) => {
         clearInterval(timer);

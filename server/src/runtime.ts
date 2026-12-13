@@ -33,6 +33,8 @@ export interface RuntimeOptions {
   jwtSecret: string;
   deviceToken: string;
   clientOrigin: string;
+  /** Session revocation check for socket.io (module ⑥). */
+  sessionValid?: (s: { userId: string; role: string; jti: string | null }) => Promise<boolean>;
   aroundTheClock: boolean;
   /** Start the simulator in this process (hosted mode, tests). */
   simulator?: { mongoUri: string; serverUrl: string; seed?: string; phoneDelayMs?: () => number } | null;
@@ -101,6 +103,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   const realtime = startRealtime({
     http: o.http, bus, ingest, log: o.log, clock: o.clock, jwtSecret: o.jwtSecret, deviceToken: o.deviceToken, clientOrigin: o.clientOrigin,
     onAck: (a) => incidents?.ack(a.pushId, a.vanCode, a.device, a.at) ?? Promise.resolve(null),
+    ...(o.sessionValid ? { sessionValid: o.sessionValid } : {}),
   });
   const ops = new Operations({ bus, sink: broker, ingest, graph, planner, log: o.log, clock: o.clock, rand, aroundTheClock: o.aroundTheClock });
   await ops.start();

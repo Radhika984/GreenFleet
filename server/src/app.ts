@@ -11,6 +11,7 @@ import { healthRouter, type HealthDeps } from './routes/health.js';
 import { incidentsRouter } from './routes/incidents.js';
 import type { IncidentService } from './modules/incidents/service.js';
 import type { AuthOptions } from './core/auth.js';
+import { authRouter, type AuthRouterDeps } from './routes/auth.js';
 
 export interface AppDeps {
   env: Pick<Env, 'NODE_ENV' | 'CLIENT_ORIGIN' | 'STORAGE_LIMIT_MB'>;
@@ -24,6 +25,10 @@ export interface AppDeps {
   auth?: AuthOptions;
   /** The incident service, once the runtime is up (module ⑤). */
   incidents?: () => IncidentService | null;
+  /** Sign-in, OAuth, invites and the team list (module ⑥). Needs `auth`. */
+  authRoutes?: Omit<AuthRouterDeps, 'auth' | 'log' | 'isProd' | 'clientOrigin'>;
+  /** Overrides 'trust proxy' (tests use it to vary the client IP). */
+  trustProxy?: boolean | number;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -33,7 +38,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.disable('x-powered-by');
   // One hop when hosted behind the platform's proxy, so rate limits see the client IP.
-  app.set('trust proxy', isProd ? 1 : false);
+  app.set('trust proxy', deps.trustProxy ?? (isProd ? 1 : false));
 
   app.use(
     helmet({
@@ -91,6 +96,9 @@ export function createApp(deps: AppDeps): Express {
     }),
   );
 
+  if (deps.auth && deps.authRoutes) {
+    app.use('/api', authRouter({ ...deps.authRoutes, auth: deps.auth, log, isProd, clientOrigin: env.CLIENT_ORIGIN }));
+  }
   if (deps.auth) app.use('/api', incidentsRouter({ auth: deps.auth, incidents: deps.incidents ?? (() => null) }));
 
   app.use('/api', notFoundHandler);
