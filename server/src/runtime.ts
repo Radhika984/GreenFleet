@@ -15,7 +15,7 @@ import { startBroker, type Broker } from './mqtt/broker.js';
 import { startRealtime, type Realtime } from './realtime/io.js';
 import { Org } from './models/org.js';
 import { Baselines } from './modules/anomaly/baselines.js';
-import { Detector } from './modules/anomaly/detector.js';
+import { Detector, SIM_RECONNECT_GRACE_MS } from './modules/anomaly/detector.js';
 import { RuleStore } from './modules/rules/store.js';
 import { DemoFaults } from './modules/demo/faults.js';
 import { IncidentService } from './modules/incidents/service.js';
@@ -89,7 +89,13 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
 
   const bus = new Bus((event, err) => o.log.error('bus listener failed', { event, err }));
   let simState: 'online' | 'offline' = 'offline';
+  let simSince: number | null = null;
   bus.on('simStatus', (s) => {
+    if (s.state !== simState || simSince === null) {
+      simSince = o.clock.now().getTime();
+      if (s.state === 'offline') o.log.warn('simulator offline: per-van telemetry delays paused');
+      else o.log.info('simulator online: per-van telemetry delays resume after the grace period', { graceS: SIM_RECONNECT_GRACE_MS / 1000 });
+    }
     simState = s.state;
   });
 
@@ -109,7 +115,10 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   });
   await ingest.start();
   // After the ingest: it scores each sample once the ingest has applied it.
-  const detector = new Detector({ bus, ingest, baselines, rules, log: o.log, clock: o.clock });
+  const detector = new Detector({
+    bus, ingest, baselines, rules, log: o.log, clock: o.clock,
+    simulatorGate: { onlineSince: () => (simState === 'online' ? simSince : null), graceMs: SIM_RECONNECT_GRACE_MS },
+  });
   detector.start();
   const stopRetention = startTelemetryRetention({ clock: o.clock, log: o.log });
   const realtime = startRealtime({
@@ -188,6 +197,8 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     return {
       broker: true,
       simulator: simState,
+      simulatorSince: simSince !== null ? new Date(simSince).toISOString() : null,
+      vanDelayChecksFrom: simState === 'online' && simSince !== null ? new Date(simSince + SIM_RECONNECT_GRACE_MS).toISOString() : null,
       vansReporting: reporting,
       messagesPerS: Math.round(rate * 10) / 10,
       invalid: Object.values(b.invalid).reduce((a, n) => a + n, 0),

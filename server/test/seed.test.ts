@@ -130,16 +130,16 @@ describe('module ① seed (fixtures)', () => {
     }
   }, 300_000);
 
-  it('seeds completed work orders from the maintenance events, from WO-0101, in date order', async () => {
+  it('seeds completed work orders from the maintenance events, from WO-0068, in date order', async () => {
     const events = await VanEvent.find({ seeded: true, type: { $in: ['service', 'tyre_rotation', 'heat_event'] } }).sort({ at: 1, v: 1 }).lean();
     expect(events.length).toBeGreaterThan(0);
-    expect(first.workOrders).toMatchObject({ count: events.length, first: 'WO-0101', last: `WO-${String(100 + events.length).padStart(4, '0')}` });
+    expect(first.workOrders).toMatchObject({ count: events.length, first: 'WO-0068', last: `WO-${String(67 + events.length).padStart(4, '0')}` });
     const wos = await WorkOrder.find({ seeded: true }).sort({ code: 1 }).lean();
     expect(wos).toHaveLength(events.length);
     const shops = new Map((await Workshop.find().lean()).map((w) => [w._id.toString(), w]));
     for (const [i, w] of wos.entries()) {
       const e = events[i]!;
-      expect(w.code).toBe(`WO-${String(101 + i).padStart(4, '0')}`);
+      expect(w.code).toBe(`WO-${String(68 + i).padStart(4, '0')}`);
       expect(w).toMatchObject({ vanId: e.v, status: 'completed', seeded: true, createdBy: null });
       expect(w.createdAt.getTime()).toBe(e.at.getTime());
       expect(w.sentToWorkshopAt!.getTime()).toBe(e.at.getTime());
@@ -155,7 +155,12 @@ describe('module ① seed (fixtures)', () => {
       expect(w.completedAt!.getTime()).toBeLessThan(today.getTime() + 86_400_000);
     }
     expect(await WorkshopQueue.countDocuments({ seeded: true, status: 'done' })).toBe(events.length);
-    expect((await Counter.findById('WO').lean())!.seq).toBe(100 + events.length);
+    expect((await Counter.findById('WO').lean())!.seq).toBe(67 + events.length);
+    // A counter left higher by an older seeded range (WO-0101…) comes back down on re-seed when no live order is above.
+    await Counter.updateOne({ _id: 'WO' }, { $set: { seq: 225 } });
+    const { seedWorkOrders } = await import('../src/seed/workorders.js');
+    await seedWorkOrders({ log: createMemoryLogger(), orgId: (await Org.findOne().lean())!._id });
+    expect((await Counter.findById('WO').lean())!.seq).toBe(67 + events.length);
   }, 300_000);
 
   it('is idempotent and keeps edits to identity data', async () => {
@@ -175,10 +180,10 @@ describe('module ① seed (fixtures)', () => {
     await HealthMonthly.updateOne({ _id: health._id }, { $set: { seeded: false } });
 
     // A live work order after the seeded ones.
-    const liveCode = `WO-${String(101 + first.workOrders.count).padStart(4, '0')}`;
+    const liveCode = `WO-${String(68 + first.workOrders.count).padStart(4, '0')}`;
     const shop = (await Workshop.findOne().lean())!;
     await WorkOrder.create({ orgId: shop.orgId, code: liveCode, vanId: 'EV-03', task: 'Live order', workshopId: shop._id, workshopName: shop.name, slot: { id: 'tomorrow_0800', label: 'Tomorrow 08:00', at: today }, createdAt: today });
-    await Counter.updateOne({ _id: 'WO' }, { $max: { seq: 101 + first.workOrders.count } });
+    await Counter.updateOne({ _id: 'WO' }, { $max: { seq: 68 + first.workOrders.count } });
 
     const again = await runSeed(opts());
     expect(again.history).toEqual(first.history);
@@ -203,6 +208,6 @@ describe('module ① seed (fixtures)', () => {
     expect(await WorkOrder.countDocuments({ seeded: true })).toBe(first.workOrders.count);
     expect(await WorkshopQueue.countDocuments({ seeded: true })).toBe(first.workOrders.count);
     expect(await WorkOrder.findOne({ code: liveCode }).lean()).toMatchObject({ task: 'Live order', seeded: false });
-    expect((await Counter.findById('WO').lean())!.seq).toBe(101 + first.workOrders.count);
+    expect((await Counter.findById('WO').lean())!.seq).toBe(68 + first.workOrders.count);
   }, 300_000);
 });

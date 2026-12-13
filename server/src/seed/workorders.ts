@@ -24,7 +24,8 @@ import { woCode } from '../modules/workorders/service.js';
  * never one a live order already uses.
  */
 
-export const SEEDED_WO_BASE = 100; // first seeded order: WO-0101
+/** First seeded order WO-0068: the 125 seeded orders end at WO-0192, so the first live order is WO-0193, as in the design. */
+export const SEEDED_WO_BASE = 67;
 
 const KINDS = {
   service: { task: 'Scheduled service', kind: 'oem' as const },
@@ -81,7 +82,10 @@ export async function seedWorkOrders(o: { log: Logger; orgId: Types.ObjectId }):
       })),
     );
   }
-  await Counter.updateOne({ _id: 'WO' }, { $max: { seq: n } }, { upsert: true });
+  // The counter continues after the seeded range or the highest live order, whichever is higher.
+  // Set (not $max), so moving the seeded range down (WO-0101 → WO-0068) also moves the counter.
+  const liveMax = [...taken].reduce((m, c) => Math.max(m, Number(c.slice(3)) || 0), 0);
+  await Counter.updateOne({ _id: 'WO' }, { $set: { seq: Math.max(n, liveMax) } }, { upsert: true });
   const first = docs[0]?.code ?? null;
   const last = docs[docs.length - 1]?.code ?? null;
   o.log.info('seed work orders', { count: docs.length, first, last, linkedIncidents: orders.filter((x) => x.incidentCode).length });

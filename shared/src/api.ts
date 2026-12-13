@@ -35,6 +35,14 @@ export type ErrorBody = z.infer<typeof errorBodySchema>;
 export const pipelineSchema = z.object({
   broker: z.boolean(),
   simulator: z.enum(['online', 'offline']),
+  /** When the simulator entered its current state (null before any status was seen). */
+  simulatorSince: z.string().nullable(),
+  /**
+   * While the simulator is offline, per-van "Telemetry delayed" is not raised: the outage shows
+   * here once instead. After it comes back, per-van delays resume after a
+   * 2-minute grace, at this time (null while offline).
+   */
+  vanDelayChecksFrom: z.string().nullable(),
   vansReporting: z.number(), // vans with telemetry in the last 3 min
   messagesPerS: z.number(),
   invalid: z.number(), // dropped invalid or oversized payloads since start

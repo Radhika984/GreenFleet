@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { project, unproject } from '@greenfleet/shared';
+import { pipelineSchema, project, unproject } from '@greenfleet/shared';
 import { systemClock } from '../src/core/clock.js';
 import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
@@ -104,7 +104,11 @@ afterAll(async () => {
 describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.io)', () => {
   it('initialises every van and receives 1 Hz telemetry from all of them', async () => {
     expect(await until(() => rt.ingest.vans.size === world.vans.length, 10_000)).toBe(true);
-    expect(rt.pipeline()).toMatchObject({ broker: true, simulator: 'online', vansReporting: world.vans.length, invalid: 0 });
+    const p = rt.pipeline();
+    expect(p).toMatchObject({ broker: true, simulator: 'online', vansReporting: world.vans.length, invalid: 0 });
+    // The simulator gate for per-van "Telemetry delayed": checks resume 2 min after it came online.
+    expect(Date.parse(p.vanDelayChecksFrom!) - Date.parse(p.simulatorSince!)).toBe(120_000);
+    expect(pipelineSchema.parse(p)).toEqual(p);
   }, 20_000);
 
   it('plans deliveries, sends routes and assigns depot bays', async () => {

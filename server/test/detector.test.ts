@@ -11,7 +11,7 @@ import { m002BaselinesExcess } from '../src/migrations/002-baselines-excess.js';
 import { m003HeatAirOffsets } from '../src/migrations/003-heat-air-offsets.js';
 import { Org } from '../src/models/org.js';
 import { Baselines, FLEET } from '../src/modules/anomaly/baselines.js';
-import { Detector, CLEAR_SAMPLES, DEBOUNCE_SAMPLES, HOT_MODULE_C, heatTarget } from '../src/modules/anomaly/detector.js';
+import { Detector, SIM_RECONNECT_GRACE_MS, CLEAR_SAMPLES, DEBOUNCE_SAMPLES, HOT_MODULE_C, heatTarget } from '../src/modules/anomaly/detector.js';
 import { Baseline } from '../src/modules/anomaly/model.js';
 import { BETA_MIN_N, MIN_BASELINE_N, ewKwStep } from '../src/modules/anomaly/stats.js';
 import { AlertRule, DEFAULT_RULES, ensureDefaultRules } from '../src/modules/rules/model.js';
@@ -52,7 +52,7 @@ type Over = Partial<Telemetry>;
  * Six vans: EV-07 under test and five others driving at 30 °C unless the test says otherwise.
  * feed() sends one 1 Hz sample of every van (the others first), as the ingest would apply it.
  */
-function setup(opts: { baseline?: 'steady' | 'wide' | 'none'; others?: string[] } = {}) {
+function setup(opts: { baseline?: 'steady' | 'wide' | 'none'; others?: string[]; simulatorGate?: { onlineSince: () => number | null; graceMs: number } } = {}) {
   const others = opts.others ?? OTHERS;
   const bus = new Bus();
   const clock = fixedClock(new Date(T0));
@@ -72,7 +72,7 @@ function setup(opts: { baseline?: 'steady' | 'wide' | 'none'; others?: string[] 
   }
   const live = lives.get(V)!;
   const ingest = { vans: lives, rangeKm: () => 42, staleMs: () => 180_000 } as unknown as Ingest;
-  const detector = new Detector({ bus, ingest, baselines, rules, log, clock });
+  const detector = new Detector({ bus, ingest, baselines, rules, log, clock, ...(opts.simulatorGate ? { simulatorGate: opts.simulatorGate } : {}) });
   detector.start();
   const opened: Detection[] = [];
   const cleared: { kind: string; v: string; at: number; reason: string }[] = [];
@@ -96,7 +96,13 @@ function setup(opts: { baseline?: 'steady' | 'wide' | 'none'; others?: string[] 
     return send(V, over, liveOver);
   };
   const mine = () => opened.filter((d) => d.v === V);
-  return { bus, clock, baselines, rules, live, detector, opened, mine, cleared, feed, now: () => t };
+  /** One message from one van at a given time (the others stay silent). */
+  const sendAt = (code: string, at: number) => {
+    t = at;
+    clock.set(new Date(at));
+    return send(code, {});
+  };
+  return { bus, clock, baselines, rules, live, detector, opened, mine, cleared, feed, sendAt, now: () => t };
 }
 
 beforeEach(clearDb);
@@ -767,6 +773,64 @@ describe('threshold rules at their boundaries (EXT-ANM-03)', () => {
     s.feed({}, {}, () => null); // only EV-07 resumes
     expect(s.cleared.map((c) => [c.kind, c.v])).toEqual([['telemetry_delay', V]]);
     await s.detector.stop();
+  });
+
+  describe('telemetry delayed and the simulator', () => {
+    const GRACE = SIM_RECONNECT_GRACE_MS;
+
+    it('simulator offline: no per-van incident, however long the vans are silent', async () => {
+      const s = setup({ simulatorGate: { onlineSince: () => null, graceMs: GRACE } }); // offline
+      s.feed();
+      const last = s.now();
+      for (const dt of [180_001, 600_000, 3_600_000]) {
+        s.clock.set(new Date(last + dt));
+        s.detector.checkDelays();
+      }
+      expect(s.opened).toEqual([]);
+      await s.detector.stop();
+    });
+
+    it('simulator online: a single silent van gets an incident; the reporting vans do not', async () => {
+      const s = setup({ others: ['EV-12', 'EV-03'], simulatorGate: { onlineSince: () => T0 - 3_600_000, graceMs: GRACE } });
+      s.feed();
+      const last = s.now();
+      // EV-12 and EV-03 keep reporting every 10 s; EV-07 goes silent.
+      for (let dt = 10_000; dt <= 180_000; dt += 10_000) {
+        s.sendAt('EV-12', last + dt);
+        s.sendAt('EV-03', last + dt);
+      }
+      s.clock.set(new Date(last + 180_001));
+      s.detector.checkDelays();
+      expect(s.opened.map((d) => [d.kind, d.v, d.facts.lastMessageAt])).toEqual([['telemetry_delay', V, last]]);
+      await s.detector.stop();
+    });
+
+    it('reconnect: nothing opens during the 2-minute grace; after it, only a van still silent opens', async () => {
+      let since: number | null = null;
+      const s = setup({ others: ['EV-12'], simulatorGate: { onlineSince: () => since, graceMs: GRACE } });
+      s.feed();
+      const last = s.now();
+      // Ten minutes of outage: nothing opens.
+      s.clock.set(new Date(last + 600_000));
+      s.detector.checkDelays();
+      expect(s.opened).toEqual([]);
+      // The simulator comes back; EV-12 reports again at once, EV-07 stays silent.
+      since = last + 600_000;
+      for (const dt of [1000, 30_000, 60_000, 90_000, GRACE - 1]) {
+        s.sendAt('EV-12', since + dt);
+        s.detector.checkDelays();
+      }
+      expect(s.opened).toEqual([]);
+      s.sendAt('EV-12', since + GRACE);
+      s.detector.checkDelays();
+      expect(s.opened.map((d) => [d.kind, d.v])).toEqual([['telemetry_delay', V]]);
+      // Going offline again pauses new delays.
+      since = null;
+      s.clock.set(new Date(last + 3_600_000));
+      s.detector.checkDelays();
+      expect(s.opened).toHaveLength(1);
+      await s.detector.stop();
+    });
   });
 
   it('reads thresholds from the saved Alert rules', async () => {

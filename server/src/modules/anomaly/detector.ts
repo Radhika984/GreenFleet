@@ -97,7 +97,17 @@ export interface DetectorDeps {
   rules: RuleStore;
   log: Logger;
   clock: Clock;
+  /**
+   * Simulator gate for "Telemetry delayed". When given: while the simulator
+   * reports offline no per-van delay opens (one outage, shown in /api/health and Settings › Data
+   * sources), and after it comes back online per-van delays resume after `graceMs`. Without it
+   * (the offline sweep, unit tests) every van is checked as before.
+   */
+  simulatorGate?: { onlineSince: () => number | null; graceMs: number };
 }
+
+/** Grace after the simulator comes back online before per-van delays can open. */
+export const SIM_RECONNECT_GRACE_MS = 2 * 60_000;
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -361,6 +371,11 @@ export class Detector {
     if (!rule.enabled) return;
     const ms = (rule.params.min ?? 3) * 60_000;
     const now = this.d.clock.now().getTime();
+    const gate = this.d.simulatorGate;
+    if (gate) {
+      const since = gate.onlineSince();
+      if (since === null || now - since < gate.graceMs) return;
+    }
     for (const live of this.d.ingest.vans.values()) {
       const w = this.watch(live.code);
       if (!w.rule.telemetry_delay && now - live.recvAt > ms) {
