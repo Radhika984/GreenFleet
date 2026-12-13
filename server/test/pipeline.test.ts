@@ -2,18 +2,19 @@ import { createServer, type Server } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { project } from '@greenfleet/shared';
+import { project, unproject } from '@greenfleet/shared';
 import { systemClock } from '../src/core/clock.js';
 import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
 import { Types } from 'mongoose';
-import { Bay } from '../src/modules/chargers/model.js';
+import { Bay, Charger } from '../src/modules/chargers/model.js';
 import { Van } from '../src/modules/vans/model.js';
 import { DayPlan, Route } from '../src/modules/ops/model.js';
 import { TelemetryRaw } from '../src/modules/telemetry/model.js';
 import { SESSION_COOKIE } from '../src/realtime/io.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
-import { seedWorld, type World } from './fixtures/world.js';
+import { gid, seedWorld, type World } from './fixtures/world.js';
+import { HUB_POWER_WHEN_UNKNOWN_KW } from '@greenfleet/shared';
 import { startTestDb } from './mongo.js';
 
 /**
@@ -30,6 +31,7 @@ let http: Server;
 let port: number;
 let rt: Runtime;
 let world: World;
+let hubsAtFirstVan = -1;
 const log = createMemoryLogger();
 const sockets: Socket[] = [];
 
@@ -58,6 +60,14 @@ beforeAll(async () => {
   db = await startTestDb();
   await syncAllIndexes(createMemoryLogger());
   world = await seedWorld();
+  // Two public chargers on the grid (module ④): real-shaped records, unknown power.
+  for (const [i, node] of [gid(6, 6), gid(10, 3)].entries()) {
+    const nd = rt0Node(node);
+    await Charger.create({
+      orgId: world.orgId, source: 'osm', sourceId: `node/${900 + i}`, name: `Test Hub ${i + 1}`, displayName: `Test Hub ${i + 1} · Test Nagar`,
+      lat: nd.lat, lon: nd.lon, x: nd.x, y: nd.y, nodeId: node, snapM: 0, connectors: 2, powerKw: null, licence: 'ODbL', seededAt: new Date(),
+    });
+  }
   http = createServer();
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
   port = (http.address() as { port: number }).port;
@@ -67,7 +77,22 @@ beforeAll(async () => {
     jwtSecret: SECRET, deviceToken: DEVICE, clientOrigin: 'http://localhost:5173', aroundTheClock: true, seed: 'pipeline',
     simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'pipeline-sim', phoneDelayMs: () => 50 },
   });
+  // Hubs known when the first telemetry arrives, < 10 s after start (the periodic snapshot).
+  const t0 = Date.now();
+  while (rt.ingest.vans.size === 0 && Date.now() - t0 < 10_000) await wait(50);
+  hubsAtFirstVan = rt.chargerStatus.hubIds().length;
 }, 300_000);
+
+function rt0Node(id: number) {
+  const r = Math.floor((id - 500_000) / 100);
+  const c = (id - 500_000) % 100;
+  const x = 2000 + c * 120;
+  const y = 1500 + r * 120;
+  return { x, y, ...unprojectXY(x, y) };
+}
+function unprojectXY(x: number, y: number) {
+  return unproject(x, y);
+}
 
 afterAll(async () => {
   for (const s of sockets) s.disconnect();
@@ -203,4 +228,88 @@ describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.
     const moved = [...rt.ingest.vans.values()].filter((v) => v.day.km > 0.02);
     expect(moved.length).toBeGreaterThanOrEqual(2);
   }, 30_000);
+});
+
+describe('module ④: the van drives the chosen route to a real charger (EXT-RTE-03)', () => {
+  it('the simulator reports every hub at start-up and on reconnect, not only every 10 s', async () => {
+    // Start-up: recorded in beforeAll, from the runtime's start until the first van reported.
+    expect(hubsAtFirstVan).toBe(2);
+    // Reconnect: forget the hubs, drop the simulator's MQTT connection, and expect every hub
+    // straight after it is back online (well before the next 10 s snapshot).
+    rt.chargerStatus.onSim({ v: 1, t: Date.now(), bays: [], hubs: [] });
+    const seen: { kind: 'online' | 'chargers'; at: number; hubs?: number }[] = [];
+    const off1 = rt.bus.on('simStatus', (st) => {
+      if (st.state === 'online') seen.push({ kind: 'online', at: Date.now() });
+    });
+    const off2 = rt.bus.on('simChargers', (c) => void seen.push({ kind: 'chargers', at: Date.now(), hubs: c.hubs.length }));
+    expect(rt.broker.disconnectSimulator()).toBe(1);
+    expect(await until(() => seen.some((x) => x.kind === 'online'), 10_000)).toBe(true);
+    expect(await until(() => rt.chargerStatus.hubIds().length === 2, 3_000)).toBe(true);
+    off1();
+    off2();
+    const online = seen.find((x) => x.kind === 'online')!;
+    const first = seen.find((x) => x.kind === 'chargers' && x.at >= online.at - 50)!;
+    expect(first.hubs).toBe(2);
+    expect(first.at - online.at).toBeLessThan(1000);
+  }, 30_000);
+
+  it('scores the real hubs from live simulator state, reroutes EV-07, which follows the route and plugs in there', async () => {
+    expect(await until(() => rt.chargerStatus.hubIds().length === 2, 15_000)).toBe(true);
+    // The previous test reconnected the simulator, which re-initialises the fleet: wait until
+    // EV-07 is back on a job (a reroute sent during the re-init would be replaced by it).
+    expect(await until(() => !rt.ops.initialisingFleet && !['unknown', 'parked'].includes(rt.ops.phases()['EV-07']!), 20_000)).toBe(true);
+    const live = rt.ingest.vans.get('EV-07')!;
+    const res = rt.optimizer.options({
+      van: { code: 'EV-07', x: live.x, y: live.y, soc: live.last.soc, kwhPerKm: live.kwhPerKm14d, capacityKwh: live.capacityKwh },
+      now: Date.now(),
+    })!;
+    const hubs = res.options.filter((o) => o.kind === 'hub');
+    expect(hubs.map((o) => o.name).sort()).toEqual(['Test Hub 1 · Test Nagar', 'Test Hub 2 · Test Nagar']); // only the real ones
+    expect(res.widened).toBe(true); // 2 < 3 near
+    const chosen = hubs[0]!;
+
+    // Follow EV-07's telemetry from the reroute on, at 10× so the test stays short.
+    const positions: [number, number][] = [];
+    const events: { type: string; data: Record<string, unknown> }[] = [];
+    const offT = rt.bus.on('telemetry', (t) => {
+      if (t.id === 'EV-07') positions.push(project(t.lat, t.lon));
+    });
+    const offE = rt.bus.on('vanEvent', (e) => {
+      if (e.id === 'EV-07') events.push({ type: e.type, data: e.data });
+    });
+    await rt.broker.publishCmd('EV-07', { v: 1, cmdId: 'm4-ts', type: 'time_scale', data: { scale: 10 } });
+    const { routeId } = await rt.ops.reroute('EV-07', { kind: 'hub', chargerId: chosen.chargerId, name: chosen.name, powerKw: HUB_POWER_WHEN_UNKNOWN_KW.value, path: chosen.path }, 'test');
+    const route = await Route.findOne({ routeId }).lean();
+    expect(route).toMatchObject({ purpose: 'reroute', targetId: chosen.chargerId, createdBy: 'test', active: true });
+    expect(rt.ops.phases()['EV-07']).toBe('to_charger');
+
+    const plugged = await until(() => events.some((e) => e.type === 'plugged' || e.type === 'queued'), 40_000);
+    offT();
+    offE();
+    await rt.broker.publishCmd('EV-07', { v: 1, cmdId: 'm4-ts1', type: 'time_scale', data: { scale: 1 } });
+    expect(plugged, JSON.stringify(events)).toBe(true);
+    const at = events.find((e) => e.type === 'plugged' || e.type === 'queued')!;
+    expect(at.data.chargerId).toBe(chosen.chargerId);
+    // Every position after the reroute (bar the first, sent before the command applied) lies on
+    // the chosen route's polyline, and the van ends at the charger's node.
+    const pts = chosen.path.points;
+    const distToRoute = (x: number, y: number) => {
+      let best = Infinity;
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1]!;
+        const [bx, by] = pts[i]!;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        best = Math.min(best, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+      }
+      return best;
+    };
+    const after = positions.slice(2);
+    expect(after.length).toBeGreaterThan(3);
+    expect(Math.max(...after.map(([x, y]) => distToRoute(x, y)))).toBeLessThan(2);
+    const end = rt.graph.xyOf(chosen.nodeId);
+    const last = after[after.length - 1]!;
+    expect(Math.hypot(last[0] - end.x, last[1] - end.y)).toBeLessThan(2);
+  }, 60_000);
 });

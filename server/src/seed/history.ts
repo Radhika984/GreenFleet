@@ -1,4 +1,5 @@
-import { dieselKgPerKm, factors, gridKgForKwh } from '@greenfleet/shared';
+import { Battery } from '@greenfleet/simulator';
+import { dieselKgPerKm, factors, gridKgForKwh, HUB_POWER_WHEN_UNKNOWN_KW } from '@greenfleet/shared';
 import { IST_OFFSET_MS, localDay, localMidnight, rng, type Rng } from '@greenfleet/shared';
 export { IST_OFFSET_MS, localDay, localMidnight };
 import { DAY_MS, SERVICE_INTERVAL_DAYS, type VanProfile } from './profiles.js';
@@ -11,7 +12,11 @@ import { DAY_MS, SERVICE_INTERVAL_DAYS, type VanProfile } from './profiles.js';
  * - monthly battery health (SoH) and cycle counts,
  * - service, tyre-rotation and battery heat events,
  * - 30 days of the slim per-minute series (pack temperature, discharge, voltage sag)
- *   used by the backtest, with the heat episodes behind the events above.
+ *   used by the backtest, with the heat episodes behind the events above. The pack
+ *   temperature comes from the simulator's own battery model (same physics as live), and
+ *   about a third of the shifts include a public-hub charging session entered straight from
+ *   driving and left by driving off (or parking for lunch), so the detector's driving and
+ *   charging βs are learnt in every mode from the first start.
  * Climate normals and habit ranges are seed assumptions.
  */
 
@@ -87,8 +92,37 @@ function isWorkingDay(r: Rng, day: string): boolean {
   return dow === 0 ? r.chance(0.25) : r.chance(0.97);
 }
 
-/** One shift of per-minute values: pack temperature follows load and air temperature with lag. */
-export function shiftSeries(r: Rng, month: number, episodes: Episode[]) {
+/** A public-hub charging session in a seeded shift (minutes after shift start). */
+export interface HubSession {
+  startMin: number;
+  durMin: number;
+}
+
+/** Charging power at a hub in the seeded history: the approved 7.4 kW assumption. */
+export const SEED_HUB_KW = HUB_POWER_WHEN_UNKNOWN_KW.value;
+const LUNCH = { start: 300, end: 340 }; // 13:00–13:40
+const LEAD_MIN = 15; // driving into and out of a hub session
+
+/**
+ * The hub session of a shift, or none (about a third of shifts): 25–60 min, entered from
+ * 15 min of driving; a quarter of them end at the lunch break (charge, then parked), the rest
+ * are followed by 15 min of driving off.
+ */
+export function planHubSession(r: Rng): HubSession | null {
+  if (!r.chance(0.35)) return null;
+  const durMin = r.int(25, 60);
+  if (r.chance(0.25)) return { startMin: LUNCH.start - durMin, durMin };
+  const morning = r.chance(0.5);
+  const startMin = morning ? r.int(LEAD_MIN + 30, LUNCH.start - durMin - LEAD_MIN) : r.int(LUNCH.end + LEAD_MIN, 12 * 60 - durMin - LEAD_MIN - 10);
+  return { startMin, durMin };
+}
+
+/**
+ * One shift of per-minute values. The pack is the simulator's Battery (module offsets, first-order
+ * approach to air + 4 °C + 1.1 °C per kW of driving or 0.55 per kW of charging, τ 8 min),
+ * stepped once a minute with the minute's load; heat episodes are added on top.
+ */
+export function shiftSeries(r: Rng, month: number, episodes: Episode[], hub: HubSession | null = null) {
   const [mx, mn] = CLIMATE[month]!;
   const minutes = (SHIFT_HOURS.end - SHIFT_HOURS.start) * 60;
   const air = (min: number) => {
@@ -109,17 +143,25 @@ export function shiftSeries(r: Rng, month: number, episodes: Episode[]) {
   const t: number[] = [];
   const kw: number[] = [];
   const sag: number[] = [];
+  const battery = new Battery(factors.batteryCapacity.value, 90, air(0), () => r.next());
   let driving = true;
-  let kwAvg = 3;
-  let temp = air(0) + 2;
+  const drive = () => clamp(r.normal(6.2, 1.8), 0.8, 14);
   for (let m = 0; m < minutes; m++) {
-    const lunch = m >= 300 && m < 340; // 13:00–13:40
-    if (lunch) driving = false;
-    else driving = driving ? !r.chance(0.08) : r.chance(0.25);
-    const k = driving ? clamp(r.normal(6.2, 1.8), 0.8, 14) : clamp(r.normal(0.25, 0.1), 0, 1);
-    kwAvg += (k - kwAvg) / 5;
-    const target = air(m) + 4 + 1.1 * kwAvg + extra(m);
-    temp += (target - temp) / 8 + r.normal(0, 0.05);
+    const lunch = m >= LUNCH.start && m < LUNCH.end;
+    const hubEnd = hub ? hub.startMin + hub.durMin : -1;
+    const charging = hub !== null && m >= hub.startMin && m < hubEnd;
+    const lead = hub !== null && ((m >= hub.startMin - LEAD_MIN && m < hub.startMin) || (!lunch && m >= hubEnd && m < hubEnd + LEAD_MIN));
+    let k: number;
+    if (charging) k = -SEED_HUB_KW;
+    else if (lunch) {
+      driving = false;
+      k = clamp(r.normal(0.25, 0.1), 0, 1);
+    } else {
+      driving = lead || (driving ? !r.chance(0.08) : r.chance(0.25));
+      k = driving ? drive() : clamp(r.normal(0.25, 0.1), 0, 1);
+    }
+    battery.step(k, 60, air(m));
+    const temp = battery.packC + extra(m) + r.normal(0, 0.05);
     t.push(Math.round(temp * 10));
     kw.push(Math.round(k * 10));
     sag.push(Math.round(clamp(k * 0.85 + r.normal(0, 0.15), 0, 20) * 10));
@@ -164,7 +206,9 @@ export function generateHistory(today: Date, profiles: VanProfile[]): History {
         if (forcedWarm.has(day) || severe || r.chance(0.025)) {
           episodes.push({ startMin: r.int(60, 560), riseMin: r.int(20, 40), extraC: severe ? r.range(16, 20) : r.range(6, 9) });
         }
-        const series = shiftSeries(r, month, episodes);
+        // Its own random stream per van-day, so the minute series never shifts the other seeded values.
+        const rm = rng(`minutes:${p.code}:${day}`);
+        const series = shiftSeries(rm, month, episodes, planHubSession(rm));
         const midnight = localMidnight(day).getTime();
         for (let h = 0; h < SHIFT_HOURS.end - SHIFT_HOURS.start; h++) {
           const hStart = new Date(midnight + (SHIFT_HOURS.start + h) * 3_600_000);

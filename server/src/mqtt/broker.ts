@@ -35,6 +35,8 @@ export interface Broker {
   readonly port: number;
   publishCmd(van: string, cmd: Cmd): Promise<void>;
   stats(): { simulatorConnected: boolean; clients: number; invalid: Record<string, number>; dropped: number };
+  /** Closes the simulator's connections (it reconnects by itself). Tests of the reconnect path. */
+  disconnectSimulator(): number;
   close(): Promise<void>;
 }
 
@@ -87,11 +89,18 @@ export async function startBroker(opts: BrokerOptions): Promise<Broker> {
     },
   });
 
+  const simConns = new Set<Client>();
   aedes.on('client', (c) => {
-    if ((c as RoleClient)[ROLE] === 'simulator') simClients++;
+    if ((c as RoleClient)[ROLE] === 'simulator') {
+      simClients++;
+      simConns.add(c);
+    }
   });
   aedes.on('clientDisconnect', (c) => {
-    if ((c as RoleClient)[ROLE] === 'simulator') simClients = Math.max(0, simClients - 1);
+    if ((c as RoleClient)[ROLE] === 'simulator') {
+      simClients = Math.max(0, simClients - 1);
+      simConns.delete(c);
+    }
   });
 
   aedes.on('publish', (packet, client) => {
@@ -148,6 +157,11 @@ export async function startBroker(opts: BrokerOptions): Promise<Broker> {
         );
       }),
     stats: () => ({ simulatorConnected: simClients > 0, clients: aedes.connectedClients, invalid: { ...invalid }, dropped }),
+    disconnectSimulator: () => {
+      const n = simConns.size;
+      for (const c of [...simConns]) c.close();
+      return n;
+    },
     close: () =>
       new Promise((resolve) => {
         server.close(() => aedes.close(() => resolve()));

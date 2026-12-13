@@ -262,6 +262,22 @@ describe('load adjustment: a van working harder runs warmer, which is normal', (
     expect(log.lines.some((l) => l.msg === 'load β source' && l.load === 'drive')).toBe(true);
   });
 
+  it('when neither fit is precise any more, the last precise β is kept, not 0', () => {
+    const log = createMemoryLogger();
+    const b = new Baselines(log, fixedClock(new Date(T0)));
+    for (const m of loadMinutes(V, 600, 1.1, 'idle')) b.add(m);
+    const first = b.beta(V, 'idle');
+    expect(first.charge).toMatchObject({ source: 'van', held: false });
+    // Weeks of minutes with no charging variation and a noisy excess: the fit loses precision.
+    for (let i = 0; i < 40_000; i++) b.add({ v: V, start: T0 + i * 60_000, excess: (i % 2 ? 1 : -1) * 0.8, kw: 0.2, sag: null, spd: 0, loadDiff: { d: 0.3 * Math.sin(i / 9), c: 0 }, tMode: 'idle' });
+    const later = b.beta(V, 'idle');
+    expect(later.charge).toMatchObject({ source: 'van', held: true, beta: first.charge.beta });
+    expect(later.charge.why).toMatch(/own β imprecise.*fleet β imprecise.*last precise own β kept$/);
+    // Kept across a restart: see 'a kept (last precise) β survives a restart'.
+    const line = log.lines.find((l) => l.msg === 'load β source' && l.mode === 'idle' && l.load === 'charge' && String(l.why).includes('kept'));
+    expect(line).toBeDefined();
+  });
+
   it('a load that never varied has no β of its own: the other is fitted alone (fix D)', () => {
     const b = new Baselines(createMemoryLogger(), fixedClock(new Date(T0)));
     for (const m of loadMinutes(V, 600)) b.add({ ...m, loadDiff: { d: m.loadDiff.d, c: 0 }, excess: 1.1 * m.loadDiff.d });
@@ -777,6 +793,18 @@ describe('baseline persistence (EXT-ANM-04)', () => {
     expect(b.raw(V, 'drive')!.packExcess.n).toBe(before.n);
     b.add({ v: V, start: T0, excess: 0, kw: 6, sag: 5.1, spd: 36 });
     expect(b.raw(V, 'drive')!.packExcess.n).toBe(before.n + 1);
+  });
+
+  it('a kept (last precise) β survives a restart', async () => {
+    const clock = fixedClock(new Date(T0));
+    const a = new Baselines(createMemoryLogger(), clock);
+    for (const m of loadMinutes(V, 600, 1.1, 'idle')) a.add(m);
+    const precise = a.beta(V, 'idle').charge.beta; // recorded as the last precise β
+    for (let i = 0; i < 40_000; i++) a.add({ v: V, start: T0 + i * 60_000, excess: (i % 2 ? 1 : -1) * 0.8, kw: 0.2, sag: null, spd: 0, loadDiff: { d: 0.3 * Math.sin(i / 9), c: 0 }, tMode: 'idle' });
+    await a.save();
+    const b = new Baselines(createMemoryLogger(), clock);
+    await b.load();
+    expect(b.beta(V, 'idle').charge).toMatchObject({ source: 'van', held: true, beta: precise });
   });
 
   it('on a fresh database builds the baselines once from the stored minute history, against the fleet median of each minute', async () => {

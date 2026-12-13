@@ -6,7 +6,7 @@ import type { Clock } from '../../core/clock.js';
 import type { Logger } from '../../core/log.js';
 import { Org } from '../../models/org.js';
 import { Bay } from '../chargers/model.js';
-import type { RoadGraph } from '../routing/graph.js';
+import { TRAVEL_TIME_FACTOR, type RoadGraph } from '../routing/graph.js';
 import type { Ingest } from '../telemetry/ingest.js';
 import { VanState } from '../telemetry/model.js';
 import { Van } from '../vans/model.js';
@@ -55,7 +55,7 @@ export const DESIGN_START: Record<string, { soc: number; at: 'road' | 'bay' | 'd
   'EV-30': { soc: 100, at: 'depot' },
 };
 
-type Phase = 'unknown' | 'trip' | 'to_depot' | 'waiting_bay' | 'charging' | 'reloading' | 'parked';
+type Phase = 'unknown' | 'trip' | 'to_depot' | 'to_charger' | 'waiting_bay' | 'charging' | 'reloading' | 'parked';
 
 interface OpsVan {
   code: string;
@@ -66,6 +66,8 @@ interface OpsVan {
   routeId: string | null;
   routeKwhStart: number;
   bayN: number | null;
+  /** Module ④: the charger a reroute is driving to (charges there on arrival). */
+  reroute: { kind: 'hub' | 'depot'; chargerId: string | null; powerKw: number } | null;
   readyAt: number;
   /** When the van was last initialised: its position is known from the first telemetry after this. */
   initAt: number;
@@ -127,7 +129,7 @@ export class Operations {
   private track(v: { _id: Types.ObjectId; code: string; driverId?: unknown; capacityKwh: number }): OpsVan {
     const ov: OpsVan = {
       code: v.code, id: v._id, driver: !!v.driverId, capacityKwh: v.capacityKwh, phase: 'unknown', routeId: null,
-      routeKwhStart: 0, bayN: null, readyAt: 0, initAt: 0, chain: Promise.resolve(),
+      routeKwhStart: 0, bayN: null, reroute: null, readyAt: 0, initAt: 0, chain: Promise.resolve(),
     };
     this.vans.set(v.code, ov);
     return ov;
@@ -308,7 +310,7 @@ export class Operations {
       if (!p) continue;
       legs.push({ kind: 'drop', dropN: dr.n, points: p.points.map(([x, y]) => [round1(x), round1(y)]), speeds: p.speeds, dwellS: this.d.planner.dwellS(dr.parcels) });
       lengthM += p.lengthM;
-      durationS += p.durationS / 0.775 + this.d.planner.dwellS(dr.parcels);
+      durationS += p.durationS / TRAVEL_TIME_FACTOR + this.d.planner.dwellS(dr.parcels);
       prev = dr.nodeId;
     }
     // Enough charge for this trip and the way back, with the reserve? (M5 replaces this with the low-charge rule.)
@@ -332,7 +334,7 @@ export class Operations {
     if (!p) return this.d.log.warn('no route to the depot', { van: ov.code });
     const leg: Leg = { kind: 'depot', points: p.points.map(([x, y]) => [round1(x), round1(y)]), speeds: p.speeds, dwellS: 0 };
     await this.sendRoute(ov, {
-      purpose, legs: [leg], lengthM: p.lengthM, durationS: p.durationS / 0.775,
+      purpose, legs: [leg], lengthM: p.lengthM, durationS: p.durationS / TRAVEL_TIME_FACTOR,
       from: this.d.planner.placeOf(live.x, live.y) ?? 'On the road', to: 'Depot', drops: [], trip: null, planId: null,
     });
     ov.phase = 'to_depot';
@@ -340,8 +342,11 @@ export class Operations {
 
   private async sendRoute(
     ov: OpsVan,
-    r: { purpose: 'drops' | 'depot' | 'charge'; legs: Leg[]; lengthM: number; durationS: number; from: string; to: string; drops: number[]; trip: number | null; planId: Types.ObjectId | null },
-  ): Promise<void> {
+    r: {
+      purpose: 'drops' | 'depot' | 'charge' | 'reroute'; legs: Leg[]; lengthM: number; durationS: number; from: string; to: string; drops: number[]; trip: number | null; planId: Types.ObjectId | null;
+      targetId?: string | null; createdBy?: string;
+    },
+  ): Promise<string> {
     const live = this.live(ov.code)!;
     const now = this.d.clock.now();
     await this.releaseBay(ov);
@@ -350,12 +355,65 @@ export class Operations {
     await Route.create({
       v: ov.code, routeId, purpose: r.purpose, planId: r.planId, trip: r.trip, from: r.from, to: r.to, drops: r.drops,
       geom: r.legs.flatMap((l, i) => (i === 0 ? l.points : l.points.slice(1))), lengthM: Math.round(r.lengthM),
-      startedAt: now, etaAt: new Date(now.getTime() + r.durationS * 1000), createdBy: 'operations', active: true,
+      startedAt: now, etaAt: new Date(now.getTime() + r.durationS * 1000), createdBy: r.createdBy ?? 'operations', targetId: r.targetId ?? null, active: true,
       startOdo: live.last.odo,
     });
     ov.routeId = routeId;
     ov.routeKwhStart = live.kwhCounter;
+    if (r.purpose !== 'reroute') ov.reroute = null;
     await this.cmd(ov.code, 'route', { routeId, purpose: r.purpose, legs: r.legs });
+    return routeId;
+  }
+
+  /**
+   * Module ④ (EXT-RTE-03): sends the van along the optimizer's route to the chosen charger,
+   * replacing its current route; on arrival it charges there to the charging-policy target
+   * (a public hub, or a depot bay), then continues its remaining drops. Resolves once the
+   * route command is published.
+   */
+  async reroute(
+    code: string,
+    opt: { kind: 'hub' | 'depot'; chargerId: string | null; name: string; powerKw: number; path: { points: [number, number][]; speeds: number[]; lengthM: number; durationS: number } },
+    createdBy: string,
+  ): Promise<{ routeId: string }> {
+    const ov = this.vans.get(code);
+    if (!ov) throw new Error(`unknown van ${code}`);
+    // A fleet re-initialisation (simulator reconnect) resets every van's route: wait for it,
+    // or it would replace this reroute.
+    if (this.initialising) await this.initialising;
+    let routeId = '';
+    await this.serial(code, async () => {
+      const live = this.live(code);
+      const leg: Leg = { kind: opt.kind === 'hub' ? 'hub' : 'depot', points: opt.path.points.map(([x, y]) => [round1(x), round1(y)]), speeds: opt.path.speeds, dwellS: 0 };
+      routeId = await this.sendRoute(ov, {
+        purpose: 'reroute', legs: [leg], lengthM: opt.path.lengthM, durationS: opt.path.durationS / TRAVEL_TIME_FACTOR,
+        from: live ? (this.d.planner.placeOf(live.x, live.y) ?? 'On the road') : 'On the road', to: opt.name, drops: [], trip: null, planId: null,
+        targetId: opt.kind === 'hub' ? opt.chargerId : 'depot', createdBy,
+      });
+      ov.reroute = { kind: opt.kind, chargerId: opt.chargerId, powerKw: opt.powerKw };
+      ov.phase = 'to_charger';
+    });
+    return { routeId };
+  }
+
+  /** A fleet (re)initialisation is in progress. */
+  get initialisingFleet(): boolean {
+    return this.initialising !== null;
+  }
+
+  /** Charging-policy target, % (Settings › Charging policy). */
+  get chargeTargetPct(): number {
+    return this.targetPct;
+  }
+
+  /** Vans at the depot waiting for a bay (charger status, EXT-OCM-04). */
+  waitingForBay(): number {
+    return [...this.vans.values()].filter((v) => v.phase === 'waiting_bay').length;
+  }
+
+  codeOf(id: string): string | null {
+    for (const v of this.vans.values()) if (String(v.id) === id) return v.code;
+    return null;
   }
 
   /** Assigns the lowest free working bay and starts charging, or waits for one. */
@@ -403,6 +461,14 @@ export class Operations {
         if (String(e.data.routeId) !== ov.routeId) return; // a superseded route
         await this.finishRoute(ov);
         const purpose = e.data.purpose;
+        if (purpose === 'reroute' && ov.reroute) {
+          // Arrived at the chosen charger: plug in (a hub may queue the van; the simulator models it).
+          const rr = ov.reroute;
+          ov.reroute = null;
+          if (rr.kind === 'depot') return this.requestBay(ov);
+          ov.phase = 'charging';
+          return this.cmd(ov.code, 'charge', { where: 'hub', chargerId: rr.chargerId!, powerKw: rr.powerKw, targetPct: this.targetPct });
+        }
         if (purpose === 'depot' || purpose === 'charge') {
           ov.phase = 'parked';
           const soc = this.live(ov.code)?.last.soc ?? 0;

@@ -8,6 +8,8 @@ import { MapLayer } from './modules/map/model.js';
 import { Operations } from './modules/ops/operations.js';
 import { Planner, type Place } from './modules/ops/planner.js';
 import { loadRoadGraph, type RoadGraph } from './modules/routing/graph.js';
+import { RouteOptimizer } from './modules/routing/optimizer.js';
+import { ChargerStatus, loadHubs } from './modules/chargers/status.js';
 import { Ingest } from './modules/telemetry/ingest.js';
 import { startBroker, type Broker } from './mqtt/broker.js';
 import { startRealtime, type Realtime } from './realtime/io.js';
@@ -45,6 +47,8 @@ export interface Runtime {
   baselines: Baselines;
   detector: Detector;
   graph: RoadGraph;
+  chargerStatus: ChargerStatus;
+  optimizer: RouteOptimizer;
   planner: Planner;
   pipeline(): Pipeline;
   stop(): Promise<void>;
@@ -62,7 +66,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   const planner = new Planner(graph, places, rand);
   o.log.info('road graph loaded', { nodes: graph.size, edges: graph.edges.length, places: places.length, anchors: planner.anchorPlaces.length, ms: Math.round(performance.now() - t0) });
 
-  const org = await Org.findOne({}, { 'depot.nodeId': 1 }).lean();
+  const org = await Org.findOne({}, { _id: 1, 'depot.nodeId': 1 }).lean();
   if (!org?.depot?.nodeId || !graph.has(org.depot.nodeId)) throw new Error('depot node missing from the road graph (run the seed)');
 
   const bus = new Bus((event, err) => o.log.error('bus listener failed', { event, err }));
@@ -92,6 +96,13 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   });
   const ops = new Operations({ bus, sink: broker, ingest, graph, planner, log: o.log, clock: o.clock, rand, aroundTheClock: o.aroundTheClock });
   await ops.start();
+  const chargerStatus = new ChargerStatus({
+    bus, ingest, log: o.log, orgId: org._id, codeOf: (id) => ops.codeOf(id), targetPct: () => ops.chargeTargetPct, waitingForBay: () => ops.waitingForBay(),
+  });
+  await chargerStatus.start();
+  const hubs = await loadHubs();
+  const optimizer = new RouteOptimizer(graph, { nodeId: org.depot.nodeId, name: 'Return to depot' }, hubs, chargerStatus);
+  o.log.info('route optimizer ready', { hubs: hubs.length });
 
   let sim: { stop(): Promise<void> } | null = null;
   if (o.simulator) {
@@ -140,8 +151,9 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   };
 
   return {
-    bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector,
+    bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer,
     async stop() {
+      chargerStatus.stop();
       clearInterval(rateTimer);
       stopRetention();
       if (sim) await sim.stop();

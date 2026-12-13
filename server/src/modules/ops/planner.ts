@@ -1,4 +1,4 @@
-import type { RoadGraph } from '../routing/graph.js';
+import { TRAVEL_TIME_FACTOR, type RoadGraph } from '../routing/graph.js';
 
 /**
  * Delivery planner (D1, EXT-SIM-03). Every name comes from OpenStreetMap: drops are real
@@ -20,7 +20,7 @@ export const PLAN = {
   dwellBaseS: 60,
   dwellPerParcelS: 45,
   /** Average traffic factor of the simulator (0.55–1.0), used for ETAs. */
-  trafficAvg: 0.775,
+  trafficAvg: TRAVEL_TIME_FACTOR,
   slackMinMin: 20,
   slackMaxMin: 60,
   /** A place needs this many candidate nodes to anchor a plan. */

@@ -23,6 +23,8 @@ import { Baselines } from '../../src/modules/anomaly/baselines.js';
 import { Detector, HOT_MODULE_C } from '../../src/modules/anomaly/detector.js';
 import { RuleStore } from '../../src/modules/rules/store.js';
 import { Ingest } from '../../src/modules/telemetry/ingest.js';
+import { generateHistory } from '../../src/seed/history.js';
+import { vanProfiles } from '../../src/seed/profiles.js';
 
 export interface CaseOptions {
   seed: number;
@@ -35,6 +37,12 @@ export interface CaseOptions {
   faultH: number;
   faultEveryMin: number;
   faultHoldMin: number;
+  /**
+   * Start from baselines bootstrapped from the seeded history (30 days of minutes before the
+   * sweep's start, as `npm run seed` writes them), as a freshly seeded database does; default
+   * true. False: start from empty baselines.
+   */
+  seedHistory?: boolean;
   /** Called every simulated hour with a one-line fleet summary (debugging). */
   progress?: (line: string) => void;
 }
@@ -94,7 +102,7 @@ export interface CaseResult {
     /** Minutes of the scored window per thermal mode, over all vans. */
     modeMinutes: Record<string, number>;
     /** Per mode and load (e.g. "charge/drive"): β range over the vans, its source counts and the fleet R². */
-    beta: Record<string, { min: number; max: number; van: number; fleet: number; none: number; fleetR2: number | null }>;
+    beta: Record<string, { min: number; max: number; van: number; fleet: number; none: number; held: number; fleetR2: number | null }>;
     hubCharges: number;
     bayCharges: number;
     highwayLegs: number;
@@ -102,6 +110,8 @@ export interface CaseResult {
     longIdles: number;
     maxSpeedKph: number;
     errors: number;
+    /** Minutes of seeded history replayed into the baselines before the warm-up (0: none). */
+    seededMinutes: number;
   };
 }
 
@@ -128,9 +138,10 @@ const hourIst = (t: number) => (((t + IST_MS) % 86_400_000) + 86_400_000) % 86_4
 const iso = (t: number) => new Date(t + IST_MS).toISOString().slice(5, 16).replace('T', ' ') + ' IST';
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-export function runCase(o: CaseOptions): CaseResult {
+export async function runCase(o: CaseOptions): Promise<CaseResult> {
   mongoose.set('bufferCommands', false); // timeline writes fail at once: no database in the sweep
   const wall0 = Date.now();
+  let seededMinutes = 0;
   const r = rng(`sweep:${o.seed}:${o.airC}`);
   const rand = () => r.next();
   let now = START;
@@ -145,6 +156,10 @@ export function runCase(o: CaseOptions): CaseResult {
   baselines.save = async () => undefined; // nothing persisted
   const rules = new RuleStore(log);
   bus.on('telemetry', (t) => ingest.onTelemetry(t)); // the ingest first, as in runtime.ts
+  if (o.seedHistory !== false) {
+    const h = generateHistory(new Date(START), vanProfiles(new Date(START)).slice(0, o.vans));
+    seededMinutes = await baselines.replay(h.minutes, h.events);
+  }
   const detector = new Detector({ bus, ingest, baselines, rules, log, clock });
   detector.start();
 
@@ -529,6 +544,7 @@ export function runCase(o: CaseOptions): CaseResult {
       beta[`${mode}/${part}`] = {
         min: Math.round(Math.min(...bs.map((b) => b.beta)) * 100) / 100, max: Math.round(Math.max(...bs.map((b) => b.beta)) * 100) / 100,
         van: bs.filter((b) => b.source === 'van').length, fleet: bs.filter((b) => b.source === 'fleet').length, none: bs.filter((b) => b.source === 'none').length,
+        held: bs.filter((b) => b.held).length,
         fleetR2: fleetFit.r2 === null ? null : Math.round(fleetFit.r2 * 100) / 100,
       };
     }
@@ -544,7 +560,7 @@ export function runCase(o: CaseOptions): CaseResult {
     faults: faults.map(({ v, profile, module, at, state, thermalMode, spd, kw, alarmS, trigger, maxModuleC, derated, clearedDuringProtection, clearedWhileActive, alreadyOpen, clearMin }) => ({
       v, profile, module, at, state, thermalMode, spd, kw, alarmS, trigger, maxModuleC: r1(maxModuleC), derated, clearedDuringProtection, clearedWhileActive, alreadyOpen, clearMin,
     })),
-    stats: { ticks, wallS: Math.round((Date.now() - wall0) / 1000), modeMinutes, beta, ...stats, maxSpeedKph: r1(stats.maxSpeedKph), errors },
+    stats: { ticks, wallS: Math.round((Date.now() - wall0) / 1000), modeMinutes, beta, ...stats, maxSpeedKph: r1(stats.maxSpeedKph), errors, seededMinutes },
   };
 }
 
@@ -552,7 +568,7 @@ export function runCase(o: CaseOptions): CaseResult {
 if (process.send && process.argv[2] === '--case') {
   const opts = JSON.parse(process.argv[3]!) as CaseOptions;
   try {
-    const res = runCase(opts);
+    const res = await runCase(opts);
     process.send({ ok: true, res }, () => process.exit(0));
   } catch (err) {
     process.send({ ok: false, err: String((err as Error).stack ?? err) }, () => process.exit(1));

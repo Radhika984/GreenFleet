@@ -6,6 +6,7 @@ import type { Logger } from '../core/log.js';
 import { Charger } from '../modules/chargers/model.js';
 import { MapLayer, RoadEdge, RoadNode } from '../modules/map/model.js';
 import { FleetDaily, HealthMonthly, TelemetryMin, VanDaily, VanEvent } from '../modules/telemetry/model.js';
+import { Baseline } from '../modules/anomaly/model.js';
 import { Van } from '../modules/vans/model.js';
 import { fetchOcm, fromOcm, fromOsm, hubDisplayNames, mergeChargers, nearestRoadName, OCM_ENDPOINT, type ChargerInput, type NamedPoint } from './chargers.js';
 import { seedFleet } from './fleet.js';
@@ -146,6 +147,10 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   await insertMissing(HealthMonthly, history.health as unknown as Record<string, unknown>[], ['v', 'm']);
   await insertChunks(VanEvent, history.events);
   await insertMissing(TelemetryMin, history.minutes as unknown as Record<string, unknown>[], ['v', 'h']);
+  // The anomaly baselines were learnt from the replaced minutes: rebuilt from the new history at
+  // the next server start (seeded hub sessions give every β from day one).
+  const { deletedCount: baselinesReset } = await Baseline.deleteMany({});
+  log.info('anomaly baselines reset; rebuilt from the seeded history at the next start', { baselinesReset });
   await Van.bulkWrite(
     history.vanUpdates.map((u) => ({
       updateOne: { filter: { code: u.code, seeded: true }, update: { $set: { odoKmAtSeed: u.odoKmAtSeed, service: u.service } } },

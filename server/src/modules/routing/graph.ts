@@ -7,6 +7,12 @@ import { RoadEdge, RoadNode } from '../map/model.js';
  * walks the stored geometry backwards). Costs are metres (shortest path).
  */
 
+/**
+ * Driving time = free-flow time ÷ 0.775, the simulator's average traffic factor (0.55–1.0 of
+ * the edge speed). Used for every ETA (planner, operations, optimizer, detour).
+ */
+export const TRAVEL_TIME_FACTOR = 0.775;
+
 export interface GraphInput {
   nodes: { _id: number; lat: number; lon: number; x: number; y: number }[];
   edges: { from: number; to: number; lengthM: number; oneway: boolean; speedKph: number; name: string | null; ref: string | null; cls: 'major' | 'minor'; highway: string; geom: number[][] }[];
@@ -29,6 +35,16 @@ export interface PathResult {
   durationS: number;
   /** Street names along the way, merged (for turn instructions and labels). */
   streets: { name: string | null; ref: string | null; lengthM: number }[];
+  /** Index into points where each entry of streets begins. */
+  streetStarts: number[];
+}
+
+/** One-to-all shortest-path tree (Dijkstra), for scoring many targets from one search. */
+export interface PathTree {
+  from: number;
+  dist: Float64Array;
+  prevNode: Int32Array;
+  prevArc: (Arc | undefined)[];
 }
 
 export class RoadGraph {
@@ -166,6 +182,56 @@ export class RoadGraph {
     return this.build(nodes, arcs);
   }
 
+  /**
+   * Dijkstra from one node to every node (EXT-RTE-01, the reference algorithm): one search
+   * gives the shortest route to every charger at once.
+   */
+  tree(fromId: number): PathTree {
+    const s = this.idx(fromId);
+    const n = this.size;
+    const dist = new Float64Array(n).fill(Infinity);
+    const prevNode = new Int32Array(n).fill(-1);
+    const prevArc = new Array<Arc | undefined>(n);
+    const heap = new MinHeap();
+    dist[s] = 0;
+    heap.push(0, s);
+    while (heap.size > 0) {
+      const d = heap.peekKey();
+      const u = heap.pop();
+      if (d > dist[u]!) continue;
+      for (const arc of this.adj[u]!) {
+        const nd = d + this.edges[arc.edge]!.lengthM;
+        if (nd < dist[arc.to]!) {
+          dist[arc.to] = nd;
+          prevNode[arc.to] = u;
+          prevArc[arc.to] = arc;
+          heap.push(nd, arc.to);
+        }
+      }
+    }
+    return { from: s, dist, prevNode, prevArc };
+  }
+
+  /** The shortest path to a node from a tree, or null if it cannot be reached. */
+  pathFromTree(tree: PathTree, toId: number): PathResult | null {
+    const t = this.idx(toId);
+    if (tree.dist[t] === Infinity) return null;
+    const nodes: number[] = [];
+    const arcs: Arc[] = [];
+    for (let v = t; v !== -1; v = tree.prevNode[v]!) {
+      nodes.push(v);
+      if (tree.prevArc[v]) arcs.push(tree.prevArc[v]!);
+    }
+    nodes.reverse();
+    arcs.reverse();
+    return this.build(nodes, arcs);
+  }
+
+  /** Route length in metres from a tree (Infinity if unreachable). */
+  distFromTree(tree: PathTree, toId: number): number {
+    return tree.dist[this.idx(toId)]!;
+  }
+
   /** Plain Dijkstra distances from one node (used by tests to check A*). */
   dijkstraLength(fromId: number, toId: number): number | null {
     const s = this.idx(fromId);
@@ -194,10 +260,12 @@ export class RoadGraph {
     const points: [number, number][] = [[this.x[nodes[0]!]!, this.y[nodes[0]!]!]];
     const speeds: number[] = [];
     const streets: PathResult['streets'] = [];
+    const streetStarts: number[] = [];
     let lengthM = 0;
     let durationS = 0;
     for (const arc of arcs) {
       const e = this.edges[arc.edge]!;
+      const startIdx = points.length - 1;
       const geom = arc.forward ? e.geom : [...e.geom].reverse();
       for (let i = 1; i < geom.length; i++) {
         const p: [number, number] = [geom[i]![0]!, geom[i]![1]!];
@@ -210,13 +278,16 @@ export class RoadGraph {
       durationS += e.lengthM / (e.speedKph / 3.6);
       const prev = streets[streets.length - 1];
       if (prev && prev.name === e.name && prev.ref === e.ref) prev.lengthM += e.lengthM;
-      else streets.push({ name: e.name, ref: e.ref, lengthM: e.lengthM });
+      else {
+        streets.push({ name: e.name, ref: e.ref, lengthM: e.lengthM });
+        streetStarts.push(startIdx);
+      }
     }
     if (points.length === 1) {
       points.push([points[0]![0] + 0.5, points[0]![1]]);
       speeds.push(10);
     }
-    return { nodeIds: nodes.map((i) => this.ids[i]!), lengthM, points, speeds, durationS, streets };
+    return { nodeIds: nodes.map((i) => this.ids[i]!), lengthM, points, speeds, durationS, streets, streetStarts };
   }
 
   latLonOf(osmId: number): { lat: number; lon: number } {

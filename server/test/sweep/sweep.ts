@@ -12,7 +12,7 @@
  * temperature, alarms cleared under BMS protection, and the clear time after the fault.
  * Exit code 1 when the scored window has any false alarm or any check fails.
  *
- * Options: --seeds 1,2,3  --air 8,21,38  --hours 48  --warmup 24  --fault-hours 12  --vans 30
+ * Options: --seeds 1,2,3  --air 8,21,38  --hours 48  --warmup 24  --fault-hours 12  --vans 30  --no-seed-history
  *          --jobs <n>  --out <file.json>
  */
 import { fork } from 'node:child_process';
@@ -36,6 +36,8 @@ const base = {
   faultH: Number(arg('fault-hours', '12')),
   faultEveryMin: 30,
   faultHoldMin: 25,
+  // Baselines start from the seeded history, as on a freshly seeded database (--no-seed-history: empty).
+  seedHistory: !process.argv.includes('--no-seed-history'),
 };
 const jobs = Number(arg('jobs', String(Math.max(1, cpus().length - 1))));
 const out = resolve(arg('out', resolve(here, '../../data/sweep/last.json')));
@@ -52,7 +54,7 @@ function runOne(c: CaseOptions): Promise<CaseResult> {
 
 async function main() {
   const t0 = Date.now();
-  console.log(`sweep: ${cases.length} cases (seeds ${seeds.join(',')} × air ${airs.join(',')} °C), ${base.vans} vans, ${base.warmupH} h warm-up + ${base.scoredH} h scored + ${base.faultH} h faults, ${jobs} jobs`);
+  console.log(`sweep: ${cases.length} cases (seeds ${seeds.join(',')} × air ${airs.join(',')} °C), ${base.vans} vans, ${base.warmupH} h warm-up + ${base.scoredH} h scored + ${base.faultH} h faults, ${jobs} jobs; baselines from ${base.seedHistory ? 'the seeded history' : 'empty'}`);
   const results: CaseResult[] = [];
   const queue = [...cases];
   await Promise.all(
@@ -136,7 +138,7 @@ async function main() {
   for (const r of results) {
     const m = r.stats.modeMinutes;
     const tot = m.drive! + m.idle! + m.charge!;
-    console.log(`  seed ${r.seed} air ${r.airC}: drive ${Math.round((100 * m.drive!) / tot)} % idle ${Math.round((100 * m.idle!) / tot)} % charge ${Math.round((100 * m.charge!) / tot)} %; bay ${r.stats.bayCharges} hub ${r.stats.hubCharges} charges; highway ${r.stats.highwayLegs} stop-go ${r.stats.stopGoLegs} legs; long idles ${r.stats.longIdles}; max ${r.stats.maxSpeedKph} km/h; β ${Object.entries(r.stats.beta).map(([k, b]) => `${k} ${b.min}–${b.max} (van ${b.van}/fleet ${b.fleet}/none ${b.none}, fleet R² ${b.fleetR2})`).join('; ')}; errors ${r.stats.errors}; ${r.stats.wallS} s`);
+    console.log(`  seed ${r.seed} air ${r.airC}: drive ${Math.round((100 * m.drive!) / tot)} % idle ${Math.round((100 * m.idle!) / tot)} % charge ${Math.round((100 * m.charge!) / tot)} %; bay ${r.stats.bayCharges} hub ${r.stats.hubCharges} charges; highway ${r.stats.highwayLegs} stop-go ${r.stats.stopGoLegs} legs; long idles ${r.stats.longIdles}; max ${r.stats.maxSpeedKph} km/h; β ${Object.entries(r.stats.beta).map(([k, b]) => `${k} ${b.min}–${b.max} (van ${b.van}/fleet ${b.fleet}/none ${b.none}/held ${b.held}, fleet R² ${b.fleetR2})`).join('; ')}; seeded minutes ${r.stats.seededMinutes}; errors ${r.stats.errors}; ${r.stats.wallS} s`);
   }
   console.log(`\nresults: ${out}\nwall time ${Math.round((Date.now() - t0) / 1000)} s`);
   const fail = rate > MAX_RATE || faultRate > MAX_RATE || missed.length > 0 || alreadyOpen.length > 0 || maxMod > 65 || underProtection.length > 0 || results.some((r) => r.stats.errors > 0);

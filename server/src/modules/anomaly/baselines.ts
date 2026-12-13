@@ -30,6 +30,11 @@ export interface BetaPart {
   clamped: boolean;
   /** Why this source: the van's own fit, or why it is not used. */
   why: string;
+  /**
+   * The last precise β of this source, kept because the current fit is imprecise (owner,
+   * 12 Dec 2026): recent minutes without variation in a load say nothing new about β.
+   */
+  held: boolean;
 }
 
 export interface BetaInfo {
@@ -45,7 +50,7 @@ const emptyStats = (): Stats => ({ packExcess: new EwStat(), discharge: new EwSt
 
 /** Per-van and fleet baselines per mode (data-api §7). */
 export class Baselines {
-  private readonly map = new Map<string, { stats: Stats; fit: LoadFit; lastMinute: number }>();
+  private readonly map = new Map<string, { stats: Stats; fit: LoadFit; lastMinute: number; held: Record<LoadPart, number | null> }>();
   private readonly betaSource = new Map<string, string>(); // last logged "source|reason" per van and mode
   private dirty = new Set<string>();
 
@@ -62,7 +67,7 @@ export class Baselines {
     const k = this.key(v, mode);
     let e = this.map.get(k);
     if (!e) {
-      e = { stats: emptyStats(), fit: new LoadFit(), lastMinute: 0 };
+      e = { stats: emptyStats(), fit: new LoadFit(), lastMinute: 0, held: { drive: null, charge: null } };
       this.map.set(k, e);
     }
     return e;
@@ -128,17 +133,34 @@ export class Baselines {
           : !betaUsable(f)
             ? `${who}β ${r3(f.beta)} outside ${BETA_MIN}–${BETA_MAX} °C/kW`
             : `${who}fit`;
+    const ownE = v === FLEET ? undefined : this.map.get(this.key(v, mode));
+    const flE = this.map.get(this.key(FLEET, mode));
+    const hold = (e: typeof ownE, p: LoadPart, b: number) => {
+      if (e && e.held[p] !== b) {
+        e.held[p] = b;
+        this.dirty.add(this.key(e === flE ? FLEET : v, mode));
+      }
+    };
     const pick = (p: LoadPart): BetaPart => {
       const o = own?.[p];
       const ownWhy = !own || !o ? 'no minutes yet' : why(o, own.n, 'own ');
-      if (o && betaUsable(o)) return { beta: o.beta!, source: 'van', se: o.se, sdKw: o.sdKw, clamped: false, why: 'own fit' };
+      if (o && betaUsable(o)) {
+        hold(ownE, p, o.beta!);
+        return { beta: o.beta!, source: 'van', se: o.se, sdKw: o.sdKw, clamped: false, why: 'own fit', held: false };
+      }
       const f = fl?.[p];
       if (f && f.beta !== null) {
         const b = Math.min(BETA_MAX, Math.max(BETA_MIN, f.beta));
-        return { beta: b, source: 'fleet', se: f.se, sdKw: f.sdKw, clamped: b !== f.beta, why: ownWhy };
+        hold(flE, p, b);
+        return { beta: b, source: 'fleet', se: f.se, sdKw: f.sdKw, clamped: b !== f.beta, why: ownWhy, held: false };
       }
       const flWhy = !fl || !f ? 'no fleet minutes' : why(f, fl.n, 'fleet ');
-      return { beta: 0, source: 'none', se: null, sdKw: f?.sdKw ?? 0, clamped: false, why: `${ownWhy}; ${flWhy}` };
+      // Neither fit is precise now: keep the last precise β, the van's own first, then the fleet's.
+      const ownHeld = ownE?.held[p] ?? null;
+      if (ownHeld !== null) return { beta: ownHeld, source: 'van', se: null, sdKw: o?.sdKw ?? 0, clamped: false, why: `${ownWhy}; ${flWhy}; last precise own β kept`, held: true };
+      const flHeld = flE?.held[p] ?? null;
+      if (flHeld !== null) return { beta: flHeld, source: 'fleet', se: null, sdKw: f?.sdKw ?? 0, clamped: false, why: `${ownWhy}; ${flWhy}; last precise fleet β kept`, held: true };
+      return { beta: 0, source: 'none', se: null, sdKw: f?.sdKw ?? 0, clamped: false, why: `${ownWhy}; ${flWhy}`, held: false };
     };
     const out: BetaInfo = { drive: pick('drive'), charge: pick('charge'), r2: null, n: 0 };
     const src = out.drive.source === 'van' ? own : fl;
@@ -161,13 +183,13 @@ export class Baselines {
   }
 
   /** Per mode and load: which source each van uses for β and why (logged at start). */
-  betaSummary(vans: readonly string[]): Record<Mode, Record<string, Record<LoadPart, { source: BetaPart['source']; beta: number; why: string }>>> {
+  betaSummary(vans: readonly string[]): Record<Mode, Record<string, Record<LoadPart, { source: BetaPart['source']; beta: number; why: string; held: boolean }>>> {
     const out = {} as ReturnType<Baselines['betaSummary']>;
     for (const mode of MODES) {
       out[mode] = {};
       for (const v of vans) {
         const b = this.beta(v, mode);
-        const row = (x: BetaPart) => ({ source: x.source, beta: Math.round(x.beta * 1000) / 1000, why: x.why });
+        const row = (x: BetaPart) => ({ source: x.source, beta: Math.round(x.beta * 1000) / 1000, why: x.why, held: x.held });
         out[mode][v] = { drive: row(b.drive), charge: row(b.charge) };
       }
     }
@@ -192,7 +214,7 @@ export class Baselines {
       }
     }
     const raw = this.stat(v, mode, 'packExcess');
-    const none = (b: BetaPart): BetaPart => ({ ...b, beta: 0, source: 'none' });
+    const none = (b: BetaPart): BetaPart => ({ ...b, beta: 0, source: 'none', held: false });
     return raw ? { ...raw, beta: { ...beta, drive: none(beta.drive), charge: none(beta.charge) } } : null;
   }
 
@@ -219,6 +241,8 @@ export class Baselines {
       const e = this.entry(d.v, d.mode as Mode);
       for (const m of METRICS) e.stats[m] = EwStat.from(d[m] as { mean?: number; variance?: number; n?: number });
       e.fit = LoadFit.from((d as { fit?: Parameters<typeof LoadFit.from>[0] }).fit);
+      const hb = (d as { heldBeta?: { drive?: number | null; charge?: number | null } }).heldBeta;
+      e.held = { drive: hb?.drive ?? null, charge: hb?.charge ?? null };
       e.lastMinute = d.lastMinute?.getTime() ?? 0;
     }
     if (docs.length > 0) {
@@ -244,6 +268,7 @@ export class Baselines {
           van: rows.filter(([, r]) => r.source === 'van').length,
           fleet: rows.filter(([, r]) => r.source === 'fleet').length,
           none: rows.filter(([, r]) => r.source === 'none').length,
+          held: rows.filter(([, r]) => r.held).length,
           vans: Object.fromEntries(rows.map(([v, r]) => [v, `${r.source} ${r.beta}: ${r.why}`])),
         });
       }
@@ -256,12 +281,27 @@ export class Baselines {
    * fleet median in the same thermal mode, exactly as live.
    */
   private async bootstrap(): Promise<number> {
+    const events = await VanEvent.find({ type: { $in: ['heat_event', 'battery_warm', 'bms_derate'] } }, { v: 1, type: 1, at: 1, data: 1 }).lean();
+    const cursor = TelemetryMin.find({}, { v: 1, h: 1, slim: 1, 'full.spd': 1 }).sort({ h: 1, v: 1 }).lean().cursor();
+    return this.replay(cursor as AsyncIterable<HistoryBucket>, events as HistoryEvent[]);
+  }
+
+  /**
+   * Replays minute buckets into the baselines, hour by hour (an array is sorted first; a cursor
+   * must come sorted by hour).
+   * Used by the bootstrap from the database, and by the offline sweep with the seeded history
+   * in memory, so both start exactly as a freshly seeded database does.
+   */
+  async replay(buckets: AsyncIterable<HistoryBucket> | Iterable<HistoryBucket>, events: readonly HistoryEvent[]): Promise<number> {
     let count = 0;
     let skipped = 0;
     let hour: number | null = null;
     // Minutes near a heat or warm episode or inside a BMS derate are left out of the baselines
     // and the β fit (live does the same), so fault heat cannot leak into them.
-    const excluded = await episodeWindows();
+    const excluded = episodeWindows(events);
+    // Each hour's buckets must arrive together (the fleet median is per minute across vans):
+    // an in-memory array is sorted here; the database cursor is sorted by the query.
+    if (Array.isArray(buckets)) buckets = [...(buckets as HistoryBucket[])].sort((a, b) => a.h.getTime() - b.h.getTime() || (a.v < b.v ? -1 : a.v > b.v ? 1 : 0));
     const isExcluded = (v: string, t: number) => (excluded.get(v) ?? []).some(([a, b]) => t >= a && t < b);
     const ewD = new Map<string, number>(); // per van: driving kW over the thermal time constant
     const ewC = new Map<string, number>(); // per van: charging kW over the same constant
@@ -300,8 +340,7 @@ export class Baselines {
       }
       group = [];
     };
-    const cursor = TelemetryMin.find({}, { v: 1, h: 1, slim: 1, 'full.spd': 1 }).sort({ h: 1, v: 1 }).lean().cursor();
-    for await (const b of cursor) {
+    for await (const b of buckets) {
       if (!b.slim) continue;
       const h = b.h.getTime();
       if (h !== hour) {
@@ -334,7 +373,7 @@ export class Baselines {
             filter: { v, mode },
             update: {
               $set: {
-                packExcess: e.stats.packExcess.toJSON(), discharge: e.stats.discharge.toJSON(), sagPerKw: e.stats.sagPerKw.toJSON(), fit: e.fit.toJSON(),
+                packExcess: e.stats.packExcess.toJSON(), discharge: e.stats.discharge.toJSON(), sagPerKw: e.stats.sagPerKw.toJSON(), fit: e.fit.toJSON(), heldBeta: e.held,
                 lastMinute: e.lastMinute ? new Date(e.lastMinute) : null, updatedAt: now,
               },
             },
@@ -352,11 +391,25 @@ export class Baselines {
   }
 }
 
+/** A stored minute bucket, as replayed into the baselines. */
+export interface HistoryBucket {
+  v: string;
+  h: Date;
+  slim?: { t: (number | null)[]; kw: (number | null)[]; sag: (number | null)[] } | null;
+  full?: { spd?: (number | null)[] } | null;
+}
+export interface HistoryEvent {
+  v: string;
+  type: string;
+  at: Date;
+  data?: Record<string, unknown> | null;
+}
+
 /** Per van: [from, to) windows around heat / warm events and BMS derates (epoch ms). */
-async function episodeWindows(): Promise<Map<string, [number, number][]>> {
+function episodeWindows(evs: readonly HistoryEvent[]): Map<string, [number, number][]> {
   const out = new Map<string, [number, number][]>();
-  const evs = await VanEvent.find({ type: { $in: ['heat_event', 'battery_warm', 'bms_derate'] } }, { v: 1, type: 1, at: 1, data: 1 }).lean();
   for (const e of evs) {
+    if (e.type !== 'heat_event' && e.type !== 'battery_warm' && e.type !== 'bms_derate') continue;
     const at = e.at.getTime();
     const data = (e.data ?? {}) as { durationS?: number; endAt?: Date | string | null };
     const w: [number, number] =

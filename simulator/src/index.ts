@@ -164,12 +164,17 @@ export async function startSimulator(opts: SimulatorOptions): Promise<Simulator>
     }
     handle(m[1]!, res.data);
   });
+  // Every hub's state goes out at start-up and on each (re)connect, not only every 10 s, so the
+  // server's charger candidates are complete from the first moment.
+  const publishChargers = () => client.publish(TOPICS.chargers, JSON.stringify(chargers.snapshot(now())), { qos: 1 });
   client.on('connect', () => {
     void client.subscribeAsync('fleet/+/cmd', { qos: 1 }).catch(() => undefined);
     client.publish(TOPICS.status, status('online'), { qos: 1, retain: true });
+    publishChargers();
   });
   await client.subscribeAsync('fleet/+/cmd', { qos: 1 });
   await client.publishAsync(TOPICS.status, status('online'), { qos: 1, retain: true });
+  publishChargers();
   opts.log.info('simulator online', { hubs: chargers.snapshot(now()).hubs.length });
 
   let ticks = 0;
@@ -203,7 +208,10 @@ export async function startSimulator(opts: SimulatorOptions): Promise<Simulator>
   };
   schedule();
   const hubTimer = setInterval(() => {
-    loadHubs().then((h) => chargers.setHubs(h), () => undefined);
+    loadHubs().then((h) => {
+      chargers.setHubs(h);
+      publishChargers();
+    }, () => undefined);
   }, 10 * 60_000);
   hubTimer.unref();
 

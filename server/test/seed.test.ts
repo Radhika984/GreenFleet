@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
@@ -30,6 +31,10 @@ const opts = (): SeedOptions => ({
 beforeAll(async () => {
   db = await startTestDb();
   await syncAllIndexes(createMemoryLogger());
+  // The seed is dated 9 Dec 2026 (fixed, for deterministic history) and seeded minute buckets
+  // expire 30 days after their hour: once the real date passes 9 Dec, MongoDB's TTL monitor
+  // deletes the oldest ones between the two seed runs and the counts no longer match.
+  await mongoose.connection.db!.admin().command({ setParameter: 1, ttlMonitorEnabled: false });
 }, 300_000);
 afterAll(async () => {
   await db.stop();
