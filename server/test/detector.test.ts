@@ -268,14 +268,44 @@ describe('load adjustment: a van working harder runs warmer, which is normal', (
     for (const m of loadMinutes(V, 600, 1.1, 'idle')) b.add(m);
     const first = b.beta(V, 'idle');
     expect(first.charge).toMatchObject({ source: 'van', held: false });
-    // Weeks of minutes with no charging variation and a noisy excess: the fit loses precision.
-    for (let i = 0; i < 40_000; i++) b.add({ v: V, start: T0 + i * 60_000, excess: (i % 2 ? 1 : -1) * 0.8, kw: 0.2, sag: null, spd: 0, loadDiff: { d: 0.3 * Math.sin(i / 9), c: 0 }, tMode: 'idle' });
+    // 40,000 samples (7 days at 15 s) with no charging variation and a noisy excess: the fit loses precision.
+    for (let i = 0; i < 40_000; i++) b.add({ v: V, start: T0 + i * 15_000, excess: (i % 2 ? 1 : -1) * 0.8, kw: 0.2, sag: null, spd: 0, loadDiff: { d: 0.3 * Math.sin(i / 9), c: 0 }, tMode: 'idle' });
     const later = b.beta(V, 'idle');
     expect(later.charge).toMatchObject({ source: 'van', held: true, beta: first.charge.beta });
     expect(later.charge.why).toMatch(/own β imprecise.*fleet β imprecise.*last precise own β kept$/);
     // Kept across a restart: see 'a kept (last precise) β survives a restart'.
     const line = log.lines.find((l) => l.msg === 'load β source' && l.mode === 'idle' && l.load === 'charge' && String(l.why).includes('kept'));
     expect(line).toBeDefined();
+  });
+
+  it('a held own β older than 14 days gives way to the fleet\'s last precise β; source and age are logged', () => {
+    const log = createMemoryLogger();
+    const b = new Baselines(log, fixedClock(new Date(T0)));
+    // EV-07's charging β is precise at about 1.1; other vans give the fleet a different precise β.
+    for (const m of loadMinutes(V, 600, 1.1, 'idle')) b.add(m);
+    for (const m of loadMinutes('EV-02', 600, 0.4, 'idle')) b.add(m);
+    const own = b.beta(V, 'idle').charge;
+    expect(own).toMatchObject({ source: 'van', held: false });
+    const fleetPrecise = b.beta('EV-02', 'idle').charge.beta;
+    // Every van's and the fleet's fits then lose precision over 20 days (40,000 samples).
+    const start = T0 + 600 * 60_000;
+    for (let i = 0; i < 40_000; i++) {
+      const at = start + i * 43_200;
+      const noise = { excess: (i % 2 ? 1 : -1) * 0.8, kw: 0.2, sag: null, spd: 0, loadDiff: { d: 0.3 * Math.sin(i / 9), c: 0 }, tMode: 'idle' as const };
+      b.add({ v: V, start: at, ...noise });
+      // Before 14 days: the van's own held β.
+      if (i === 20_000) expect(b.beta(V, 'idle').charge).toMatchObject({ source: 'van', held: true, beta: own.beta });
+    }
+    const later = b.beta(V, 'idle').charge;
+    expect(later.source).toBe('fleet');
+    expect(later.held).toBe(true);
+    expect(later.beta).not.toBe(own.beta);
+    expect(later.why).toMatch(/own held β older than 14 days; last precise fleet β kept$/);
+    expect(later.heldAgeDays!).toBeGreaterThan(14);
+    expect(fleetPrecise).toBeGreaterThan(0);
+    const line = log.lines.filter((l) => l.msg === 'load β source' && l.van === V && l.load === 'charge').pop()!;
+    expect(line).toMatchObject({ source: 'fleet', held: true });
+    expect(line.heldAgeDays as number).toBeGreaterThan(14);
   });
 
   it('a load that never varied has no β of its own: the other is fitted alone (fix D)', () => {
@@ -800,7 +830,7 @@ describe('baseline persistence (EXT-ANM-04)', () => {
     const a = new Baselines(createMemoryLogger(), clock);
     for (const m of loadMinutes(V, 600, 1.1, 'idle')) a.add(m);
     const precise = a.beta(V, 'idle').charge.beta; // recorded as the last precise β
-    for (let i = 0; i < 40_000; i++) a.add({ v: V, start: T0 + i * 60_000, excess: (i % 2 ? 1 : -1) * 0.8, kw: 0.2, sag: null, spd: 0, loadDiff: { d: 0.3 * Math.sin(i / 9), c: 0 }, tMode: 'idle' });
+    for (let i = 0; i < 40_000; i++) a.add({ v: V, start: T0 + i * 15_000, excess: (i % 2 ? 1 : -1) * 0.8, kw: 0.2, sag: null, spd: 0, loadDiff: { d: 0.3 * Math.sin(i / 9), c: 0 }, tMode: 'idle' });
     await a.save();
     const b = new Baselines(createMemoryLogger(), clock);
     await b.load();

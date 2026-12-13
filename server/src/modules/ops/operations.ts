@@ -401,6 +401,11 @@ export class Operations {
     return this.initialising !== null;
   }
 
+  /** Resolves when no fleet (re)initialisation is in progress. */
+  async whenInitialised(): Promise<void> {
+    while (this.initialising) await this.initialising;
+  }
+
   /** Charging-policy target, % (Settings › Charging policy). */
   get chargeTargetPct(): number {
     return this.targetPct;

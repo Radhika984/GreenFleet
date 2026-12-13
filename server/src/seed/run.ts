@@ -12,6 +12,7 @@ import { fetchOcm, fromOcm, fromOsm, hubDisplayNames, mergeChargers, nearestRoad
 import { seedFleet } from './fleet.js';
 import { buildGraph, nearestNode, type RoadGraph } from './graph.js';
 import { generateHistory } from './history.js';
+import { seedIncidents } from './incidents.js';
 import { buildLayers, type LayerDoc } from './layers.js';
 import { fetchOverpass, OSM_LICENCE, OVERPASS_QUERIES, type OsmWay, type OverpassLayer, type OverpassResponse } from './overpass.js';
 import { vanProfiles } from './profiles.js';
@@ -40,6 +41,7 @@ export interface SeedReport {
   chargers: ReturnType<typeof mergeChargers>['stats'] & { bySource: Record<string, number> };
   fleet: { vans: number; users: number };
   history: { periodStart: string; periodEnd: string; vanDaily: number; fleetDaily: number; health: number; events: number; minuteBuckets: number };
+  incidents: { codes: string[]; considered: number; belowRule: number };
 }
 
 interface Inserter {
@@ -158,6 +160,9 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   );
   log.info('seed history', { periodStart: history.periodStart, periodEnd: history.periodEnd, minuteBuckets: history.minutes.length });
 
+  // ⑤ Seeded resolved incidents from the history's heat and warm episodes.
+  const incidents = await seedIncidents({ log, orgId: fleet.orgId, today: opts.today, depotNodeId: depot.node.id });
+
   // sources.json (committed): what was downloaded, when, from where, under which licence. No keys.
   await mkdir(opts.dataDir, { recursive: true });
   const sources = {
@@ -195,6 +200,7 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
       periodStart: history.periodStart, periodEnd: history.periodEnd, vanDaily: history.vanDaily.length,
       fleetDaily: history.fleetDaily.length, health: history.health.length, events: history.events.length, minuteBuckets: history.minutes.length,
     },
+    incidents,
   };
 }
 

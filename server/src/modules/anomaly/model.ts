@@ -17,8 +17,12 @@ const baselineSchema = new Schema(
     // per-minute excess on the driving (d) and charging (c) load differences, giving β_drive and
     // β_charge in °C per kW. Means md, mc, my and the (co)variances about them.
     fit: { md: Number, mc: Number, my: Number, cdd: Number, cdc: Number, ccc: Number, cdy: Number, ccy: Number, cyy: Number, n: Number },
-    // Last precise β per load, kept when the current fit is imprecise.
-    heldBeta: { drive: { type: Number, default: null }, charge: { type: Number, default: null } },
+    // Last precise β per load and when it was last precise, kept when the current fit is
+    // imprecise; an own β older than 14 days gives way to the fleet's.
+    heldBeta: {
+      drive: { type: Number, default: null }, charge: { type: Number, default: null },
+      driveAt: { type: Date, default: null }, chargeAt: { type: Date, default: null },
+    },
     lastMinute: { type: Date, default: null }, // last minute folded in (bootstrap resumes after it)
     updatedAt: { type: Date, required: true },
   },

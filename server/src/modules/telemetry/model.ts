@@ -87,7 +87,9 @@ export const HealthMonthly = model('HealthMonthly', healthMonthlySchema, 'health
 const vanEventSchema = new Schema(
   {
     v: { type: String, required: true },
-    type: { type: String, required: true, enum: ['battery_warm', 'tyre_rotation', 'service', 'heat_event', 'bms_derate'] },
+    // discharge_high / voltage_sag: detections with no Alert rule in Settings, so they are not
+    // incidents; they appear only on the van's timeline.
+    type: { type: String, required: true, enum: ['battery_warm', 'tyre_rotation', 'service', 'heat_event', 'bms_derate', 'discharge_high', 'voltage_sag'] },
     at: { type: Date, required: true },
     data: { type: Schema.Types.Mixed, default: {} },
     seeded: { type: Boolean, default: false },

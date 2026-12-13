@@ -8,6 +8,9 @@ import { AppError } from './core/errors.js';
 import { errorHandler, notFoundHandler, requestLogger } from './core/http.js';
 import type { Logger } from './core/log.js';
 import { healthRouter, type HealthDeps } from './routes/health.js';
+import { incidentsRouter } from './routes/incidents.js';
+import type { IncidentService } from './modules/incidents/service.js';
+import type { AuthOptions } from './core/auth.js';
 
 export interface AppDeps {
   env: Pick<Env, 'NODE_ENV' | 'CLIENT_ORIGIN' | 'STORAGE_LIMIT_MB'>;
@@ -17,6 +20,10 @@ export interface AppDeps {
   health?: Partial<HealthDeps>;
   /** General API limit per IP per minute (docs/data-api.md §8). */
   apiLimitPerMin?: number;
+  /** Session check for the authenticated API (module ⑥ adds revocation). */
+  auth?: AuthOptions;
+  /** The incident service, once the runtime is up (module ⑤). */
+  incidents?: () => IncidentService | null;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -83,6 +90,8 @@ export function createApp(deps: AppDeps): Express {
       ...deps.health,
     }),
   );
+
+  if (deps.auth) app.use('/api', incidentsRouter({ auth: deps.auth, incidents: deps.incidents ?? (() => null) }));
 
   app.use('/api', notFoundHandler);
   app.use(errorHandler(log));

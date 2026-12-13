@@ -41,6 +41,8 @@ export interface RealtimeOptions {
   jwtSecret: string;
   deviceToken: string;
   clientOrigin: string;
+  /** Records a driver confirmation (module ⑤); the reply tells the app whether it was the first. */
+  onAck?: (a: { pushId: string; device: string; vanCode: string; at: Date }) => Promise<{ firstAck: boolean; ackAt: string; arriveAt: string | null } | null>;
   /** Extra check of a session (revocation, M6). */
   sessionValid?: (claims: z.infer<typeof claimsSchema> & { jti?: string }) => Promise<boolean>;
 }
@@ -129,15 +131,25 @@ export function startRealtime(o: RealtimeOptions): Realtime {
       if (user.kind === 'user' && user.role === 'dispatcher' && p.success) void socket.leave(`van:${p.data.vanId}`);
     });
 
-    // A driver (own van) or a simulated phone confirms a push. Timing and "first ack" are M5.
+    // A driver (own van) or a simulated phone confirms a push. The server times the first
+    // confirmation (push sent → first ack, EXT-SIM-04) and names the device.
     socket.on('driver:ack', (payload: unknown, cb?: unknown) => {
       const p = ackSchema.safeParse(payload);
       const van = user.kind === 'device' ? user.van : user.role === 'driver' ? user.van : null;
       const reply = typeof cb === 'function' ? (cb as (r: unknown) => void) : () => undefined;
       if (!p.success || !van) return reply({ ok: false });
-      const device = user.kind === 'device' ? user.device : p.data.device;
-      o.bus.emit('driverAck', { pushId: p.data.pushId, device, vanCode: van, at: o.clock.now() });
-      reply({ ok: true });
+      const device = user.kind === 'device' ? user.device : 'driver app';
+      const ack = { pushId: p.data.pushId, device, vanCode: van, at: o.clock.now() };
+      if (!o.onAck) {
+        o.bus.emit('driverAck', ack);
+        return reply({ ok: true });
+      }
+      o.onAck(ack)
+        .then((r) => reply(r ? { ok: true, ...r } : { ok: false }))
+        .catch((err: unknown) => {
+          o.log.error('driver ack failed', { err });
+          reply({ ok: false });
+        });
     });
   });
 

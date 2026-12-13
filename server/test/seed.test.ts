@@ -10,6 +10,9 @@ import { MapLayer, RoadEdge, RoadNode } from '../src/modules/map/model.js';
 import { FleetDaily, HealthMonthly, TelemetryMin, VanDaily, VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
 import { Workshop } from '../src/modules/workorders/model.js';
+import { Counter } from '../src/models/counter.js';
+import { Incident } from '../src/modules/incidents/model.js';
+import { localDay, localMidnight } from '../src/seed/history.js';
 import { runSeed, type SeedOptions } from '../src/seed/run.js';
 import { fixtureOcm, fixtureOsm, nodeId } from './fixtures/osm.js';
 import { startTestDb } from './mongo.js';
@@ -87,6 +90,46 @@ describe('module ① seed (fixtures)', () => {
     expect(await VanEvent.countDocuments()).toBe(first.history.events);
   }, 300_000);
 
+  it('seeds the design\'s five resolved incidents from real seeded heat episodes, numbered from INC-2401', async () => {
+    expect(first.incidents.codes).toEqual(['INC-2401', 'INC-2402', 'INC-2403', 'INC-2404', 'INC-2405']);
+    expect((await Counter.findById('INC').lean())!.seq).toBe(2405);
+    const incs = await Incident.find({ seeded: true }).sort({ code: 1 }).lean();
+    expect(incs).toHaveLength(5);
+    const chargerNames = (await Charger.find().lean()).map((c) => c.displayName);
+    const shifts = new Set<string>();
+    for (const [i, inc] of incs.entries()) {
+      expect(inc).toMatchObject({ type: 'battery_heat', state: 'resolved', managedBy: 'autopilot', injected: false, seeded: true, severity: 'critical' });
+      // Oldest first, before today, one per van-shift.
+      if (i > 0) expect(inc.openedAt.getTime()).toBeGreaterThan(incs[i - 1]!.openedAt.getTime());
+      expect(inc.resolvedAt!.getTime()).toBeLessThan(localMidnight(localDay(today)).getTime());
+      const key = `${inc.vanId}|${localDay(inc.openedAt)}`;
+      expect(shifts.has(key)).toBe(false);
+      shifts.add(key);
+      // Found by the live rule from a real seeded episode on that van and day.
+      const f = inc.facts as Record<string, unknown>;
+      expect(f.trigger === 'forecast' || (f.z as number) >= 3).toBe(true);
+      const ep = await VanEvent.findOne({ v: inc.vanId, seeded: true, type: { $in: ['heat_event', 'battery_warm'] }, at: { $gte: new Date(inc.openedAt.getTime() - 12 * 3_600_000), $lte: new Date(inc.openedAt.getTime() + 12 * 3_600_000) } }).lean();
+      expect(ep).not.toBeNull();
+      expect(f.marginC).toBeCloseTo(50 - (f.caughtC as number), 5);
+      expect(typeof f.decisionMs).toBe('number');
+      expect(f.seededAssumptions).toMatch(/charge % from the seeded energy/);
+      // Real candidates (the fixture's two chargers or the depot), one chosen.
+      expect(inc.candidates.filter((c) => c.chosen)).toHaveLength(1);
+      for (const c of inc.candidates) expect(c.kind === 'depot' || chargerNames.includes(c.name)).toBe(true);
+      // A full timeline, in time order, ending with the resolution.
+      const kinds = inc.events.map((e) => e.kind);
+      expect([...kinds.filter((k) => k !== 'rising')].sort()).toEqual(['acknowledged', 'arrived', 'detected', 'reroute', 'resolved']);
+      expect(kinds.indexOf('detected')).toBeLessThan(kinds.indexOf('reroute'));
+      expect(kinds[kinds.length - 1]).toBe('resolved');
+      const times = inc.events.map((e) => e.at.getTime());
+      expect([...times].sort((a, b) => a - b)).toEqual(times);
+      const chart = inc.chart as { points: [number, number][]; band: unknown; limitC: number };
+      expect(chart.points.length).toBeGreaterThanOrEqual(10);
+      expect(chart.limitC).toBe(50);
+      expect(chart.points[chart.points.length - 1]![1]).toBeCloseTo(f.caughtC as number, 5);
+    }
+  }, 300_000);
+
   it('is idempotent and keeps edits to identity data', async () => {
     await Org.updateOne({}, { $set: { name: 'Renamed by dispatcher', 'autopilot.enabled': false } });
     // A real (live) minute bucket must survive a re-seed.
@@ -119,5 +162,7 @@ describe('module ① seed (fixtures)', () => {
     expect(liveDay).toMatchObject({ km: 12.5, seeded: false });
     expect(await FleetDaily.countDocuments({ d: fday.d, seeded: false })).toBe(1);
     expect(await HealthMonthly.countDocuments({ v: 'EV-03', m: health.m, seeded: false })).toBe(1);
+    expect(again.incidents.codes).toEqual(first.incidents.codes);
+    expect(await Incident.countDocuments({ seeded: true })).toBe(5);
   }, 300_000);
 });

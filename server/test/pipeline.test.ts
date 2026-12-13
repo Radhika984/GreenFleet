@@ -11,6 +11,7 @@ import { Bay, Charger } from '../src/modules/chargers/model.js';
 import { Van } from '../src/modules/vans/model.js';
 import { DayPlan, Route } from '../src/modules/ops/model.js';
 import { TelemetryRaw } from '../src/modules/telemetry/model.js';
+import { Push } from '../src/modules/incidents/model.js';
 import { SESSION_COOKIE } from '../src/realtime/io.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
 import { gid, seedWorld, type World } from './fixtures/world.js';
@@ -176,13 +177,19 @@ describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.
       expect(err.message).toBe('unauthorized');
     }
 
-    // A device-token phone acknowledges a push for its own van only (timing is module ⑤).
-    const acks: { pushId: string; device: string; vanCode: string }[] = [];
-    rt.bus.on('driverAck', (a) => void acks.push(a));
+    // A device-token phone acknowledges a push for its own van only; the device name comes from
+    // its token, not the payload; the first confirmation is the timed one (module ⑤).
+    await Push.create({ pushId: 'p-1', vanId: 'EV-03', kind: 'message', sentAt: new Date() });
+    await Push.create({ pushId: 'p-2', vanId: 'EV-07', kind: 'message', sentAt: new Date() });
     const phone = client({ auth: { deviceToken: DEVICE, vanCode: 'EV-03', device: 'test phone' } });
     const reply = await phone.timeout(2000).emitWithAck('driver:ack', { pushId: 'p-1', device: 'spoofed name' });
-    expect(reply).toEqual({ ok: true });
-    expect(acks).toEqual([expect.objectContaining({ pushId: 'p-1', device: 'test phone', vanCode: 'EV-03' })]);
+    expect(reply).toMatchObject({ ok: true, firstAck: true });
+    expect(await phone.timeout(2000).emitWithAck('driver:ack', { pushId: 'p-1', device: 'x' })).toMatchObject({ ok: true, firstAck: false });
+    expect(await phone.timeout(2000).emitWithAck('driver:ack', { pushId: 'p-2', device: 'x' })).toEqual({ ok: false });
+    const p1 = (await Push.findOne({ pushId: 'p-1' }).lean())!;
+    expect(p1.firstAckDevice).toBe('test phone');
+    expect(p1.acks).toHaveLength(2);
+    expect((await Push.findOne({ pushId: 'p-2' }).lean())!.acks).toHaveLength(0);
     await wait(1200);
     expect(driverSawFleet).toBe(false);
   }, 20_000);

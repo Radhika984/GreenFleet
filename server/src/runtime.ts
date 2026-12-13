@@ -17,6 +17,8 @@ import { Org } from './models/org.js';
 import { Baselines } from './modules/anomaly/baselines.js';
 import { Detector } from './modules/anomaly/detector.js';
 import { RuleStore } from './modules/rules/store.js';
+import { DemoFaults } from './modules/demo/faults.js';
+import { IncidentService } from './modules/incidents/service.js';
 
 /**
  * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
@@ -50,6 +52,8 @@ export interface Runtime {
   chargerStatus: ChargerStatus;
   optimizer: RouteOptimizer;
   planner: Planner;
+  faults: DemoFaults;
+  incidents: IncidentService;
   pipeline(): Pipeline;
   stop(): Promise<void>;
 }
@@ -82,8 +86,11 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   o.log.info('anomaly baselines', { ...b, entries: baselines.size() });
 
   const broker = await startBroker({ bind: o.mqtt.bind, port: o.mqtt.port, simUser: o.mqtt.user, simPass: o.mqtt.pass, log: o.log, bus });
+  // Van status colours come from open incidents (set once the incident service exists).
+  let incidents: IncidentService | null = null;
   const ingest = new Ingest({
     bus, log: o.log, clock: o.clock, depot: graph.xyOf(org.depot.nodeId),
+    attention: (code) => incidents?.attention(code) ?? null,
     staleMs: () => (rules.get('telemetry_delay').params.min ?? 3) * 60_000,
   });
   await ingest.start();
@@ -93,6 +100,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   const stopRetention = startTelemetryRetention({ clock: o.clock, log: o.log });
   const realtime = startRealtime({
     http: o.http, bus, ingest, log: o.log, clock: o.clock, jwtSecret: o.jwtSecret, deviceToken: o.deviceToken, clientOrigin: o.clientOrigin,
+    onAck: (a) => incidents?.ack(a.pushId, a.vanCode, a.device, a.at) ?? Promise.resolve(null),
   });
   const ops = new Operations({ bus, sink: broker, ingest, graph, planner, log: o.log, clock: o.clock, rand, aroundTheClock: o.aroundTheClock });
   await ops.start();
@@ -103,6 +111,14 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   const hubs = await loadHubs();
   const optimizer = new RouteOptimizer(graph, { nodeId: org.depot.nodeId, name: 'Return to depot' }, hubs, chargerStatus);
   o.log.info('route optimizer ready', { hubs: hubs.length });
+  const faults = new DemoFaults({ bus, sink: broker, log: o.log, initialised: () => ops.whenInitialised(), now: () => o.clock.now().getTime() });
+  faults.start();
+  incidents = new IncidentService({
+    bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id,
+    emit: (room, event, payload) => realtime.io.to(room).emit(event, payload),
+  });
+  await incidents.start();
+  o.log.info('incidents ready', { open: incidents.openCount(), autopilot: incidents.autopilotState.enabled });
 
   let sim: { stop(): Promise<void> } | null = null;
   if (o.simulator) {
@@ -151,8 +167,10 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   };
 
   return {
-    bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer,
+    bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, incidents: incidents,
     async stop() {
+      await incidents!.stop();
+      faults.stop();
       chargerStatus.stop();
       clearInterval(rateTimer);
       stopRetention();

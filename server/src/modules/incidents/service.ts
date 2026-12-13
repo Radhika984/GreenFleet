@@ -1,0 +1,790 @@
+import { randomUUID } from 'node:crypto';
+import type { Types } from 'mongoose';
+import { HUB_POWER_WHEN_UNKNOWN_KW, factors } from '@greenfleet/shared';
+import { recordAudit } from '../../core/audit.js';
+import type { Bus, Detection, DetectionKind } from '../../core/bus.js';
+import type { Clock } from '../../core/clock.js';
+import { AppError } from '../../core/errors.js';
+import type { Logger } from '../../core/log.js';
+import { Counter, nextSeq } from '../../models/counter.js';
+import { Org } from '../../models/org.js';
+import { User } from '../../models/user.js';
+import { Bay } from '../chargers/model.js';
+import type { DemoFaults } from '../demo/faults.js';
+import { DayPlan } from '../ops/model.js';
+import type { Operations } from '../ops/operations.js';
+import type { Planner } from '../ops/planner.js';
+import { detourCost, type DropStop } from '../routing/detour.js';
+import type { RoadGraph } from '../routing/graph.js';
+import type { ChargeOption, Hub, OptionsResult, RouteOptimizer } from '../routing/optimizer.js';
+import type { RuleStore } from '../rules/store.js';
+import type { Ingest, VanLive } from '../telemetry/ingest.js';
+import { VanEvent } from '../telemetry/model.js';
+import { Van } from '../vans/model.js';
+import { Incident, Push, type IncidentType, type ManagedBy } from './model.js';
+
+/**
+ * Incidents, Autopilot and approvals (module ⑤; EXT-AUT-01…03, EXT-INC-01…06, EXT-SIM-04).
+ *
+ * A detection (module ③) opens an incident. Its rule's action and the org's Autopilot switch
+ * decide who acts:
+ *   - alert only (and every rule with no reroute: idle, telemetry, High pack temperature) → managedBy alert;
+ *   - reroute automatically, Autopilot on → the optimizer scores the chargers, the van is
+ *     rerouted and the driver gets a push; decision time = detection received → route published;
+ *   - otherwise (approval, or Autopilot off) → the scored options wait for a dispatcher.
+ * Approve / override are conditional updates guarded by a per-incident action lock, so two
+ * concurrent actions cannot both win (409 STATE_CHANGED). Every action is audited.
+ *
+ * Resolution: a heat incident resolves when its fault is cleared, the BMS derate has ended and
+ * the hottest module is below 50 °C, whatever the pack z. The others
+ * resolve when their detection clears.
+ */
+
+export const INCIDENT_TITLE: Record<IncidentType, string> = {
+  battery_heat: 'Battery overheating',
+  pack_hot: 'High pack temperature',
+  low_charge: 'Low charge',
+  idle: 'Idle at drop',
+  telemetry_delay: 'Telemetry delayed',
+  driver_report: 'Driver report',
+  charger_fault: 'Charger fault',
+};
+const RULE_TITLE: Record<string, string> = {
+  battery_heat: 'Battery overheating', low_charge: 'Low charge', idle: 'Idle at drop', telemetry_delay: 'Telemetry delayed',
+};
+const KIND_TYPE: Partial<Record<DetectionKind, { type: IncidentType; severity: 'critical' | 'warning'; ruleKey: string }>> = {
+  battery_heat: { type: 'battery_heat', severity: 'critical', ruleKey: 'battery_heat' },
+  pack_hot: { type: 'pack_hot', severity: 'warning', ruleKey: 'battery_heat' },
+  low_charge: { type: 'low_charge', severity: 'warning', ruleKey: 'low_charge' },
+  idle: { type: 'idle', severity: 'warning', ruleKey: 'idle' },
+  telemetry_delay: { type: 'telemetry_delay', severity: 'warning', ruleKey: 'telemetry_delay' },
+};
+/** Incident types the rule may reroute (the others are alert only, Q7). */
+const REROUTABLE = new Set<IncidentType>(['battery_heat', 'low_charge']);
+/** Hottest-module limit for resolving a heat incident. */
+export const RESOLVE_HOTTEST_BELOW_C = 50;
+const CANDIDATES_KEPT = 3;
+/** Incident numbers start after 2400; seeded incidents take the first ones. */
+export const INCIDENT_SEQ_BASE = 2400;
+/** Detections with no Alert rule in Settings: van timeline events only, never incidents. */
+const TIMELINE_ONLY = new Set<DetectionKind>(['discharge_high', 'voltage_sag']);
+
+export type Actor = { type: 'autopilot' } | { type: 'user'; id: string; name: string; requestId?: string | null };
+
+export interface IncidentServiceDeps {
+  bus: Bus;
+  log: Logger;
+  clock: Clock;
+  rules: RuleStore;
+  ingest: Ingest;
+  ops: Operations;
+  optimizer: RouteOptimizer;
+  graph: RoadGraph;
+  planner: Planner;
+  faults: DemoFaults;
+  hubs: Hub[];
+  orgId: Types.ObjectId;
+  emit: (room: string, event: string, payload: unknown) => void;
+  /** Interval of the resolution check, ms (default 1000). */
+  checkMs?: number;
+}
+
+interface OpenRef {
+  id: Types.ObjectId;
+  code: string;
+  vanId: string;
+  type: IncidentType;
+  severity: 'critical' | 'warning';
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export class IncidentService {
+  private readonly open = new Map<string, OpenRef>(); // by incident code
+  private readonly chains = new Map<string, Promise<void>>();
+  private readonly off: (() => void)[] = [];
+  private timer: NodeJS.Timeout | null = null;
+  private autopilot = { enabled: false, by: null as string | null, at: null as Date | null };
+  private simOnline = false;
+
+  constructor(private readonly d: IncidentServiceDeps) {}
+
+  async start(): Promise<void> {
+    await Counter.updateOne({ _id: 'INC' }, { $max: { seq: INCIDENT_SEQ_BASE } }, { upsert: true });
+    const org = await Org.findById(this.d.orgId, { autopilot: 1 }).lean();
+    this.autopilot = { enabled: !!org?.autopilot?.enabled, by: org?.autopilot?.changedBy ? String(org.autopilot.changedBy) : null, at: org?.autopilot?.changedAt ?? null };
+    for (const i of await Incident.find({ state: 'open' }, { code: 1, vanId: 1, type: 1, severity: 1 }).lean()) {
+      this.open.set(i.code, { id: i._id, code: i.code, vanId: i.vanId, type: i.type as IncidentType, severity: i.severity as 'critical' | 'warning' });
+    }
+    const b = this.d.bus;
+    this.off.push(b.on('detection', (det) => this.serial(det.v, () => this.onDetection(det, performance.now()))));
+    this.off.push(b.on('detectionCleared', (c) => this.serial(c.v, () => this.onCleared(c.kind, c.v, c.at, c.reason))));
+    this.off.push(b.on('vanEvent', (e) => {
+      if (['plan_complete', 'fault_cleared', 'bms_derate', 'bms_derate_end'].includes(e.type)) void this.serial(e.id, () => this.onVanEvent(e.id, e.type, e.t, e.data));
+    }));
+    this.off.push(b.on('driverAck', (a) => void this.ack(a.pushId, a.vanCode, a.device, a.at).catch((err: unknown) => this.d.log.error('ack failed', { err }))));
+    this.off.push(b.on('simStatus', (s) => {
+      const was = this.simOnline;
+      this.simOnline = s.state === 'online';
+      if (this.simOnline && !was) void this.resendReroutes();
+    }));
+    this.timer = setInterval(() => void this.checkResolution(), this.d.checkMs ?? 1000);
+    this.timer.unref();
+  }
+
+  async stop(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    for (const f of this.off) f();
+    await Promise.all([...this.chains.values()]);
+  }
+
+  /** Van status colour from its open incidents (data-api §7, A3). */
+  attention(code: string): 'critical' | 'watch' | null {
+    let out: 'critical' | 'watch' | null = null;
+    for (const r of this.open.values()) {
+      if (r.vanId !== code) continue;
+      if (r.severity === 'critical') return 'critical';
+      out = 'watch';
+    }
+    return out;
+  }
+
+  openCount(): number {
+    return this.open.size;
+  }
+
+  get autopilotState() {
+    return { ...this.autopilot };
+  }
+
+  /** Runs one van's incident work strictly in order. */
+  private serial(van: string, fn: () => Promise<void>): Promise<void> {
+    const next = (this.chains.get(van) ?? Promise.resolve()).then(fn).catch((err: unknown) => this.d.log.error('incident error', { van, err }));
+    this.chains.set(van, next);
+    return next;
+  }
+
+  private findOpen(van: string, type: IncidentType): OpenRef | null {
+    for (const r of this.open.values()) if (r.vanId === van && r.type === type) return r;
+    return null;
+  }
+
+  // ---- opening ------------------------------------------------------------------------
+
+  private async onDetection(det: Detection, t0: number): Promise<void> {
+    if (TIMELINE_ONLY.has(det.kind)) {
+      // Settings › Alert rules has no rule for these, so they are not incidents: one event on the
+      // van's timeline (Vehicle page), closed when the detection clears.
+      await VanEvent.create({ v: det.v, type: det.kind as 'discharge_high' | 'voltage_sag', at: new Date(det.at), data: { ...det.facts, open: true } });
+      this.d.log.info('detection recorded on the van timeline', { van: det.v, kind: det.kind });
+      return;
+    }
+    const map = KIND_TYPE[det.kind];
+    if (!map) return;
+    const at = new Date(det.at);
+    const existing = this.findOpen(det.v, map.type);
+    if (existing) {
+      await Incident.updateOne({ _id: existing.id }, {
+        $set: { 'resolve.detectionOpen': true },
+        $push: { events: { at, kind: 'detected', text: 'Detected again', sub: this.detectedSub(det) } },
+      });
+      return this.publish(existing.code);
+    }
+
+    const rule = this.d.rules.get(map.ruleKey as Parameters<RuleStore['get']>[0]);
+    const heat = map.type === 'battery_heat' || map.type === 'pack_hot';
+    const injected = heat && this.d.faults.isInjected(det.v);
+    const action = map.type === 'pack_hot' ? 'alert' : rule.action;
+    let managedBy: ManagedBy = 'alert';
+    if (REROUTABLE.has(map.type) && action !== 'alert') managedBy = action === 'auto' && this.autopilot.enabled ? 'autopilot' : 'approval';
+
+    const seq = await nextSeq('INC');
+    const code = `INC-${String(seq).padStart(4, '0')}`;
+    const van = await Van.findOne({ code: det.v }, { plate: 1, driverId: 1 }).lean();
+    const driver = van?.driverId ? await User.findById(van.driverId, { name: 1 }).lean() : null;
+    const live = this.d.ingest.vans.get(det.v);
+    const place = live ? this.placeOf(live) : { place: null, street: null };
+    const events: { at: Date; kind: string; text: string; sub: string; estimate?: boolean }[] = [];
+    const rising = det.kind === 'battery_heat' ? this.risingEvent(det) : null;
+    if (rising) events.push(rising);
+    events.push({ at, kind: 'detected', text: this.detectedText(det), sub: this.detectedSub(det) });
+
+    const doc = await Incident.create({
+      orgId: this.d.orgId, code, vanId: det.v, type: map.type, severity: map.severity, state: 'open', managedBy,
+      ruleKey: map.ruleKey, injected, openedAt: at, detectedAt: at,
+      facts: { ...det.facts, plate: van?.plate ?? null, driverName: driver?.name ?? null, ...place, decisionMs: null, ackMs: null, ackDevice: null },
+      chart: det.chart ?? null, events,
+      resolve: { faultCleared: false, derate: live?.derating ?? false, hottestC: live ? Math.max(...live.last.mt) : null, detectionOpen: true },
+    });
+    const ref: OpenRef = { id: doc._id, code, vanId: det.v, type: map.type, severity: map.severity };
+    this.open.set(code, ref);
+    this.d.log.info('incident opened', { code, van: det.v, type: map.type, managedBy, injected });
+
+    if (managedBy === 'alert') return this.publish(code);
+
+    // Score the chargers (module ④) and act, or wait for a dispatcher.
+    const scored = this.score(det.v, typeof det.facts.forecastAt === 'number' ? det.facts.forecastAt : null);
+    if (!scored || scored.options.length === 0) {
+      await Incident.updateOne({ _id: ref.id }, {
+        $set: { 'facts.candidatesScored': 0 },
+        $push: { events: { at: this.d.clock.now(), kind: 'note', text: 'No charger reachable', sub: 'No real charger can be reached with the charge left' } },
+      });
+      return this.publish(code);
+    }
+    const best = scored.options[0]!;
+    await Incident.updateOne({ _id: ref.id }, {
+      $set: {
+        candidates: this.candidates(scored.options, null),
+        'facts.candidatesScored': scored.options.length, 'facts.scoredMs': r1(scored.scoredMs),
+        'facts.widened': scored.widened, 'facts.nearChargers': scored.nearChargers,
+      },
+    });
+    if (managedBy === 'autopilot') {
+      await this.dispatch(ref, best, scored, { type: 'autopilot' }, t0);
+      return;
+    }
+    await Incident.updateOne({ _id: ref.id }, {
+      $push: { events: { at: this.d.clock.now(), kind: 'approval', text: 'Waiting for your approval', sub: `Best option: ${best.name}, ${r1(best.distanceKm)} km` } },
+    });
+    await this.publish(code);
+  }
+
+  private detectedText(det: Detection): string {
+    switch (det.kind) {
+      case 'battery_heat': return det.facts.trigger === 'forecast' ? 'Forecast crosses the limit' : 'Anomaly detected';
+      case 'pack_hot': return 'High pack temperature';
+      case 'low_charge': return 'Charge below the threshold';
+      case 'idle': return 'Idle at drop';
+      case 'telemetry_delay': return 'Telemetry delayed';
+      default: return 'Detected';
+    }
+  }
+
+  private detectedSub(det: Detection): string {
+    const f = det.facts;
+    switch (det.kind) {
+      case 'battery_heat':
+        if (f.trigger === 'forecast') return `Steady state ${f.forecastSteadyC}°C is above the ${f.limitC}°C limit, z ${f.z}`;
+        return `z ${f.z} against ${f.baseline === 'van' ? `${det.v}'s own 14-day baseline` : 'the fleet baseline'}`;
+      case 'pack_hot': return `Pack at the ${f.guardC}°C guard, z ${f.z} (not a fault pattern)`;
+      case 'low_charge': return `${f.soc}% with ${f.dropsLeft} drops left, ≈ ${f.rangeKm} km range`;
+      case 'idle': return `Stopped for ${f.idleMin} min`;
+      case 'telemetry_delay': return `No data for ${f.silentMin} min`;
+      default: return '';
+    }
+  }
+
+  /** "Temperature started rising": the start of the final continuous rise in the chart. */
+  private risingEvent(det: Detection) {
+    const pts = det.chart?.points ?? [];
+    if (pts.length < 3) return null;
+    let i = pts.length - 1;
+    while (i > 0 && pts[i - 1]![1] <= pts[i]![1] + 0.05) i--;
+    const [t, c] = pts[i]!;
+    if (det.at - t < 30_000) return null;
+    const hi = det.chart?.band?.hi ?? null;
+    const trend = typeof det.facts.trendCPerMin === 'number' ? `+${det.facts.trendCPerMin}°C/min` : 'rising';
+    return {
+      at: new Date(t), kind: 'rising', text: 'Temperature started rising',
+      sub: hi !== null && c <= hi ? `${trend}, still inside its normal range` : `${trend}, from ${r1(c)}°C`,
+    };
+  }
+
+  private placeOf(live: VanLive): { place: string | null; street: string | null } {
+    const n = this.d.graph.nearest(live.x, live.y, 300);
+    return { place: this.d.planner.placeOf(live.x, live.y), street: n ? this.d.planner.streetOf(this.d.graph.idx(n.osmId)) : null };
+  }
+
+  // ---- scoring and dispatch ----------------------------------------------------------------
+
+  private score(code: string, forecastAt: number | null): OptionsResult | null {
+    const live = this.d.ingest.vans.get(code);
+    if (!live) return null;
+    return this.d.optimizer.options({
+      van: { code, x: live.x, y: live.y, soc: live.last.soc, kwhPerKm: live.kwhPerKm14d, capacityKwh: live.capacityKwh },
+      now: this.d.clock.now().getTime(),
+      forecastAt,
+    });
+  }
+
+  private candidates(options: ChargeOption[], chosenId: string | null) {
+    const kept = options.slice(0, CANDIDATES_KEPT);
+    const chosen = chosenId ? options.find((o) => o.optionId === chosenId) : null;
+    if (chosen && !kept.includes(chosen)) kept.push(chosen);
+    return kept.map((o) => ({
+      optionId: o.optionId, kind: o.kind, chargerId: o.chargerId, name: o.name, distanceKm: r1(o.distanceKm), driveMin: r1(o.driveMin),
+      waitMin: Math.round(o.waitMin), arrivalPct: Math.round(o.arrivalPct), score: r2(o.score), parts: o.parts, late: o.late, free: o.free,
+      chosen: o.optionId === chosenId,
+    }));
+  }
+
+  private async powerKw(o: ChargeOption): Promise<number> {
+    if (o.kind === 'hub') return this.d.hubs.find((h) => h.id === o.chargerId)?.powerKw ?? HUB_POWER_WHEN_UNKNOWN_KW.value;
+    const bay = await Bay.findOne({ orgId: this.d.orgId, state: { $ne: 'fault' } }, { powerKw: 1 }).sort({ powerKw: -1 }).lean();
+    return bay?.powerKw ?? factors.depotBayPower.value;
+  }
+
+  /**
+   * Sends the van to the option, pushes the route to the driver and records the decision.
+   * t0: performance.now() at the detection (Autopilot) or at the dispatcher's click.
+   */
+  private async dispatch(ref: OpenRef, opt: ChargeOption, scored: OptionsResult, actor: Actor, t0: number): Promise<void> {
+    const powerKw = await this.powerKw(opt);
+    const createdBy = actor.type === 'autopilot' ? 'autopilot' : actor.id;
+    const { routeId } = await this.d.ops.reroute(ref.vanId, { kind: opt.kind, chargerId: opt.chargerId, name: opt.name, powerKw, path: opt.path }, createdBy);
+    const decisionMs = performance.now() - t0;
+    const now = this.d.clock.now();
+
+    // Detour cost (EXT-INC-09): new ETA chain of the remaining drops − old.
+    const live = this.d.ingest.vans.get(ref.vanId);
+    const target = this.d.ops.chargeTargetPct;
+    const capacity = live?.capacityKwh ?? 21.3;
+    const chargeMin = (Math.max(0, target - opt.arrivalPct) / 100) * capacity / powerKw * 60;
+    const drops = await this.pendingDrops(ref.vanId);
+    const detour = detourCost(this.d.graph, { fromNodeId: scored.fromNodeId, now: now.getTime(), drops, via: { nodeId: opt.nodeId, stopMin: opt.waitMin + chargeMin } });
+
+    const push = await this.push(ref, {
+      kind: 'reroute',
+      alert: { title: `Go to ${opt.name}`, body: ref.type === 'battery_heat' ? 'Battery running hot. Drive to the charger now.' : 'Charge is low. Top up at the charger now.' },
+      route: { routeId, to: opt.name, km: r1(opt.distanceKm), arriveAt: new Date(opt.arriveAt).toISOString() },
+    });
+
+    const actorText = actor.type === 'autopilot' ? 'Autopilot' : actor.name;
+    await Incident.updateOne({ _id: ref.id }, {
+      $set: {
+        candidates: this.candidates(scored.options, opt.optionId),
+        reroute: { optionId: opt.optionId, routeId, pushId: push.pushId, sentAt: now, arrivedAt: null },
+        'facts.decisionMs': Math.round(decisionMs * 10) / 10,
+        'facts.candidatesScored': scored.options.length,
+        'facts.decisionBy': actor.type === 'autopilot' ? 'autopilot' : 'dispatcher',
+        'facts.chargeMin': Math.round(chargeMin),
+        'facts.powerKw': powerKw,
+        'facts.ackMs': null, 'facts.ackDevice': null,
+        costs: { detourMin: detour ? Math.round(detour.detourMin) : null, lateDrops: detour ? detour.lateDrops : null },
+      },
+      $push: {
+        events: {
+          $each: [
+            {
+              at: now, kind: 'reroute',
+              text: actor.type === 'autopilot' ? `Reroute chosen, ${scored.options.length} chargers scored` : `Rerouted by ${actorText}`,
+              sub: actor.type === 'autopilot' ? whyChosen(opt, scored.options) : `To ${opt.name}, ${r1(opt.distanceKm)} km`,
+            },
+            { at: new Date(opt.arriveAt), kind: 'planned', text: 'Arrive and start charging', sub: opt.kind === 'depot' ? 'At a depot bay' : `${opt.name}, queue is estimated`, estimate: true },
+          ],
+        },
+      },
+    });
+    await recordAudit({
+      orgId: this.d.orgId, actor: actor.type === 'autopilot' ? { type: 'autopilot' } : { type: 'user', id: actor.id },
+      action: 'incident.reroute', target: { type: 'incident', id: ref.code },
+      after: { van: ref.vanId, optionId: opt.optionId, name: opt.name, routeId, decisionMs: Math.round(decisionMs) },
+      requestId: actor.type === 'user' ? (actor.requestId ?? null) : null,
+    }, this.d.clock);
+    this.d.log.info('incident reroute', { code: ref.code, van: ref.vanId, to: opt.name, by: createdBy, decisionMs: r1(decisionMs) });
+    await this.publish(ref.code);
+  }
+
+  private async pendingDrops(code: string): Promise<DropStop[]> {
+    const plan = await DayPlan.findOne({ v: code, state: 'active' }, { drops: 1 }).sort({ 'shift.start': -1 }).lean();
+    return (plan?.drops ?? [])
+      .filter((d) => d.status === 'pending')
+      .sort((a, b) => a.n - b.n)
+      .map((d) => ({ n: d.n, nodeId: d.nodeId, dueAt: new Date(d.due).getTime(), dwellS: this.d.planner.dwellS(d.parcels) }));
+  }
+
+  private async push(ref: OpenRef, p: { kind: 'reroute'; alert: { title: string; body: string }; route: Record<string, unknown> }) {
+    const pushId = `P-${randomUUID().slice(0, 13)}`;
+    const sentAt = this.d.clock.now();
+    await Push.create({ pushId, vanId: ref.vanId, incidentId: ref.id, kind: p.kind, payload: { alert: p.alert, route: p.route }, sentAt });
+    this.d.emit(`van:${ref.vanId}`, 'driver:push', { pushId, kind: p.kind, incidentId: ref.code, alert: p.alert, route: p.route });
+    return { pushId, sentAt };
+  }
+
+  // ---- driver acknowledgement (EXT-SIM-04, EXT-DRV-04) ----------------------------------------
+
+  /** Records a confirmation; the first one is timed (server-side, push → first ack). */
+  async ack(pushId: string, vanCode: string, device: string, at: Date): Promise<{ firstAck: boolean; ackAt: string; arriveAt: string | null } | null> {
+    const push = await Push.findOneAndUpdate({ pushId, vanId: vanCode }, { $push: { acks: { at, device } } }, { returnDocument: 'before' }).lean();
+    if (!push) return null;
+    const first = await Push.updateOne({ pushId, firstAckAt: null }, { $set: { firstAckAt: at, firstAckDevice: device } });
+    const arriveAt = typeof (push.payload as { route?: { arriveAt?: string } })?.route?.arriveAt === 'string' ? (push.payload as { route: { arriveAt: string } }).route.arriveAt : null;
+    if (first.modifiedCount === 1 && push.incidentId) {
+      const ackMs = at.getTime() - new Date(push.sentAt).getTime();
+      const inc = await Incident.findOneAndUpdate(
+        { _id: push.incidentId, 'reroute.pushId': pushId },
+        {
+          $set: { 'facts.ackMs': ackMs, 'facts.ackDevice': device },
+          $push: { events: { at, kind: 'acknowledged', text: 'Driver acknowledged', sub: await this.ackSub(push.incidentId, device) } },
+        },
+        { returnDocument: 'after', projection: { code: 1 } },
+      ).lean();
+      if (inc) {
+        this.d.log.info('driver acknowledged', { code: inc.code, van: vanCode, ackMs, device });
+        await this.publish(inc.code);
+      }
+    }
+    return { firstAck: first.modifiedCount === 1, ackAt: at.toISOString(), arriveAt };
+  }
+
+  private async ackSub(incidentId: Types.ObjectId, device: string): Promise<string> {
+    const inc = await Incident.findById(incidentId, { 'facts.driverName': 1 }).lean();
+    const name = (inc?.facts as { driverName?: string } | undefined)?.driverName ?? 'The driver';
+    return `${name} tapped “Start navigation” · ${device}`;
+  }
+
+  // ---- dispatcher actions (EXT-CMD-09, EXT-INC-06) -------------------------------------------
+
+  /** Live options for a dispatcher: up to 3 real chargers by score, plus the depot. */
+  async optionsFor(code: string) {
+    const inc = await Incident.findOne({ code }, { vanId: 1, state: 1, type: 1, facts: 1 }).lean();
+    if (!inc) throw new AppError(404, 'NOT_FOUND', 'Incident not found.');
+    const forecastAt = (inc.facts as { forecastAt?: number | null })?.forecastAt ?? null;
+    const scored = this.score(inc.vanId, typeof forecastAt === 'number' ? forecastAt : null);
+    if (!scored || scored.options.length === 0) throw new AppError(422, 'NO_OPTIONS', 'No real charger can be reached from here.');
+    const view = (o: ChargeOption) => ({ optionId: o.optionId, kind: o.kind, name: o.name, km: r1(o.distanceKm), waitMin: Math.round(o.waitMin), arrivalPct: Math.round(o.arrivalPct), score: r2(o.score), free: o.free, late: o.late });
+    const depot = scored.options.find((o) => o.kind === 'depot') ?? null;
+    return { options: scored.options.filter((o) => o.kind === 'hub').slice(0, 3).map(view), depot: depot ? view(depot) : null, widened: scored.widened };
+  }
+
+  async approve(code: string, optionId: string | undefined, actor: Extract<Actor, { type: 'user' }>) {
+    return this.act(code, ['approval'], optionId, actor, 'incident.approve');
+  }
+
+  async override(code: string, optionId: string, actor: Extract<Actor, { type: 'user' }>) {
+    return this.act(code, ['autopilot', 'approval', 'dispatcher'], optionId, actor, 'incident.override');
+  }
+
+  private async act(code: string, from: ManagedBy[], optionId: string | undefined, actor: Extract<Actor, { type: 'user' }>, action: string) {
+    const t0 = performance.now();
+    const lock = randomUUID();
+    // Conditional update: the incident must still be open, in an allowed state, and not being acted on.
+    const before = await Incident.findOneAndUpdate(
+      { code, state: 'open', managedBy: { $in: from }, actionLock: null },
+      { $set: { actionLock: lock } },
+      { returnDocument: 'before' },
+    ).lean();
+    if (!before) {
+      const exists = await Incident.exists({ code });
+      if (!exists) throw new AppError(404, 'NOT_FOUND', 'Incident not found.');
+      throw new AppError(409, 'STATE_CHANGED', 'This incident was already handled. Refresh to see what changed.');
+    }
+    try {
+      if (!REROUTABLE.has(before.type as IncidentType)) throw new AppError(422, 'NO_OPTIONS', 'This incident has no reroute.');
+      const ref = this.open.get(code) ?? { id: before._id, code, vanId: before.vanId, type: before.type as IncidentType, severity: before.severity as 'critical' | 'warning' };
+      const forecastAt = (before.facts as { forecastAt?: number | null })?.forecastAt ?? null;
+      const scored = this.score(before.vanId, typeof forecastAt === 'number' ? forecastAt : null);
+      if (!scored || scored.options.length === 0) throw new AppError(422, 'NO_OPTIONS', 'No real charger can be reached from here.');
+      const opt = optionId ? scored.options.find((o) => o.optionId === optionId) : scored.options[0];
+      if (!opt) throw new AppError(422, 'NO_OPTIONS', 'That option is no longer available. Pick another.');
+      await Incident.updateOne({ _id: before._id }, { $set: { managedBy: 'dispatcher', handledBy: actor.id, 'facts.handledByName': actor.name } });
+      await recordAudit({
+        orgId: this.d.orgId, actor: { type: 'user', id: actor.id }, action, target: { type: 'incident', id: code },
+        before: { managedBy: before.managedBy, optionId: (before.reroute as { optionId?: string } | undefined)?.optionId ?? null },
+        after: { managedBy: 'dispatcher', optionId: opt.optionId }, requestId: actor.requestId ?? null,
+      }, this.d.clock);
+      let failed: unknown = null;
+      await this.serial(before.vanId, async () => {
+        try {
+          await this.dispatch(ref, opt, scored, actor, t0);
+        } catch (err) {
+          failed = err;
+        }
+      });
+      if (failed) throw failed;
+    } finally {
+      await Incident.updateOne({ _id: before._id, actionLock: lock }, { $set: { actionLock: null } });
+    }
+    return this.detail(code);
+  }
+
+  // ---- Autopilot switch (EXT-CMD-05) ---------------------------------------------------------
+
+  async setAutopilot(enabled: boolean, actor: Extract<Actor, { type: 'user' }>) {
+    const at = this.d.clock.now();
+    const before = await Org.findOneAndUpdate(
+      { _id: this.d.orgId },
+      { $set: { 'autopilot.enabled': enabled, 'autopilot.changedBy': actor.id, 'autopilot.changedAt': at } },
+      { returnDocument: 'before', projection: { autopilot: 1 } },
+    ).lean();
+    this.autopilot = { enabled, by: actor.id, at };
+    await recordAudit({
+      orgId: this.d.orgId, actor: { type: 'user', id: actor.id }, action: 'org.autopilot', target: { type: 'org', id: String(this.d.orgId) },
+      before: { enabled: !!before?.autopilot?.enabled }, after: { enabled }, requestId: actor.requestId ?? null,
+    }, this.d.clock);
+    const out = { enabled, by: actor.name, at: at.toISOString() };
+    this.d.emit('org', 'org:autopilot', out);
+    return out;
+  }
+
+  // ---- driver reports (EXT-DRV-08) -------------------------------------------------------------
+
+  async driverReport(vanCode: string, userId: string, issue: string, note: string): Promise<{ incidentCode: string }> {
+    const seq = await nextSeq('INC');
+    const code = `INC-${String(seq).padStart(4, '0')}`;
+    const at = this.d.clock.now();
+    const van = await Van.findOne({ code: vanCode }, { plate: 1 }).lean();
+    const user = await User.findById(userId, { name: 1 }).lean();
+    const live = this.d.ingest.vans.get(vanCode);
+    const doc = await Incident.create({
+      orgId: this.d.orgId, code, vanId: vanCode, type: 'driver_report', severity: 'warning', state: 'open', managedBy: 'alert',
+      openedAt: at, note, facts: { issue, plate: van?.plate ?? null, driverName: user?.name ?? null, ...(live ? this.placeOf(live) : {}) },
+      events: [{ at, kind: 'note', text: `Driver report: ${issue}`, sub: note.slice(0, 240) }],
+    });
+    this.open.set(code, { id: doc._id, code, vanId: vanCode, type: 'driver_report', severity: 'warning' });
+    await recordAudit({ orgId: this.d.orgId, actor: { type: 'user', id: userId }, action: 'incident.driver_report', target: { type: 'incident', id: code }, after: { issue } }, this.d.clock);
+    await this.publish(code);
+    return { incidentCode: code };
+  }
+
+  /**
+   * A dispatcher messaged the driver: their open reports are acknowledged.
+   * Called by messages (module ⑦).
+   */
+  async acknowledgeReports(vanCode: string, by: { id: string; name: string }): Promise<string[]> {
+    const open = await Incident.find({ vanId: vanCode, type: 'driver_report', state: 'open', 'facts.acknowledgedAt': null }, { code: 1 }).lean();
+    const at = this.d.clock.now();
+    for (const inc of open) {
+      const done = await Incident.updateOne(
+        { _id: inc._id, state: 'open', 'facts.acknowledgedAt': null },
+        {
+          $set: { 'facts.acknowledgedAt': at, 'facts.acknowledgedBy': by.name, managedBy: 'dispatcher', handledBy: by.id, 'facts.handledByName': by.name },
+          $push: { events: { at, kind: 'acknowledged', text: 'Report acknowledged', sub: `${by.name} messaged the driver` } },
+        },
+      );
+      if (done.modifiedCount === 1) await this.publish(inc.code);
+    }
+    return open.map((i) => i.code);
+  }
+
+  /**
+   * A work order created from a driver report resolves it and links the work order (owner,
+   * 13 Dec 2026). Called by work orders (module ⑦).
+   */
+  async resolveReportByWorkOrder(code: string, workOrderCode: string, by: { id: string; name: string }): Promise<void> {
+    const ref = this.open.get(code);
+    const inc = await Incident.findOne({ code, type: 'driver_report', state: 'open' }, { _id: 1, vanId: 1 }).lean();
+    if (!inc) throw new AppError(409, 'STATE_CHANGED', 'This report is no longer open.');
+    await Incident.updateOne({ _id: inc._id }, { $set: { 'facts.workOrderCode': workOrderCode, handledBy: by.id, 'facts.handledByName': by.name, managedBy: 'dispatcher' } });
+    await this.resolve(ref ?? { id: inc._id, code, vanId: inc.vanId, type: 'driver_report', severity: 'warning' }, this.d.clock.now(), `Work order ${workOrderCode} created`);
+  }
+
+  // ---- van events, resolution ------------------------------------------------------------------
+
+  private async onVanEvent(van: string, type: string, t: number, data: Record<string, unknown>): Promise<void> {
+    const ref = this.findOpen(van, 'battery_heat') ?? (type === 'plan_complete' ? this.findOpen(van, 'low_charge') : null);
+    if (!ref) return;
+    const at = new Date(t);
+    if (type === 'plan_complete') {
+      const inc = await Incident.findOne({ _id: ref.id, 'reroute.routeId': String(data.routeId), 'reroute.arrivedAt': null }, { reroute: 1, injected: 1 }).lean();
+      if (!inc) return;
+      const name = inc.reroute?.optionId === 'depot' ? 'the depot' : (await Incident.findById(ref.id, { candidates: 1 }).lean())?.candidates.find((c) => c.chosen)?.name ?? 'the charger';
+      await Incident.updateOne({ _id: ref.id }, { $set: { 'reroute.arrivedAt': at }, $push: { events: { at, kind: 'arrived', text: `Arrived at ${name}`, sub: 'Plugging in to charge' } } });
+      // Demo assumption (module ⑤, for the owner's confirmation): the injected cooling failure is
+      // repaired once the van is stopped at the charger, so cooling returns.
+      if (ref.type === 'battery_heat' && inc.injected) await this.d.faults.clear(van);
+      return this.publish(ref.code);
+    }
+    if (ref.type !== 'battery_heat') return;
+    if (type === 'fault_cleared') {
+      await Incident.updateOne({ _id: ref.id }, { $set: { 'resolve.faultCleared': true }, $push: { events: { at, kind: 'fault_cleared', text: 'Cooling restored', sub: `Pack at ${data.packC}°C` } } });
+    } else if (type === 'bms_derate') {
+      await Incident.updateOne({ _id: ref.id }, { $set: { 'resolve.derate': true }, $push: { events: { at, kind: 'derate', text: 'BMS limited power', sub: `Module ${data.module} at ${data.moduleC}°C, ${data.limitPct}% power` } } });
+    } else if (type === 'bms_derate_end') {
+      await Incident.updateOne({ _id: ref.id }, { $set: { 'resolve.derate': false }, $push: { events: { at, kind: 'derate_end', text: 'BMS power limit ended', sub: `Hottest module ${data.moduleC}°C (peak ${data.peakC}°C)` } } });
+    }
+    await this.publish(ref.code);
+  }
+
+  private async onCleared(kind: DetectionKind, van: string, at: number, reason: string): Promise<void> {
+    if (TIMELINE_ONLY.has(kind)) {
+      await VanEvent.findOneAndUpdate(
+        { v: van, type: kind as 'discharge_high' | 'voltage_sag', 'data.open': true },
+        { $set: { 'data.open': false, 'data.clearedAt': at, 'data.clearedReason': reason } },
+        { sort: { at: -1 } },
+      );
+      return;
+    }
+    const map = KIND_TYPE[kind];
+    if (!map) return;
+    const ref = this.findOpen(van, map.type);
+    if (!ref) return;
+    if (map.type === 'battery_heat') {
+      // The heat alarm cleared; the incident resolves on its own conditions (checkResolution).
+      await Incident.updateOne({ _id: ref.id }, { $set: { 'resolve.detectionOpen': false } });
+      return;
+    }
+    await this.resolve(ref, new Date(at), this.resolutionText(map.type, reason));
+  }
+
+  private resolutionText(type: IncidentType, reason: string): string {
+    if (type === 'low_charge') return reason === 'charging' ? 'Charging' : reason === 'no drops left' ? 'No drops left' : 'Charge back above the threshold';
+    if (type === 'idle') return 'Moving again';
+    if (type === 'telemetry_delay') return 'Signal restored';
+    if (type === 'pack_hot') return reason.startsWith('escalated') ? 'Escalated to a battery overheating incident' : 'Pack below the guard';
+    return reason;
+  }
+
+  /** Heat incidents: fault cleared (or, without an injected fault, the alarm cleared or the van arrived), no derate, hottest < 50 °C. */
+  async checkResolution(): Promise<void> {
+    for (const ref of [...this.open.values()]) {
+      if (ref.type !== 'battery_heat') continue;
+      const live = this.d.ingest.vans.get(ref.vanId);
+      if (!live) continue;
+      const hottest = Math.max(...live.last.mt);
+      if (live.derating || hottest >= RESOLVE_HOTTEST_BELOW_C) continue;
+      const inc = await Incident.findOne({ _id: ref.id, state: 'open' }, { injected: 1, resolve: 1, reroute: 1 }).lean();
+      if (!inc) continue;
+      const cleared = inc.injected ? !!inc.resolve?.faultCleared : !inc.resolve?.detectionOpen || !!inc.reroute?.arrivedAt;
+      if (!cleared) continue;
+      await this.serial(ref.vanId, () => this.resolve(ref, this.d.clock.now(), inc.injected ? 'Cooling restored, pack back to normal' : 'Temperature back to normal', { hottestC: r1(hottest) }));
+    }
+  }
+
+  private async resolve(ref: OpenRef, at: Date, text: string, extra: Record<string, unknown> = {}): Promise<void> {
+    const done = await Incident.updateOne(
+      { _id: ref.id, state: 'open' },
+      {
+        $set: { state: 'resolved', resolvedAt: at, resolution: text, ...Object.fromEntries(Object.entries(extra).map(([k, v]) => [`resolve.${k}`, v])) },
+        $push: { events: { at, kind: 'resolved', text: 'Resolved', sub: text } },
+      },
+    );
+    this.open.delete(ref.code);
+    if (done.modifiedCount !== 1) return;
+    this.d.log.info('incident resolved', { code: ref.code, van: ref.vanId, why: text });
+    await this.publish(ref.code);
+    this.d.emit('org', 'incident:closed', { id: ref.code });
+  }
+
+  /** After a simulator re-init, the fleet's routes are reset: re-send each open incident's active reroute. */
+  private async resendReroutes(): Promise<void> {
+    await this.d.ops.whenInitialised();
+    const open = await Incident.find({ state: 'open', 'reroute.routeId': { $ne: null }, 'reroute.arrivedAt': null }, { code: 1, vanId: 1, reroute: 1, facts: 1, type: 1, severity: 1 }).lean();
+    for (const inc of open) {
+      await this.serial(inc.vanId, async () => {
+        const scored = this.score(inc.vanId, null);
+        const opt = scored?.options.find((o) => o.optionId === inc.reroute?.optionId);
+        if (!scored || !opt) {
+          this.d.log.warn('reroute not re-sent after simulator re-init: option gone', { code: inc.code });
+          return;
+        }
+        const powerKw = await this.powerKw(opt);
+        const { routeId } = await this.d.ops.reroute(inc.vanId, { kind: opt.kind, chargerId: opt.chargerId, name: opt.name, powerKw, path: opt.path }, 'autopilot');
+        await Incident.updateOne({ _id: inc._id }, {
+          $set: { 'reroute.routeId': routeId },
+          $push: { events: { at: this.d.clock.now(), kind: 'note', text: 'Route re-sent', sub: 'The simulator reconnected and reset its vans' } },
+        });
+        this.d.log.info('reroute re-sent after simulator re-init', { code: inc.code, van: inc.vanId, routeId });
+      });
+    }
+  }
+
+  // ---- views and socket.io -----------------------------------------------------------------------
+
+  private async publish(code: string): Promise<void> {
+    const inc = await Incident.findOne({ code }).lean();
+    if (!inc) return;
+    const item = listItem(inc);
+    this.d.emit('org', 'incident:upsert', { ...item, managedBy: inc.managedBy, state: inc.state, facts: inc.facts });
+    this.d.emit(`van:${inc.vanId}`, 'incident:upsert', { ...item, managedBy: inc.managedBy, state: inc.state });
+  }
+
+  async list(state: 'open' | 'resolved', limit: number) {
+    const [open, resolved, items] = await Promise.all([
+      Incident.countDocuments({ state: 'open' }),
+      Incident.countDocuments({ state: 'resolved' }),
+      Incident.find({ state }, { chart: 0, events: 0, candidates: 0 }).sort({ [state === 'open' ? 'openedAt' : 'resolvedAt']: -1 }).limit(limit).lean(),
+    ]);
+    return { counts: { open, resolved }, items: items.map(listItem) };
+  }
+
+  /** Needs-attention cards: critical first, then newest first (EXT-CMD-07). */
+  async attentionCards() {
+    const items = await Incident.find({ state: 'open' }, { chart: 0, events: 0 }).lean();
+    items.sort((a, b) => (a.severity === b.severity ? new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime() : a.severity === 'critical' ? -1 : 1));
+    return items.map((i) => {
+      const live = this.d.ingest.vans.get(i.vanId);
+      const chosen = i.candidates.find((c) => c.chosen) ?? null;
+      const best = i.candidates[0] ?? null;
+      return {
+        ...listItem(i), severity: i.severity, vanId: i.vanId, managedBy: i.managedBy, injected: i.injected, openedAt: i.openedAt, facts: i.facts,
+        live: live ? { soc: live.last.soc, tp: live.last.tp, hottestC: Math.max(...live.last.mt) } : null,
+        reroute: chosen ? { name: chosen.name, km: chosen.distanceKm, free: chosen.free, arrivedAt: i.reroute?.arrivedAt ?? null } : null,
+        best: best ? { optionId: best.optionId, name: best.name, km: best.distanceKm, waitMin: best.waitMin } : null,
+      };
+    });
+  }
+
+  async detail(code: string) {
+    const i = await Incident.findOne({ code }).lean();
+    if (!i) throw new AppError(404, 'NOT_FOUND', 'Incident not found.');
+    const { actionLock: _lock, orgId: _org, ...rest } = i;
+    return {
+      ...rest,
+      title: INCIDENT_TITLE[i.type as IncidentType],
+      policyText: i.injected ? 'Injected demo fault' : i.ruleKey ? (RULE_TITLE[i.ruleKey] ?? i.ruleKey) : 'Driver report',
+      avoidedCost: i.type === 'battery_heat' ? { value: factors.likelyAvoidedCost.value, unit: factors.likelyAvoidedCost.unit, label: 'A roadside stop and tow', status: factors.likelyAvoidedCost.status } : null,
+      events: [...i.events].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime()),
+    };
+  }
+}
+
+/** Why the chosen option won: the weighted score parts where it beats the runner-up most. */
+export function whyChosen(chosen: ChargeOption, options: ChargeOption[]): string {
+  const other = options.find((o) => o.optionId !== chosen.optionId);
+  if (!other) return `${chosen.name} was the only reachable charger`;
+  const w = { distance: 0.5, wait: 0.3, arrival: 0.2 } as const;
+  const label = { distance: 'distance', wait: chosen.free > 0 ? 'free bays' : 'a shorter wait', arrival: 'charge on arrival' } as const;
+  const wins = (Object.keys(w) as (keyof typeof w)[])
+    .map((k) => ({ k, d: w[k] * (chosen.parts[k] - other.parts[k]) }))
+    .filter((x) => x.d > 0.005)
+    .sort((a, b) => b.d - a.d)
+    .slice(0, 2)
+    .map((x) => label[x.k]);
+  return wins.length ? `${chosen.name} won on ${wins.join(' and ')}` : `${chosen.name} had the best overall score`;
+}
+
+export interface ListSource {
+  code: string;
+  type: string;
+  vanId: string;
+  state: string;
+  managedBy: string;
+  severity: string;
+  facts?: unknown;
+  openedAt: Date;
+  resolvedAt?: Date | null;
+  resolution?: string | null;
+  note?: string | null;
+  reroute?: { routeId?: string | null; arrivedAt?: Date | null } | null;
+}
+
+/** Incident list item (Incidents list, Command queue, search): title, van line, status line. */
+export function listItem(i: ListSource) {
+  const f = (i.facts ?? {}) as Record<string, unknown>;
+  const type = i.type as IncidentType;
+  let sub = i.vanId;
+  let status = '';
+  if (i.state === 'resolved') {
+    sub = `${i.vanId} · ${(i.resolution ?? 'resolved').toLowerCase()}`;
+    status = i.managedBy === 'autopilot' ? 'Resolved by Autopilot' : i.managedBy === 'dispatcher' && f.handledByName ? `Resolved · ${f.handledByName}` : 'Resolved';
+  } else {
+    if (type === 'battery_heat') sub = `${i.vanId} · ${i.reroute?.arrivedAt ? 'charging' : i.reroute?.routeId ? 'rerouting' : i.managedBy === 'approval' ? 'waiting' : 'alert'}`;
+    else if (type === 'low_charge') sub = `${i.vanId} · ${f.soc}%`;
+    else if (type === 'idle') sub = `${i.vanId} · ${f.idleMin} min`;
+    else if (type === 'telemetry_delay') sub = `${i.vanId} · ${f.silentMin} min`;
+    else if (type === 'pack_hot') sub = `${i.vanId} · ${typeof f.caughtC === 'number' ? f.caughtC : f.guardC}°C`;
+    else if (type === 'driver_report') sub = `${i.vanId} · ${f.issue ?? 'report'}`;
+    const acked = typeof f.ackMs === 'number';
+    if (i.managedBy === 'autopilot') status = `Autopilot · ${acked ? 'driver acknowledged' : 'waiting for the driver'}`;
+    else if (i.managedBy === 'approval') status = 'Waiting for your approval';
+    else if (i.managedBy === 'dispatcher') status = `Handled by ${f.handledByName ?? 'a dispatcher'}${acked ? ' · driver acknowledged' : ''}`;
+    else status = type === 'driver_report' && i.note ? `Driver: ${i.note.slice(0, 60)}` : 'Alert only';
+  }
+  return {
+    code: i.code, kind: type, title: INCIDENT_TITLE[type], sub, status,
+    when: (i.state === 'resolved' && i.resolvedAt ? new Date(i.resolvedAt) : new Date(i.openedAt)).toISOString(),
+    tone: i.state === 'resolved' ? 'ok' : i.severity === 'critical' ? 'critical' : 'watch',
+  };
+}

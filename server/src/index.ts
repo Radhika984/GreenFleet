@@ -37,7 +37,10 @@ async function main(): Promise<void> {
   const stopGuard = startStorageGuard({ limitMb: env.STORAGE_LIMIT_MB, log, clock: systemClock });
 
   let runtime: Runtime | null = null;
-  const app = createApp({ env, log, version: VERSION, health: { pipeline: () => runtime?.pipeline() ?? null } });
+  const app = createApp({
+    env, log, version: VERSION, health: { pipeline: () => runtime?.pipeline() ?? null },
+    auth: { jwtSecret: env.JWT_SECRET }, incidents: () => runtime?.incidents ?? null,
+  });
   const server: Server = createServer(app);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
