@@ -7,13 +7,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { unproject } from '@greenfleet/shared';
 import { createApp } from '../src/app.js';
 import { SESSION_COOKIE } from '../src/core/auth.js';
-import { systemClock } from '../src/core/clock.js';
+import { runningClock } from '../src/core/clock.js';
 import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
 import { Audit } from '../src/models/audit.js';
 import { Org } from '../src/models/org.js';
 import { User } from '../src/models/user.js';
 import { Charger } from '../src/modules/chargers/model.js';
+import { ChargingSession } from '../src/modules/charging/model.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
 import { Route } from '../src/modules/ops/model.js';
 import { VanEvent } from '../src/modules/telemetry/model.js';
@@ -46,6 +47,9 @@ const log = createMemoryLogger();
 const sockets: Socket[] = [];
 const seen: { event: string; payload: unknown; at: number }[] = [];
 
+/** Fixed clock: every run starts on Wed 13 Mar 2030, 07:00 IST and runs with real time, so time-of-day behaviour (air temperature, shifts, tariff) is the same on every run. */
+const clock = runningClock('2030-03-13T07:00:00+05:30');
+const nowMs = () => clock.now().getTime();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean | Promise<boolean>, ms: number, step = 200): Promise<boolean> {
   const end = Date.now() + ms;
@@ -90,7 +94,7 @@ beforeAll(async () => {
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
   port = (http.address() as { port: number }).port;
   rt = await startRuntime({
-    http, log, clock: systemClock,
+    http, log, clock,
     mqtt: { bind: '127.0.0.1', port: 0, user: 'simulator', pass: PASS },
     jwtSecret: SECRET, deviceToken: DEVICE, clientOrigin: 'http://localhost:5173', aroundTheClock: true, seed: 'incidents',
     simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'incidents-sim', phoneDelayMs: () => 400 },
@@ -125,7 +129,7 @@ describe('REST rules (module ⑤)', () => {
   it('until a real injected incident exists, the Login hero uses the latest seeded incident, flagged seeded', async () => {
     await Incident.create({
       orgId: world.orgId, code: 'INC-2390', vanId: 'EV-03', type: 'battery_heat', severity: 'critical', state: 'resolved', managedBy: 'autopilot',
-      seeded: true, openedAt: new Date(Date.now() - 86_400_000), resolvedAt: new Date(Date.now() - 86_000_000), facts: { marginC: 7.04, decisionMs: 23.4 },
+      seeded: true, openedAt: new Date(nowMs() - 86_400_000), resolvedAt: new Date(nowMs() - 86_000_000), facts: { marginC: 7.04, decisionMs: 23.4 },
     });
     const r = await request(app).get('/api/public/login-hero').expect(200);
     expect(r.body).toEqual({ marginC: 7, decisionS: 0.023, incidentCode: 'INC-2390', seeded: true });
@@ -195,7 +199,7 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
   it('a later confirmation does not change the time (EXT-SIM-04)', async () => {
     const inc = (await Incident.findOne({ code }).lean())!;
     const before = (inc.facts as { ackMs: number }).ackMs;
-    const r = await rt.incidents.ack(inc.reroute!.pushId!, 'EV-07', 'driver app', new Date());
+    const r = await rt.incidents.ack(inc.reroute!.pushId!, 'EV-07', 'driver app', clock.now());
     expect(r?.firstAck).toBe(false);
     expect(((await Incident.findOne({ code }).lean())!.facts as { ackMs: number }).ackMs).toBe(before);
     expect((await Push.findOne({ pushId: inc.reroute!.pushId! }).lean())!.acks).toHaveLength(2);
@@ -233,8 +237,8 @@ describe('approvals: Autopilot off (EXT-AUT-02), the 409 race, override, re-send
     // A battery_heat detection (the same event module ③ emits), so this test does not wait for a second fault.
     const routesBefore = await Route.countDocuments({ v: 'EV-03', purpose: 'reroute' });
     rt.bus.emit('detection', {
-      kind: 'battery_heat', v: 'EV-03', at: Date.now(),
-      facts: { caughtC: 43.1, marginC: 6.9, limitC: 50, z: 3.4, trigger: 'z', baseline: 'van', forecastAt: Date.now() + 240_000, trendCPerMin: 1.9 },
+      kind: 'battery_heat', v: 'EV-03', at: nowMs(),
+      facts: { caughtC: 43.1, marginC: 6.9, limitC: 50, z: 3.4, trigger: 'z', baseline: 'van', forecastAt: nowMs() + 240_000, trendCPerMin: 1.9 },
     });
     expect(await until(async () => !!(await Incident.findOne({ vanId: 'EV-03', type: 'battery_heat', state: 'open' }).lean()), 5_000)).toBe(true);
     const inc = (await Incident.findOne({ vanId: 'EV-03', type: 'battery_heat', state: 'open' }).lean())!;
@@ -320,26 +324,44 @@ describe('low charge and the driver app', () => {
     expect(await until(async () => ((await Incident.findOne({ code: inc.code }).lean())!.candidates.length) > 0, 5_000)).toBe(true);
     const opts = await request(app).get(`/api/incidents/${inc.code}/options`).set('Cookie', cookie(dispatcherId, 'dispatcher')).expect(200);
     const pick = opts.body.options[opts.body.options.length - 1].optionId as string; // "Choose another": not the default
+    const before = await Route.findOne({ v: 'EV-12', active: true }, { purpose: 1, drops: 1 }).lean();
     const r = await request(app).post(`/api/incidents/${inc.code}/approve`).set('Cookie', cookie(dispatcherId, 'dispatcher')).send({ optionId: pick }).expect(200);
     expect(r.body.incident.reroute.optionId).toBe(pick);
-    expect(r.body.incident.candidates.find((c: { chosen: boolean }) => c.chosen).optionId).toBe(pick);
-    const route = (await Route.findOne({ routeId: r.body.incident.reroute.routeId }).lean())!;
-    expect(route).toMatchObject({ v: 'EV-12', purpose: 'reroute', createdBy: dispatcherId, active: true });
+    const chosen = r.body.incident.candidates.find((c: { chosen: boolean }) => c.chosen);
+    expect(chosen.optionId).toBe(pick);
+    const routeId = r.body.incident.reroute.routeId as string;
+
+    // Module ⑧ (EXT-CMD-09): EV-12 is never on a delivery trip here (at 14 % no trip plus the way back fits
+    // above the 10 % reserve, so operations sends it in to charge), so its stop goes now. The other branch,
+    // a stop after the next drop, is tested on EV-03 in charging.test.ts (both every run).
+    expect(before?.purpose ?? null).not.toBe('drops');
+    const afterDrop = r.body.incident.reroute.afterDrop as number | null;
+    expect(afterDrop).toBeNull();
+    expect(chosen.afterDrop ?? null).toBeNull();
+    expect(rt.ops.pendingStop('EV-12')).toBeNull();
+    const push = (await Push.findOne({ pushId: r.body.incident.reroute.pushId }).lean())!;
+    expect((push.payload as { alert: { body: string } }).alert.body).toBe('Charge is low. Top up at the charger now.');
+    const sent = (await Route.findOne({ routeId }).lean())!;
+    expect(sent).toMatchObject({ v: 'EV-12', purpose: 'reroute', createdBy: dispatcherId, active: true });
+    // An urgent session in the charging plan that never moves.
+    const urgent = (await ChargingSession.findOne({ vanId: 'EV-12', urgent: true, status: 'planned' }).lean())!;
+    expect(urgent).toMatchObject({ reason: 'low', incidentCode: inc.code, movable: false, source: 'urgent' });
+    expect(urgent.label).toMatch(/ · low$/);
     expect(rt.ingest.positions().find((p) => p.id === 'EV-12')!.status).toBe('watch');
-  }, 90_000);
+  }, 150_000);
 
   it('Start navigation in the Driver app confirms the push as "driver app" (EXT-DRV-04)', async () => {
     const drv = ioClient(`http://127.0.0.1:${port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: cookie(driverId, 'driver', 'EV-07') } });
     sockets.push(drv);
     await until(() => drv.connected, 5_000, 50);
-    await Push.create({ pushId: 'P-drv-1', vanId: 'EV-07', kind: 'message', sentAt: new Date(Date.now() - 1500) });
+    await Push.create({ pushId: 'P-drv-1', vanId: 'EV-07', kind: 'message', sentAt: new Date(nowMs() - 1500) });
     const reply = await drv.timeout(3000).emitWithAck('driver:ack', { pushId: 'P-drv-1', device: 'ignored' });
     expect(reply).toMatchObject({ ok: true, firstAck: true });
     const p = (await Push.findOne({ pushId: 'P-drv-1' }).lean())!;
     expect(p.firstAckDevice).toBe('driver app');
     expect(p.firstAckAt!.getTime() - p.sentAt.getTime()).toBeGreaterThanOrEqual(1500);
     // Another van's push is refused.
-    await Push.create({ pushId: 'P-drv-2', vanId: 'EV-12', kind: 'message', sentAt: new Date() });
+    await Push.create({ pushId: 'P-drv-2', vanId: 'EV-12', kind: 'message', sentAt: clock.now() });
     expect(await drv.timeout(3000).emitWithAck('driver:ack', { pushId: 'P-drv-2', device: 'x' })).toEqual({ ok: false });
   });
 });
@@ -347,11 +369,11 @@ describe('low charge and the driver app', () => {
 describe('module ⑤ decisions', () => {
   it('discharge and voltage-sag detections go on the van timeline only, never the incident list', async () => {
     const before = await Incident.countDocuments();
-    rt.bus.emit('detection', { kind: 'voltage_sag', v: 'EV-16', at: Date.now(), facts: { metric: 'sagPerKw', z: 3.4, ruleZ: 3, mode: 'drive', baseline: 'van', kw: 6, spd: 30 } });
+    rt.bus.emit('detection', { kind: 'voltage_sag', v: 'EV-16', at: nowMs(), facts: { metric: 'sagPerKw', z: 3.4, ruleZ: 3, mode: 'drive', baseline: 'van', kw: 6, spd: 30 } });
     expect(await until(async () => !!(await VanEvent.findOne({ v: 'EV-16', type: 'voltage_sag' }).lean()), 5_000)).toBe(true);
     expect(await Incident.countDocuments()).toBe(before);
     expect((await VanEvent.findOne({ v: 'EV-16', type: 'voltage_sag' }).lean())!.data).toMatchObject({ z: 3.4, open: true });
-    rt.bus.emit('detectionCleared', { kind: 'voltage_sag', v: 'EV-16', at: Date.now(), reason: 'back in its normal range' });
+    rt.bus.emit('detectionCleared', { kind: 'voltage_sag', v: 'EV-16', at: nowMs(), reason: 'back in its normal range' });
     expect(await until(async () => (await VanEvent.findOne({ v: 'EV-16', type: 'voltage_sag' }).lean())!.data.open === false, 5_000)).toBe(true);
     expect(rt.incidents.attention('EV-16')).toBe(null);
   });

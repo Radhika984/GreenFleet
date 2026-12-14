@@ -6,7 +6,7 @@ import { io as ioClient, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { SESSION_COOKIE } from '../src/core/auth.js';
-import { systemClock } from '../src/core/clock.js';
+import { runningClock } from '../src/core/clock.js';
 import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
 import { Audit } from '../src/models/audit.js';
@@ -17,6 +17,9 @@ import { Notification } from '../src/modules/notifications/model.js';
 import { Van } from '../src/modules/vans/model.js';
 import { normalisePlate } from '../src/modules/vans/service.js';
 import { WorkOrder, Workshop, WorkshopQueue } from '../src/modules/workorders/model.js';
+import { RETURN_MS, SHIFT_END_H } from '../src/modules/workorders/service.js';
+import { DayPlan } from '../src/modules/ops/model.js';
+import { localDay, localMidnight } from '@greenfleet/shared';
 import { Counter } from '../src/models/counter.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
 import { seedWorld, type World } from './fixtures/world.js';
@@ -45,6 +48,9 @@ const sockets: Socket[] = [];
 const orgEvents: { event: string; payload: Record<string, unknown> }[] = [];
 const driverEvents: { event: string; payload: Record<string, unknown>; at: number }[] = [];
 
+/** Fixed clock: every run starts on Wed 13 Mar 2030, 07:00 IST and runs with real time, so time-of-day behaviour (air temperature, shifts, tariff) is the same on every run. */
+const clock = runningClock('2030-03-13T07:00:00+05:30');
+const nowMs = () => clock.now().getTime();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean | Promise<boolean>, ms: number, step = 100): Promise<boolean> {
   const end = Date.now() + ms;
@@ -78,7 +84,7 @@ beforeAll(async () => {
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
   port = (http.address() as { port: number }).port;
   rt = await startRuntime({
-    http, log, clock: systemClock,
+    http, log, clock,
     mqtt: { bind: '127.0.0.1', port: 0, user: 'simulator', pass: PASS },
     jwtSecret: SECRET, deviceToken: DEVICE, clientOrigin: 'http://localhost:5173', aroundTheClock: true, seed: 'work',
     simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'work-sim', phoneDelayMs: () => 300 },
@@ -193,7 +199,8 @@ describe('Search (EXT-SH-04)', () => {
 
   it('finds a driver (opens their van) and an incident by code', async () => {
     expect(await q('arjun')).toEqual([{ type: 'driver', kind: 'Driver', title: 'Arjun Verma', sub: 'EV-07', tone: 'neutral', at: null, href: '/vehicles/EV-07' }]);
-    const inc = await Incident.findOne({}).sort({ openedAt: 1 }).lean();
+    // The driver report made above; a real low-charge incident (EV-12 starts low) may have opened before it.
+    const inc = await Incident.findOne({ vanId: 'EV-07', type: 'driver_report' }).sort({ openedAt: 1 }).lean();
     const rows = await q(inc!.code);
     expect(rows[0]).toMatchObject({ type: 'incident', kind: 'Incident · Driver report', title: `${inc!.code} · EV-07`, href: `/incidents/${inc!.code}` });
     expect(typeof rows[0]!.at).toBe('string');
@@ -217,9 +224,27 @@ describe('Work orders (EXT-VEH-08, A9)', () => {
     const ids = d.body.slots.map((s: { id: string }) => s.id);
     expect(ids).toContain('tomorrow_0800');
     expect(d.body.slots.find((s: { id: string }) => s.id === 'tomorrow_0800').label).toBe('Tomorrow 08:00');
-    for (const s of d.body.slots) expect(new Date(s.at).getTime()).toBeGreaterThan(Date.now());
-    const after = d.body.slots.find((s: { id: string }) => s.id === 'after_shift');
-    if (after) expect(after.label).toMatch(/^After today's shift \(\d{2}:\d{2}\)$/);
+    for (const s of d.body.slots) expect(new Date(s.at).getTime()).toBeGreaterThan(nowMs());
+    // "After today's shift" both ways, on EV-09 (no driver, so operations never gives it a plan): with an
+    // active plan it is the last drop due plus the way back, to the quarter hour; with none, 20:00.
+    const midnight = localMidnight(localDay(clock.now())).getTime();
+    const due = midnight + 10 * 3_600_000; // 10:00 today; the clock reads about 07:00
+    const plan9 = await DayPlan.create({
+      v: 'EV-09', d: localDay(clock.now()), seq: 1, shift: { start: new Date(midnight + 8 * 3_600_000), end: new Date(midnight + SHIFT_END_H * 3_600_000) }, state: 'active',
+      drops: [{ n: 1, nodeId: world.depotNodeId, x: 0, y: 0, parcels: 1, due: new Date(due), trip: 1, status: 'pending' }],
+    });
+    try {
+      const withPlan = await request(app).get('/api/vans/EV-09/work-orders/draft').set('Cookie', D()).expect(200);
+      expect(withPlan.body.slots.find((s: { id: string }) => s.id === 'after_shift')).toEqual({
+        id: 'after_shift', label: "After today's shift (10:30)", at: new Date(Math.ceil((due + RETURN_MS) / (15 * 60_000)) * (15 * 60_000)).toISOString(),
+      });
+    } finally {
+      await DayPlan.deleteOne({ _id: plan9._id });
+    }
+    const noPlan = await request(app).get('/api/vans/EV-09/work-orders/draft').set('Cookie', D()).expect(200);
+    expect(noPlan.body.slots.find((s: { id: string }) => s.id === 'after_shift')).toEqual({
+      id: 'after_shift', label: `After today's shift (${SHIFT_END_H}:00)`, at: new Date(midnight + SHIFT_END_H * 3_600_000).toISOString(),
+    });
     // Without an incident: the next predicted item, or empty.
     const plain = await request(app).get('/api/vans/EV-12/work-orders/draft').set('Cookie', D()).expect(200);
     expect(typeof plain.body.task).toBe('string');
@@ -256,7 +281,7 @@ describe('Work orders (EXT-VEH-08, A9)', () => {
     // Something else already holds the next code, so inserting the order fails inside the transaction.
     const blocker = await WorkOrder.create({
       orgId: world.orgId, code: next, vanId: 'EV-12', task: 'Blocker', workshopId: new Types.ObjectId(d.workshops[0].id), workshopName: 'x',
-      slot: { id: 'x', label: 'x', at: new Date() }, createdAt: new Date(),
+      slot: { id: 'x', label: 'x', at: clock.now() }, createdAt: clock.now(),
     });
     const audits = await Audit.countDocuments({ action: 'work_order.create' });
     const queued = await WorkshopQueue.countDocuments();
@@ -294,7 +319,7 @@ describe('Work orders (EXT-VEH-08, A9)', () => {
     await request(app).post('/api/work-orders').set('Cookie', D()).send({ ...base, workshopId: new Types.ObjectId().toString() }).expect(400);
     await request(app).post('/api/work-orders').set('Cookie', D()).send({ ...base, slotId: 'next_week' }).expect(400);
     await request(app).post('/api/work-orders').set('Cookie', D()).send({ ...base, task: 'ab' }).expect(400);
-    const other = await Incident.create({ orgId: world.orgId, code: 'INC-9001', vanId: 'EV-12', type: 'idle', severity: 'warning', state: 'open', managedBy: 'alert', openedAt: new Date(), facts: {}, events: [] });
+    const other = await Incident.create({ orgId: world.orgId, code: 'INC-9001', vanId: 'EV-12', type: 'idle', severity: 'warning', state: 'open', managedBy: 'alert', openedAt: clock.now(), facts: {}, events: [] });
     await request(app).post('/api/work-orders').set('Cookie', D()).send({ ...base, incidentCode: other.code }).expect(400);
     expect(await WorkOrder.countDocuments()).toBe(3);
   });

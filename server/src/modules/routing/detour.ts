@@ -51,15 +51,26 @@ function chain(graph: RoadGraph, from: number, start: number, drops: readonly Dr
 
 export function detourCost(
   graph: RoadGraph,
-  r: { fromNodeId: number; now: number; drops: readonly DropStop[]; via: { nodeId: number; stopMin: number } },
+  r: {
+    fromNodeId: number; now: number; drops: readonly DropStop[]; via: { nodeId: number; stopMin: number };
+    /** Module ⑧ (EXT-CMD-09): the stop comes after this many of the drops (default 0: now). */
+    viaAfter?: number;
+  },
 ): DetourResult | null {
   const oldEtas = chain(graph, r.fromNodeId, r.now, r.drops);
-  const toVia = driveMin(graph, r.fromNodeId, r.via.nodeId);
-  if (!oldEtas || toVia === null) return null;
-  const leave = r.now + (toVia + r.via.stopMin) * 60_000;
-  const newEtas = chain(graph, r.via.nodeId, leave, r.drops);
-  if (!newEtas) return null;
-  const detourMs = r.drops.length ? newEtas[newEtas.length - 1]! - oldEtas[oldEtas.length - 1]! : leave - r.now;
+  if (!oldEtas) return null;
+  const k = Math.max(0, Math.min(r.viaAfter ?? 0, r.drops.length));
+  // Up to the stop the ETAs are unchanged; then from the last drop before it (or the van) to the charger.
+  const before = oldEtas.slice(0, k);
+  const fromNode = k === 0 ? r.fromNodeId : r.drops[k - 1]!.nodeId;
+  const fromAt = k === 0 ? r.now : oldEtas[k - 1]! + r.drops[k - 1]!.dwellS * 1000;
+  const toVia = driveMin(graph, fromNode, r.via.nodeId);
+  if (toVia === null) return null;
+  const leave = fromAt + (toVia + r.via.stopMin) * 60_000;
+  const after = chain(graph, r.via.nodeId, leave, r.drops.slice(k));
+  if (!after) return null;
+  const newEtas = [...before, ...after];
+  const detourMs = r.drops.length > k ? newEtas[newEtas.length - 1]! - oldEtas[oldEtas.length - 1]! : leave - fromAt;
   const lateDrops = r.drops.filter((d, i) => newEtas[i]! > d.dueAt && oldEtas[i]! <= d.dueAt).length;
   return { oldEtas, newEtas, detourMin: Math.round(detourMs / 6_000) / 10, lateDrops };
 }

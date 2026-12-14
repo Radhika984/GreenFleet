@@ -157,6 +157,18 @@ describe('cost of the detour (EXT-INC-09)', () => {
     expect(already.lateDrops).toBe(0); // late with or without the detour
   });
 
+  it('a stop after the next drop keeps that drop on time and delays only the rest (EXT-CMD-09)', () => {
+    const via = { nodeId: gid(4, 6), stopMin: 20 };
+    const d = detourCost(g, { fromNodeId: gid(0, 0), now: NOW, drops, via, viaAfter: 1 })!;
+    expect(d.newEtas[0]).toBe(d.oldEtas[0]);
+    const leave = d.oldEtas[0]! + 90_000 + (min(gid(0, 6), gid(4, 6)) + 20) * 60_000;
+    expect(d.newEtas[1]).toBeCloseTo(leave + min(gid(4, 6), gid(0, 10)) * 60_000, -1);
+    expect(d.detourMin).toBeCloseTo((d.newEtas[1]! - d.oldEtas[1]!) / 60_000, 1);
+    // After the last drop: the detour is the drive from it and the stop.
+    const last = detourCost(g, { fromNodeId: gid(0, 0), now: NOW, drops: drops.slice(0, 1), via, viaAfter: 1 })!;
+    expect(last.detourMin).toBeCloseTo(min(gid(0, 6), gid(4, 6)) + 20, 1);
+  });
+
   it('with no drops left, the detour is the drive and the stop', () => {
     const d = detourCost(g, { fromNodeId: gid(0, 0), now: NOW, drops: [], via: { nodeId: gid(0, 5), stopMin: 10 } })!;
     expect(d.detourMin).toBeCloseTo(min(gid(0, 0), gid(0, 5)) + 10, 1);

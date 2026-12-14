@@ -22,7 +22,7 @@ export interface Hub {
   powerKw: number | null;
 }
 
-/** Live charger state (simulated: Open Charge Map has no queues, so it is "estimated"). */
+/** Live charger state (simulated: the public charger data, OSM in this area, has no queues, so it is "estimated"). */
 export interface ChargerStatusSource {
   hub(id: string): { connectors: number; free: number; queue: number; waitMin: number } | null;
   /** Free working bays now, and minutes until the next bay frees (null: none will). */

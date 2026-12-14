@@ -23,6 +23,7 @@ import { MessageService } from './modules/messages/service.js';
 import { NotificationService } from './modules/notifications/service.js';
 import { VanService } from './modules/vans/service.js';
 import { WorkOrderService } from './modules/workorders/service.js';
+import { ChargingService } from './modules/charging/service.js';
 
 /**
  * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
@@ -67,6 +68,8 @@ export interface Runtime {
   messages: MessageService;
   workOrders: WorkOrderService;
   vanService: VanService;
+  /** Module ⑧. */
+  charging: ChargingService;
   orgId: import('mongoose').Types.ObjectId;
   pipeline(): Pipeline;
   stop(): Promise<void>;
@@ -140,8 +143,13 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   const emit = (room: string, event: string, payload: unknown) => realtime.io.to(room).emit(event, payload);
   const notifications = new NotificationService({ orgId: org._id, clock: o.clock, log: o.log, emit });
   const notify = (n: Parameters<NotificationService['safeNotify']>[0]) => notifications.safeNotify(n);
+  const charging = new ChargingService({
+    orgId: org._id, clock: o.clock, log: o.log, bus, ingest, ops, emit, depot: graph.xyOf(org.depot.nodeId),
+    hubStatus: (id) => chargerStatus.hub(id),
+  });
+  await charging.start();
   incidents = new IncidentService({
-    bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id, emit, notify,
+    bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id, emit, notify, charging,
   });
   const inc = incidents;
   const messages = new MessageService({
@@ -150,6 +158,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   });
   const workOrders = new WorkOrderService({
     orgId: org._id, clock: o.clock, log: o.log, emit, notify, resolveReport: (code, wo, by) => inc.resolveReportByWorkOrder(code, wo, by),
+    cover: (van, at) => charging.cover(van, at),
   });
   const vanService = new VanService({
     orgId: org._id, clock: o.clock, log: o.log, notify, addToSimulation: (code) => ops.addVan(code),
@@ -169,6 +178,9 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
       deviceToken: o.deviceToken,
       mongoUri: o.simulator.mongoUri,
       log: o.log,
+      // The in-process simulator shares the server's clock (the system clock in production; a fixed
+      // test clock makes time-of-day behaviour the same on every run).
+      now: () => o.clock.now().getTime(),
       ...(o.simulator.seed ? { seed: o.simulator.seed } : {}),
       ...(o.simulator.phoneDelayMs ? { phoneDelayMs: o.simulator.phoneDelayMs } : {}),
     });
@@ -208,9 +220,10 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
 
   return {
     bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, incidents: incidents,
-    notifications, messages, workOrders, vanService, orgId: org._id,
+    notifications, messages, workOrders, vanService, charging, orgId: org._id,
     async stop() {
       await incidents!.stop();
+      await charging.stop();
       faults.stop();
       chargerStatus.stop();
       clearInterval(rateTimer);

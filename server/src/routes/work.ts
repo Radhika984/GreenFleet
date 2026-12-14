@@ -114,10 +114,13 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
   r.get(
     '/vans/:code/work-orders/draft',
     D,
-    validate({ params: z.strictObject({ code: z.string().regex(VAN_CODE) }), query: z.strictObject({ incident: z.string().regex(/^INC-\d{4,}$/).optional() }) }),
+    validate({
+      params: z.strictObject({ code: z.string().regex(VAN_CODE) }),
+      query: z.strictObject({ incident: z.string().regex(/^INC-\d{4,}$/).optional(), slot: z.enum(['after_shift', 'tomorrow_0800']).optional() }),
+    }),
     wrap(async (_req, res) => {
-      const { params, query } = res.locals.valid as Validated<unknown, { incident?: string }, { code: string }>;
-      return svc().workOrders.draft(params.code, query.incident);
+      const { params, query } = res.locals.valid as Validated<unknown, { incident?: string; slot?: string }, { code: string }>;
+      return svc().workOrders.draft(params.code, query.incident, query.slot);
     }),
   );
 

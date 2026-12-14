@@ -4,6 +4,8 @@ import { Schema, model } from 'mongoose';
  * Real public charging stations only (EXT-OCM-01/03): Open Charge Map, plus OpenStreetMap
  * amenity=charging_station. Duplicates within 50 m keep the
  * OCM record. Unknown connector counts or power stay null; nothing is invented.
+ * In this area OCM has no station, so all three hubs are OSM records (ODbL); each keeps its
+ * source and licence, shown with the hub.
  */
 const chargerSchema = new Schema(
   {

@@ -111,6 +111,8 @@ const SECRET_KEYS: ReadonlySet<keyof Env> = new Set<keyof Env>([
   'OCM_API_KEY',
   'GOOGLE_CLIENT_SECRET',
   'MICROSOFT_CLIENT_SECRET',
+  // The owner's own address (personal data): never in logs.
+  'ADMIN_EMAIL',
 ]);
 
 /** A loggable summary: secrets appear only as "set" / "not set". */

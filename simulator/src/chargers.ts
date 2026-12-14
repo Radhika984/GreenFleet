@@ -4,7 +4,8 @@ import { localHour, SIM } from './config.js';
 /**
  * Charger hardware (physical world only). Depot bays: hardware state and which van is
  * plugged in; the server decides who uses which bay. Public hubs: connectors and a queue of
- * other drivers, modelled because Open Charge Map has no live data (EXT-OCM-02, estimated).
+ * other drivers, modelled because the public charger data (OpenStreetMap in this area) has no
+ * live state (EXT-OCM-02, estimated).
  */
 
 type ChargeData = Extract<Cmd, { type: 'charge' }>['data'];

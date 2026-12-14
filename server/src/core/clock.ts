@@ -14,3 +14,23 @@ export function fixedClock(at: Date | string): Clock & { set(at: Date | string):
     },
   };
 }
+
+/**
+ * A fake clock that starts at a fixed instant and then runs with real time (tests on the real
+ * simulator, which ticks in real time): the time of day is fixed, so every branch that depends on
+ * it is the same on every run. jumpTo() moves it to a later instant, as when a planned slot comes.
+ */
+export function runningClock(startAt: Date | string, realNow: () => number = Date.now): Clock & { jumpTo(at: Date | string | number): void } {
+  let base = new Date(startAt).getTime();
+  let realBase = realNow();
+  return {
+    now: () => new Date(base + (realNow() - realBase)),
+    jumpTo: (at) => {
+      const next = new Date(at).getTime();
+      const current = base + (realNow() - realBase);
+      if (next < current) throw new Error('runningClock only moves forward');
+      base = next;
+      realBase = realNow();
+    },
+  };
+}

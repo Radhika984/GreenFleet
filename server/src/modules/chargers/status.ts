@@ -9,7 +9,8 @@ import { Bay, Charger } from './model.js';
 /**
  * Live charger state for the optimizer (EXT-OCM-02/04).
  * - Public hubs: connectors, free connectors and the queue of other drivers, from the
- *   simulator every 10 s. Open Charge Map has no live data, so these are simulated and every
+ *   simulator every 10 s. The public data (OpenStreetMap here; Open Charge Map has none in the
+ *   area) has no live state, so these are simulated and every
  *   wait is labelled "estimated".
  * - Depot bays: the bays collection (hardware mirrored from the simulator, assignment by the
  *   server). A charging bay frees when its van reaches the target: (target − SoC) × capacity ÷

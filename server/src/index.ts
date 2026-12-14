@@ -56,6 +56,7 @@ async function main(): Promise<void> {
     authRoutes: { service: authService, oauth, oauthRedirectBase: env.OAUTH_REDIRECT_BASE },
     incidents: () => runtime?.incidents ?? null,
     work: () => runtime,
+    charging: () => runtime?.charging ?? null,
   });
   const server: Server = createServer(app);
   await new Promise<void>((resolve, reject) => {

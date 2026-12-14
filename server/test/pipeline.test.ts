@@ -3,11 +3,12 @@ import jwt from 'jsonwebtoken';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pipelineSchema, project, unproject } from '@greenfleet/shared';
-import { systemClock } from '../src/core/clock.js';
+import { runningClock } from '../src/core/clock.js';
 import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
 import { Types } from 'mongoose';
 import { Bay, Charger } from '../src/modules/chargers/model.js';
+import { Org } from '../src/models/org.js';
 import { Van } from '../src/modules/vans/model.js';
 import { DayPlan, Route } from '../src/modules/ops/model.js';
 import { TelemetryRaw } from '../src/modules/telemetry/model.js';
@@ -36,6 +37,9 @@ let hubsAtFirstVan = -1;
 const log = createMemoryLogger();
 const sockets: Socket[] = [];
 
+/** Fixed clock: every run starts on Wed 13 Mar 2030, 07:00 IST and runs with real time, so time-of-day behaviour (air temperature, shifts, tariff) is the same on every run. */
+const clock = runningClock('2030-03-13T07:00:00+05:30');
+const nowMs = () => clock.now().getTime();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
@@ -61,6 +65,8 @@ beforeAll(async () => {
   db = await startTestDb();
   await syncAllIndexes(createMemoryLogger());
   world = await seedWorld();
+  // Module ②'s rules: vans charge as they return (unmanaged). Smart scheduling (module ⑧) has its own test.
+  await Org.updateOne({ _id: world.orgId }, { $set: { 'smartCharging.enabled': false } });
   // Two public chargers on the grid (module ④): real-shaped records, unknown power.
   for (const [i, node] of [gid(6, 6), gid(10, 3)].entries()) {
     const nd = rt0Node(node);
@@ -73,7 +79,7 @@ beforeAll(async () => {
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
   port = (http.address() as { port: number }).port;
   rt = await startRuntime({
-    http, log, clock: systemClock,
+    http, log, clock,
     mqtt: { bind: '127.0.0.1', port: 0, user: 'simulator', pass: PASS },
     jwtSecret: SECRET, deviceToken: DEVICE, clientOrigin: 'http://localhost:5173', aroundTheClock: true, seed: 'pipeline',
     simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'pipeline-sim', phoneDelayMs: () => 50 },
@@ -183,8 +189,8 @@ describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.
 
     // A device-token phone acknowledges a push for its own van only; the device name comes from
     // its token, not the payload; the first confirmation is the timed one (module ⑤).
-    await Push.create({ pushId: 'p-1', vanId: 'EV-03', kind: 'message', sentAt: new Date() });
-    await Push.create({ pushId: 'p-2', vanId: 'EV-07', kind: 'message', sentAt: new Date() });
+    await Push.create({ pushId: 'p-1', vanId: 'EV-03', kind: 'message', sentAt: clock.now() });
+    await Push.create({ pushId: 'p-2', vanId: 'EV-07', kind: 'message', sentAt: clock.now() });
     const phone = client({ auth: { deviceToken: DEVICE, vanCode: 'EV-03', device: 'test phone' } });
     const reply = await phone.timeout(2000).emitWithAck('driver:ack', { pushId: 'p-1', device: 'spoofed name' });
     expect(reply).toMatchObject({ ok: true, firstAck: true });
@@ -247,7 +253,7 @@ describe('module ④: the van drives the chosen route to a real charger (EXT-RTE
     expect(hubsAtFirstVan).toBe(2);
     // Reconnect: forget the hubs, drop the simulator's MQTT connection, and expect every hub
     // straight after it is back online (well before the next 10 s snapshot).
-    rt.chargerStatus.onSim({ v: 1, t: Date.now(), bays: [], hubs: [] });
+    rt.chargerStatus.onSim({ v: 1, t: nowMs(), bays: [], hubs: [] });
     const seen: { kind: 'online' | 'chargers'; at: number; hubs?: number }[] = [];
     const off1 = rt.bus.on('simStatus', (st) => {
       if (st.state === 'online') seen.push({ kind: 'online', at: Date.now() });
@@ -272,14 +278,17 @@ describe('module ④: the van drives the chosen route to a real charger (EXT-RTE
     const live = rt.ingest.vans.get('EV-07')!;
     const res = rt.optimizer.options({
       van: { code: 'EV-07', x: live.x, y: live.y, soc: live.last.soc, kwhPerKm: live.kwhPerKm14d, capacityKwh: live.capacityKwh },
-      now: Date.now(),
+      now: nowMs(),
     })!;
     const hubs = res.options.filter((o) => o.kind === 'hub');
     expect(hubs.map((o) => o.name).sort()).toEqual(['Test Hub 1 · Test Nagar', 'Test Hub 2 · Test Nagar']); // only the real ones
     expect(res.widened).toBe(true); // 2 < 3 near
     const chosen = hubs[0]!;
 
-    // Follow EV-07's telemetry from the reroute on, at 10× so the test stays short.
+    // Follow EV-07's telemetry from the reroute on, sped up so the test stays short (at 10× a slow-traffic
+    // drive to the far hub took most of the budget under full-suite load), but by no more than leaves about
+    // 20 one-hertz positions on the route (at a flat 30× a near hub was reached in 4 s, 13 Dec 2026).
+    const scale = Math.max(1, Math.min(30, Math.floor(chosen.path.durationS / 20)));
     const positions: [number, number][] = [];
     const events: { type: string; data: Record<string, unknown> }[] = [];
     const offT = rt.bus.on('telemetry', (t) => {
@@ -288,13 +297,13 @@ describe('module ④: the van drives the chosen route to a real charger (EXT-RTE
     const offE = rt.bus.on('vanEvent', (e) => {
       if (e.id === 'EV-07') events.push({ type: e.type, data: e.data });
     });
-    await rt.broker.publishCmd('EV-07', { v: 1, cmdId: 'm4-ts', type: 'time_scale', data: { scale: 10 } });
+    await rt.broker.publishCmd('EV-07', { v: 1, cmdId: 'm4-ts', type: 'time_scale', data: { scale } });
     const { routeId } = await rt.ops.reroute('EV-07', { kind: 'hub', chargerId: chosen.chargerId, name: chosen.name, powerKw: HUB_POWER_WHEN_UNKNOWN_KW.value, path: chosen.path }, 'test');
     const route = await Route.findOne({ routeId }).lean();
     expect(route).toMatchObject({ purpose: 'reroute', targetId: chosen.chargerId, createdBy: 'test', active: true });
     expect(rt.ops.phases()['EV-07']).toBe('to_charger');
 
-    const plugged = await until(() => events.some((e) => e.type === 'plugged' || e.type === 'queued'), 40_000);
+    const plugged = await until(() => events.some((e) => e.type === 'plugged' || e.type === 'queued'), 60_000);
     offT();
     offE();
     await rt.broker.publishCmd('EV-07', { v: 1, cmdId: 'm4-ts1', type: 'time_scale', data: { scale: 1 } });
@@ -322,5 +331,5 @@ describe('module ④: the van drives the chosen route to a real charger (EXT-RTE
     const end = rt.graph.xyOf(chosen.nodeId);
     const last = after[after.length - 1]!;
     expect(Math.hypot(last[0] - end.x, last[1] - end.y)).toBeLessThan(2);
-  }, 60_000);
+  }, 120_000);
 });

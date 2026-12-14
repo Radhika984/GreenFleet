@@ -22,6 +22,12 @@ const orgSchema = new Schema(
       maxBays: { type: Number, required: true, min: 1, max: 8 },
       maxKw: { type: Number, required: true, min: 1 },
     },
+    /** Smart scheduling switch on Charging (EXT-CHS-03, module ⑧); on unless turned off. */
+    smartCharging: {
+      enabled: { type: Boolean, required: true, default: true },
+      changedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      changedAt: { type: Date, default: null },
+    },
     dispatchPhone: { type: String, trim: true, maxlength: 20, default: null },
   },
   { timestamps: true, strict: 'throw' },

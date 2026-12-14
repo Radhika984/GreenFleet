@@ -189,14 +189,14 @@ describe('sign-in rate limits (EXT-AUTH-02)', () => {
     expect(res.status).toBe(429);
     expect(res.body.error.retryAfterS).toBe(900);
     expect((await login(app, 'demo.dispatch@test.local', PW, '10.3.99.1')).status).toBe(200);
-  }, 60_000);
+  }, 180_000); // 21 bcrypt-12 compares; under full-suite load they exceeded 60 s
 
   it('30 failures per IP with any emails per 15 min', async () => {
     const { app } = build();
     for (let i = 0; i < 30; i++) expect((await login(app, `user${i}@test.local`, 'wrong-pw', '10.4.4.4')).status).toBe(401);
     expect((await login(app, 'demo.dispatch@test.local', PW, '10.4.4.4')).status).toBe(429);
     expect((await login(app, 'demo.dispatch@test.local', PW, '10.4.4.5')).status).toBe(200);
-  }, 60_000);
+  }, 180_000); // 31 bcrypt-12 compares; timed out at 60 s under full-suite load (13 Dec 2026)
 
   it('demo sign-in: 20 per IP per 15 min', async () => {
     const { app } = build({ demo: true });

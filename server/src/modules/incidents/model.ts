@@ -27,6 +27,9 @@ const candidateSchema = new Schema(
     late: { type: Boolean, default: false },
     free: { type: Number, default: null },
     chosen: { type: Boolean, default: false },
+    /** Module ⑧ (EXT-CMD-09): a low-charge stop after this drop (null: now), and the minutes it adds. */
+    afterDrop: { type: Number, default: null },
+    addsMin: { type: Number, default: null },
   },
   { _id: false },
 );
@@ -76,6 +79,9 @@ const incidentSchema = new Schema(
       pushId: { type: String, default: null },
       sentAt: { type: Date, default: null },
       arrivedAt: { type: Date, default: null },
+      /** Module ⑧: the stop comes after this drop (low charge), and the depot bay reserved for it. */
+      afterDrop: { type: Number, default: null },
+      bayN: { type: Number, default: null },
     },
     /** Resolution conditions: fault cleared, derate ended, hottest module < 50 °C. */
     resolve: {

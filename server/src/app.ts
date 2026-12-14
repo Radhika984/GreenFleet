@@ -13,6 +13,8 @@ import type { IncidentService } from './modules/incidents/service.js';
 import type { AuthOptions } from './core/auth.js';
 import { authRouter, type AuthRouterDeps } from './routes/auth.js';
 import { workRouter, type WorkServices } from './routes/work.js';
+import { chargingRouter } from './routes/charging.js';
+import type { ChargingService } from './modules/charging/service.js';
 
 export interface AppDeps {
   env: Pick<Env, 'NODE_ENV' | 'CLIENT_ORIGIN' | 'STORAGE_LIMIT_MB'>;
@@ -30,6 +32,8 @@ export interface AppDeps {
   authRoutes?: Omit<AuthRouterDeps, 'auth' | 'log' | 'isProd' | 'clientOrigin'>;
   /** Module ⑦ services, once the runtime is up. */
   work?: () => WorkServices | null;
+  /** Module ⑧: the charging service, once the runtime is up. */
+  charging?: () => ChargingService | null;
   /** Overrides 'trust proxy' (tests use it to vary the client IP). */
   trustProxy?: boolean | number;
 }
@@ -103,6 +107,7 @@ export function createApp(deps: AppDeps): Express {
     app.use('/api', authRouter({ ...deps.authRoutes, auth: deps.auth, log, isProd, clientOrigin: env.CLIENT_ORIGIN }));
   }
   if (deps.auth && deps.work) app.use('/api', workRouter({ auth: deps.auth, services: deps.work }));
+  if (deps.auth && deps.charging) app.use('/api', chargingRouter({ auth: deps.auth, charging: deps.charging }));
   if (deps.auth) app.use('/api', incidentsRouter({ auth: deps.auth, incidents: deps.incidents ?? (() => null) }));
 
   app.use('/api', notFoundHandler);

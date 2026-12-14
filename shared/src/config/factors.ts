@@ -91,7 +91,7 @@ export const factors = {
     url: 'https://www.dvvnl.org/UploadFiles/tariffPlan/Press%20English_FY%202026-27.pdf',
     status: 'verified',
     note:
-      'Owner decision C4: the depot is treated as an LMV-11(3) LT connection (assumption). Public-hub sessions are costed at the same rate (assumption), because operators’ prices are not published in Open Charge Map.',
+      'Owner decision C4: the depot is treated as an LMV-11(3) LT connection (assumption). Public-hub sessions are costed at the same rate (assumption), because operators’ prices are not published in the public charger data (OpenStreetMap; Open Charge Map has no station in the area).',
   },
   solarRebate: {
     value: 0.2,

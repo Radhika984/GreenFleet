@@ -25,8 +25,8 @@ import { WorkOrder, Workshop, WorkshopQueue } from './model.js';
  *     delivery plan + 30 min to return, rounded up to the quarter hour; without an active plan,
  *     the 20:00 shift end. Offered only while it is ahead.
  *   - "Tomorrow 08:00": the next shift start.
- * The cover van ("covers its drops", EXT-VEH-09) comes from the charging scheduler (module ⑧);
- * until then the draft returns `cover: null`, so the line is not shown.
+ * The cover van ("covers its drops", EXT-VEH-09) comes from the charging scheduler (module ⑧)
+ * for the chosen slot; null (no line) when the van has no drops then or no van qualifies.
  *
  * Create: in one transaction the number from the `WO` counter, the order, the workshop's in-app
  * queue entry and the audit record; then a push to the driver's app (kind work_order), a bell row; from a driver report, the report is resolved and linked
@@ -57,8 +57,8 @@ export const TASK_FOR_PREDICTED: Record<MaintenanceItem['key'], string> = {
 };
 
 const SHIFT_START_H = 8;
-const SHIFT_END_H = 20;
-const RETURN_MS = 30 * 60_000;
+export const SHIFT_END_H = 20;
+export const RETURN_MS = 30 * 60_000;
 const QUARTER = 15 * 60_000;
 
 export interface Slot {
@@ -85,6 +85,8 @@ export class WorkOrderService {
       emit: (room: string, event: string, payload: unknown) => void;
       notify?: (n: NotifyInput) => Promise<void>;
       resolveReport?: (code: string, woCode: string, by: { id: string; name: string }) => Promise<void>;
+      /** Module ⑧: the cover van for the slot (EXT-VEH-09). */
+      cover?: (vanCode: string, slotAt: number) => Promise<{ vanCode: string; drops: number; offRoadH: number } | null>;
     },
   ) {}
 
@@ -114,7 +116,7 @@ export class WorkOrderService {
     return m?.next ? TASK_FOR_PREDICTED[m.next.key] : '';
   }
 
-  async draft(vanCode: string, incidentCode?: string) {
+  async draft(vanCode: string, incidentCode?: string, slotId?: string) {
     if (!(await Van.exists({ code: vanCode }))) throw new AppError(404, 'NOT_FOUND', 'Van not found.');
     const [counter, workshops, slots, task] = await Promise.all([
       Counter.findById('WO').lean(),
@@ -122,12 +124,15 @@ export class WorkOrderService {
       this.slots(vanCode),
       this.taskFor(vanCode, incidentCode),
     ]);
+    const slot = slots.find((x) => x.id === slotId) ?? slots[0];
+    const cover = slot && this.d.cover ? await this.d.cover(vanCode, new Date(slot.at).getTime()) : null;
     return {
       nextCode: woCode((counter?.seq ?? 0) + 1),
       task,
       workshops: workshops.map((w) => ({ id: w._id.toString(), name: w.name, kind: w.kind })),
       slots,
-      cover: null as { vanCode: string; drops: number } | null,
+      slotId: slot?.id ?? null,
+      cover,
     };
   }
 
@@ -146,6 +151,8 @@ export class WorkOrderService {
       if (!incident) throw new AppError(400, 'VALIDATION', 'That incident is not for this van.', { incidentCode: 'That incident is not for this van.' });
     }
 
+    const cover = this.d.cover ? await this.d.cover(input.vanCode, new Date(slot.at).getTime()) : null;
+
     // A9 + owner (13 Dec 2026): the number, the order, the workshop queue entry and the audit are
     // one transaction, so a failed save never skips a number.
     const createdAt = this.d.clock.now();
@@ -161,7 +168,7 @@ export class WorkOrderService {
           [{
             orgId: this.d.orgId, code, vanId: input.vanCode, task: input.task, workshopId: workshop._id, workshopName: workshop.name,
             slot: { id: slot.id, label: slot.label, at: new Date(slot.at) }, incidentId: incident?._id ?? null, incidentCode: incident?.code ?? null,
-            coverVanId: null, driverPushId: pushId, sentToWorkshopAt: createdAt, status: 'open', createdBy: new Types.ObjectId(by.id), createdAt, seeded: false,
+            coverVanId: cover?.vanCode ?? null, driverPushId: pushId, sentToWorkshopAt: createdAt, status: 'open', createdBy: new Types.ObjectId(by.id), createdAt, seeded: false,
           }],
           { session },
         );
@@ -173,7 +180,7 @@ export class WorkOrderService {
         await recordAudit(
           {
             orgId: this.d.orgId, actor: { type: 'user', id: by.id }, action: 'work_order.create', target: { type: 'work_order', id: code },
-            after: { van: input.vanCode, task: input.task, workshop: workshop.name, slot: slot.label, incident: incident?.code ?? null, sentToWorkshop: true }, requestId: by.requestId,
+            after: { van: input.vanCode, task: input.task, workshop: workshop.name, slot: slot.label, incident: incident?.code ?? null, sentToWorkshop: true, coverVan: cover?.vanCode ?? null }, requestId: by.requestId,
           },
           this.d.clock,
           session,

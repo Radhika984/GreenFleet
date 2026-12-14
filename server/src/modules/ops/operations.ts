@@ -72,6 +72,40 @@ interface OpsVan {
   /** When the van was last initialised: its position is known from the first telemetry after this. */
   initAt: number;
   chain: Promise<void>;
+  /** Module ⑧: the SoC its next charge stops at (a planned top-up), else the policy target. */
+  chargeTo: number | null;
+  /** Module ⑧ (EXT-CMD-09): a reroute that starts after the van delivers drop `afterDrop.n`. */
+  pending: PendingReroute | null;
+}
+
+export interface RerouteOption {
+  kind: 'hub' | 'depot';
+  chargerId: string | null;
+  name: string;
+  powerKw: number;
+  path: { points: [number, number][]; speeds: number[]; lengthM: number; durationS: number };
+  /** The charger's road node (needed for a stop after a drop). */
+  nodeId?: number;
+  /** Go after this drop instead of now (low charge, EXT-CMD-09). */
+  afterDrop?: { n: number; nodeId: number } | null;
+}
+
+interface PendingReroute {
+  opt: RerouteOption;
+  routeId: string;
+  createdBy: string;
+}
+
+/**
+ * Module ⑧: the charging plan, as operations sees it. With Smart scheduling on, a van tops up
+ * when its planned session is due; with it off, vans charge as before (unmanaged).
+ */
+export interface ChargingHooks {
+  smart(): boolean;
+  /** Is a planned depot session of the van due within `withinMs` (memory only, cheap)? */
+  isDue(code: string, now: number, withinMs: number): boolean;
+  /** Claims that session (the van is sent to charge now): its target SoC, or null. */
+  takeDue(code: string, now: number, withinMs: number): Promise<{ toPct: number } | null>;
 }
 
 export interface CmdSink {
@@ -102,6 +136,7 @@ export class Operations {
   private readonly off: (() => void)[] = [];
   private simOnline = false;
   private initialising: Promise<void> | null = null;
+  private charging: ChargingHooks | null = null;
 
   constructor(private readonly d: OperationsDeps) {}
 
@@ -129,7 +164,7 @@ export class Operations {
   private track(v: { _id: Types.ObjectId; code: string; driverId?: unknown; capacityKwh: number }): OpsVan {
     const ov: OpsVan = {
       code: v.code, id: v._id, driver: !!v.driverId, capacityKwh: v.capacityKwh, phase: 'unknown', routeId: null,
-      routeKwhStart: 0, bayN: null, reroute: null, readyAt: 0, initAt: 0, chain: Promise.resolve(),
+      routeKwhStart: 0, bayN: null, reroute: null, readyAt: 0, initAt: 0, chain: Promise.resolve(), chargeTo: null, pending: null,
     };
     this.vans.set(v.code, ov);
     return ov;
@@ -198,6 +233,8 @@ export class Operations {
         ov.phase = 'unknown';
         ov.routeId = null;
         ov.bayN = null;
+        ov.chargeTo = null;
+        ov.pending = null;
         ov.initAt = this.d.clock.now().getTime();
         await this.cmd(v.code, 'init', {
           x: round1(x), y: round1(y), hdg, soc, odo, kwhPerKm: this.d.ingest.kwhPerKmOf(v.code), capacityKwh: v.capacityKwh, driver: !!v.driverId,
@@ -249,6 +286,12 @@ export class Operations {
     const soc = live.last.soc;
     if (this.atDepot(ov.code)) {
       if (!ov.driver) {
+        // Smart scheduling: a van without a driver charges in its planned slot.
+        if (this.charging?.smart()) {
+          const due = await this.charging.takeDue(ov.code, this.d.clock.now().getTime(), 0);
+          if (due) return this.requestBay(ov, due.toPct);
+          return this.park(ov);
+        }
         if (soc < this.targetPct - 5) return this.requestBay(ov);
         return this.park(ov);
       }
@@ -313,6 +356,15 @@ export class Operations {
       durationS += p.durationS / TRAVEL_TIME_FACTOR + this.d.planner.dwellS(dr.parcels);
       prev = dr.nodeId;
     }
+    // Smart scheduling (module ⑧): a top-up planned before this trip would end comes first.
+    if (this.charging?.smart() && legs.length > 0) {
+      const due = await this.charging.takeDue(ov.code, this.d.clock.now().getTime(), durationS * 1000);
+      if (due) {
+        if (atDepot) return this.requestBay(ov, due.toPct);
+        ov.chargeTo = due.toPct;
+        return this.sendToDepot(ov, 'charge');
+      }
+    }
     // Enough charge for this trip and the way back, with the reserve? (M5 replaces this with the low-charge rule.)
     const back = this.d.graph.shortestPath(prev, this.depotNode);
     const needKwh = this.kwhFor(ov.code, lengthM + (back?.lengthM ?? 0));
@@ -338,6 +390,7 @@ export class Operations {
       from: this.d.planner.placeOf(live.x, live.y) ?? 'On the road', to: 'Depot', drops: [], trip: null, planId: null,
     });
     ov.phase = 'to_depot';
+    if (purpose === 'charge') await this.reserveBay(ov);
   }
 
   private async sendRoute(
@@ -345,13 +398,15 @@ export class Operations {
     r: {
       purpose: 'drops' | 'depot' | 'charge' | 'reroute'; legs: Leg[]; lengthM: number; durationS: number; from: string; to: string; drops: number[]; trip: number | null; planId: Types.ObjectId | null;
       targetId?: string | null; createdBy?: string;
+      /** Module ⑧: a pre-assigned id (a reroute after a drop) and keeping a reserved bay. */
+      routeId?: string; keepBay?: boolean;
     },
   ): Promise<string> {
     const live = this.live(ov.code)!;
     const now = this.d.clock.now();
-    await this.releaseBay(ov);
+    if (!r.keepBay) await this.releaseBay(ov);
     await Route.updateMany({ v: ov.code, active: true }, { $set: { active: false, endedAt: now }, $unset: { geom: '', nodeIds: '' } });
-    const routeId = `R-${ov.code}-${now.getTime().toString(36)}`;
+    const routeId = r.routeId ?? `R-${ov.code}-${now.getTime().toString(36)}`;
     await Route.create({
       v: ov.code, routeId, purpose: r.purpose, planId: r.planId, trip: r.trip, from: r.from, to: r.to, drops: r.drops,
       geom: r.legs.flatMap((l, i) => (i === 0 ? l.points : l.points.slice(1))), lengthM: Math.round(r.lengthM),
@@ -361,6 +416,7 @@ export class Operations {
     ov.routeId = routeId;
     ov.routeKwhStart = live.kwhCounter;
     if (r.purpose !== 'reroute') ov.reroute = null;
+    else ov.pending = null;
     await this.cmd(ov.code, 'route', { routeId, purpose: r.purpose, legs: r.legs });
     return routeId;
   }
@@ -370,12 +426,10 @@ export class Operations {
    * replacing its current route; on arrival it charges there to the charging-policy target
    * (a public hub, or a depot bay), then continues its remaining drops. Resolves once the
    * route command is published.
+   * Module ⑧: a depot stop reserves its bay at once (EXT-CHS-01 "reserved"); with `afterDrop`
+   * (low charge, EXT-CMD-09) the van first delivers that drop, then takes the route from it.
    */
-  async reroute(
-    code: string,
-    opt: { kind: 'hub' | 'depot'; chargerId: string | null; name: string; powerKw: number; path: { points: [number, number][]; speeds: number[]; lengthM: number; durationS: number } },
-    createdBy: string,
-  ): Promise<{ routeId: string }> {
+  async reroute(code: string, opt: RerouteOption, createdBy: string): Promise<{ routeId: string; bayN: number | null }> {
     const ov = this.vans.get(code);
     if (!ov) throw new Error(`unknown van ${code}`);
     // A fleet re-initialisation (simulator reconnect) resets every van's route: wait for it,
@@ -383,17 +437,75 @@ export class Operations {
     if (this.initialising) await this.initialising;
     let routeId = '';
     await this.serial(code, async () => {
-      const live = this.live(code);
-      const leg: Leg = { kind: opt.kind === 'hub' ? 'hub' : 'depot', points: opt.path.points.map(([x, y]) => [round1(x), round1(y)]), speeds: opt.path.speeds, dwellS: 0 };
-      routeId = await this.sendRoute(ov, {
-        purpose: 'reroute', legs: [leg], lengthM: opt.path.lengthM, durationS: opt.path.durationS / TRAVEL_TIME_FACTOR,
-        from: live ? (this.d.planner.placeOf(live.x, live.y) ?? 'On the road') : 'On the road', to: opt.name, drops: [], trip: null, planId: null,
-        targetId: opt.kind === 'hub' ? opt.chargerId : 'depot', createdBy,
-      });
-      ov.reroute = { kind: opt.kind, chargerId: opt.chargerId, powerKw: opt.powerKw };
-      ov.phase = 'to_charger';
+      routeId = `R-${code}-${this.d.clock.now().getTime().toString(36)}`;
+      ov.chargeTo = null;
+      if (opt.afterDrop && opt.nodeId !== undefined) {
+        ov.pending = { opt, routeId, createdBy };
+        if (opt.kind === 'depot') await this.reserveBay(ov);
+        return;
+      }
+      await this.sendReroute(ov, opt, routeId, createdBy, null);
     });
-    return { routeId };
+    return { routeId, bayN: opt.kind === 'depot' ? ov.bayN : null };
+  }
+
+  private async sendReroute(ov: OpsVan, opt: RerouteOption, routeId: string, createdBy: string, path: RerouteOption['path'] | null): Promise<void> {
+    const live = this.live(ov.code);
+    const p = path ?? opt.path;
+    const leg: Leg = { kind: opt.kind === 'hub' ? 'hub' : 'depot', points: p.points.map(([x, y]) => [round1(x), round1(y)]), speeds: p.speeds, dwellS: 0 };
+    const keepBay = opt.kind === 'depot' && ov.bayN !== null;
+    await this.sendRoute(ov, {
+      purpose: 'reroute', legs: [leg], lengthM: p.lengthM, durationS: p.durationS / TRAVEL_TIME_FACTOR,
+      from: live ? (this.d.planner.placeOf(live.x, live.y) ?? 'On the road') : 'On the road', to: opt.name, drops: [], trip: null, planId: null,
+      targetId: opt.kind === 'hub' ? opt.chargerId : 'depot', createdBy, routeId, keepBay,
+    });
+    ov.reroute = { kind: opt.kind, chargerId: opt.chargerId, powerKw: opt.powerKw };
+    ov.phase = 'to_charger';
+    if (opt.kind === 'depot' && ov.bayN === null) await this.reserveBay(ov);
+  }
+
+  /** The stop after a drop: the route from where the van is now (the drop) to the charger. */
+  private async sendPending(ov: OpsVan): Promise<void> {
+    const pr = ov.pending;
+    if (!pr) return;
+    ov.pending = null;
+    const live = this.live(ov.code);
+    const start = live ? this.d.graph.nearest(live.x, live.y) : null;
+    const p = start && pr.opt.nodeId !== undefined ? this.d.graph.shortestPath(start.osmId, pr.opt.nodeId) : null;
+    if (!p) {
+      this.d.log.warn('stop after drop: no route from the drop, using the original route', { van: ov.code });
+      return this.sendReroute(ov, pr.opt, pr.routeId, pr.createdBy, null);
+    }
+    await this.sendReroute(ov, pr.opt, pr.routeId, pr.createdBy, { points: p.points, speeds: p.speeds, lengthM: p.lengthM, durationS: p.durationS });
+  }
+
+  /** Module ⑧: the van's charging plan hooks (set once the charging service exists). */
+  setCharging(h: ChargingHooks | null): void {
+    this.charging = h;
+  }
+
+  /** Settings › Charging policy (module ⑧): the target the next charges stop at. */
+  setTargetPct(pct: number): void {
+    this.targetPct = pct;
+  }
+
+  get aroundTheClock(): boolean {
+    return this.d.aroundTheClock;
+  }
+
+  /** Is the van on its delivery shift at time t (a driver, and shift hours unless around the clock)? */
+  works(code: string, t: number): boolean {
+    const ov = this.vans.get(code);
+    if (!ov?.driver) return false;
+    if (this.d.aroundTheClock) return true;
+    const h = localHourOf(new Date(t));
+    return h >= OPS.shiftStartHour && h < OPS.shiftEndHour;
+  }
+
+  /** A pending stop after a drop (for the incident's suggestion and tests). */
+  pendingStop(code: string): { afterDrop: number; routeId: string } | null {
+    const p = this.vans.get(code)?.pending;
+    return p?.opt.afterDrop ? { afterDrop: p.opt.afterDrop.n, routeId: p.routeId } : null;
   }
 
   /** A fleet (re)initialisation is in progress. */
@@ -421,20 +533,35 @@ export class Operations {
     return null;
   }
 
-  /** Assigns the lowest free working bay and starts charging, or waits for one. */
-  private async requestBay(ov: OpsVan): Promise<void> {
-    const bay = await Bay.findOneAndUpdate(
-      { orgId: this.orgId, state: 'free' },
-      { $set: { state: 'charging', vanId: ov.id } },
-      { sort: { n: 1 }, returnDocument: 'after' },
-    ).lean();
+  /**
+   * Starts charging on the bay reserved for the van, else the lowest free working bay, or waits
+   * for one. `toPct`: a planned top-up's target (module ⑧), else the policy target.
+   */
+  private async requestBay(ov: OpsVan, toPct?: number): Promise<void> {
+    if (toPct !== undefined) ov.chargeTo = toPct;
+    const bay =
+      (await Bay.findOneAndUpdate({ orgId: this.orgId, state: 'reserved', vanId: ov.id }, { $set: { state: 'charging' } }, { sort: { n: 1 }, returnDocument: 'after' }).lean()) ??
+      (await Bay.findOneAndUpdate({ orgId: this.orgId, state: 'free' }, { $set: { state: 'charging', vanId: ov.id } }, { sort: { n: 1 }, returnDocument: 'after' }).lean());
     if (!bay) {
       ov.phase = 'waiting_bay';
       return;
     }
     ov.bayN = bay.n;
     ov.phase = 'charging';
-    await this.cmd(ov.code, 'charge', { where: 'bay', bayN: bay.n, powerKw: bay.powerKw, targetPct: this.targetPct });
+    const target = Math.min(this.targetPct, ov.chargeTo ?? this.targetPct);
+    ov.chargeTo = null;
+    await this.cmd(ov.code, 'charge', { where: 'bay', bayN: bay.n, powerKw: bay.powerKw, targetPct: target });
+  }
+
+  /** Holds the lowest free bay for a van on its way to charge (EXT-CHS-01 "reserved"). */
+  private async reserveBay(ov: OpsVan): Promise<void> {
+    if (ov.bayN !== null) return;
+    const bay = await Bay.findOneAndUpdate(
+      { orgId: this.orgId, state: 'free' },
+      { $set: { state: 'reserved', vanId: ov.id } },
+      { sort: { n: 1 }, returnDocument: 'after' },
+    ).lean();
+    if (bay) ov.bayN = bay.n;
   }
 
   private async releaseBay(ov: OpsVan): Promise<void> {
@@ -460,12 +587,16 @@ export class Operations {
           { $set: { 'drops.$.status': 'delivered', 'drops.$.deliveredAt': now } },
         );
         await this.syncDrops(ov.code);
+        // A low-charge stop planned after this drop (EXT-CMD-09) starts now.
+        if (ov.pending?.opt.afterDrop?.n === n) await this.sendPending(ov);
         return;
       }
       case 'plan_complete': {
         if (String(e.data.routeId) !== ov.routeId) return; // a superseded route
         await this.finishRoute(ov);
         const purpose = e.data.purpose;
+        // A stop after a drop that the trip ended without reaching: go now.
+        if (ov.pending) return this.sendPending(ov);
         if (purpose === 'reroute' && ov.reroute) {
           // Arrived at the chosen charger: plug in (a hub may queue the van; the simulator models it).
           const rr = ov.reroute;
@@ -477,7 +608,7 @@ export class Operations {
         if (purpose === 'depot' || purpose === 'charge') {
           ov.phase = 'parked';
           const soc = this.live(ov.code)?.last.soc ?? 0;
-          if (purpose === 'charge' || soc < OPS.chargeBelowPct || (!ov.driver && soc < this.targetPct - 5)) return this.requestBay(ov);
+          if (purpose === 'charge' || soc < OPS.chargeBelowPct || (!ov.driver && !this.charging?.smart() && soc < this.targetPct - 5)) return this.requestBay(ov);
           if (!ov.driver || !this.shiftAllowed()) return this.park(ov);
           ov.phase = 'reloading';
           ov.readyAt = now.getTime() + OPS.reloadMin * 60_000;
@@ -536,13 +667,13 @@ export class Operations {
       if (b.hw === 'fault') {
         const res = await Bay.findOneAndUpdate(
           { orgId: this.orgId, n: b.n, state: { $ne: 'fault' } },
-          { $set: { state: 'fault', fault: 'Charger fault (simulated hardware)' } },
+          { $set: { state: 'fault', fault: 'connector error', vanId: null, sessionId: null } },
         ).lean();
-        // A van charging there is moved to another bay.
+        // A van charging there is moved to another bay; one on its way gets another reservation.
         const ov = res?.vanId ? [...this.vans.values()].find((v) => v.id.equals(res.vanId!)) : undefined;
         if (ov) {
           ov.bayN = null;
-          void this.serial(ov.code, () => this.requestBay(ov));
+          void this.serial(ov.code, () => (res!.state === 'reserved' ? this.reserveBay(ov) : this.requestBay(ov)));
         }
       } else {
         await Bay.updateOne({ orgId: this.orgId, n: b.n, state: 'fault' }, { $set: { state: 'free', fault: null, vanId: null } });
@@ -559,11 +690,19 @@ export class Operations {
       if (ov.phase === 'unknown') void this.serial(ov.code, () => this.decide(ov));
       else if (ov.phase === 'waiting_bay') void this.serial(ov.code, () => this.requestBay(ov));
       else if (ov.phase === 'reloading' && now >= ov.readyAt) void this.serial(ov.code, () => this.startNextTrip(ov));
-      else if (ov.phase === 'parked' && ov.driver && this.shiftAllowed() && this.atDepot(ov.code)) {
+      else if (ov.phase === 'parked' && !ov.driver && this.atDepot(ov.code) && this.parkedShouldCharge(ov, now)) {
+        void this.serial(ov.code, () => this.decide(ov));
+      } else if (ov.phase === 'parked' && ov.driver && this.shiftAllowed() && this.atDepot(ov.code)) {
         const soc = this.live(ov.code)?.last.soc ?? 0;
         void this.serial(ov.code, () => (soc >= OPS.chargeBelowPct ? this.startNextTrip(ov) : this.requestBay(ov)));
       }
     }
+  }
+
+  /** A van without a driver parked at the depot: its planned slot came (smart), or it is low (unmanaged). */
+  private parkedShouldCharge(ov: OpsVan, now: number): boolean {
+    if (this.charging?.smart()) return this.charging.isDue(ov.code, now, 0);
+    return (this.live(ov.code)?.last.soc ?? 100) < this.targetPct - 5;
   }
 
   /** For status and tests. */
