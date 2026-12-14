@@ -6,9 +6,10 @@ import { m004BaselinesLoad } from './004-baselines-load.js';
 import { m005BaselinesAbsLoad } from './005-baselines-abs-load.js';
 import { m006BaselinesThermalMode } from './006-baselines-thermal-mode.js';
 import { m007BaselinesTwoLoads } from './007-baselines-two-loads.js';
+import { m008OffPeakNames } from './008-off-peak-names.js';
 
 /**
  * Registered data migrations, in order (server/src/migrations/NNN-name.ts).
  * Modules add theirs here.
  */
-export const migrations: readonly MigrationDef[] = [m001AlertRules, m002BaselinesExcess, m003HeatAirOffsets, m004BaselinesLoad, m005BaselinesAbsLoad, m006BaselinesThermalMode, m007BaselinesTwoLoads];
+export const migrations: readonly MigrationDef[] = [m001AlertRules, m002BaselinesExcess, m003HeatAirOffsets, m004BaselinesLoad, m005BaselinesAbsLoad, m006BaselinesThermalMode, m007BaselinesTwoLoads, m008OffPeakNames];

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { tariffRateAt } from '@greenfleet/shared';
 import { SIM } from '@greenfleet/simulator';
 import { CHARGE_MODEL, SLOT_MS, chargeMinutes, chargerKwAt, planCharging, type SchedInput, type SchedVan } from './scheduler.js';
-import { baseRate, intervalCost, solarRate, splitCost } from './tariff.js';
+import { baseRate, intervalCost, offPeakRate, splitCost } from './tariff.js';
 
 const ist = (day: string, hhmm: string) => new Date(`2026-12-${day}T${hhmm}:00+05:30`).getTime();
 const H = 3_600_000;
@@ -12,7 +12,7 @@ describe('tariff over intervals (EXT-TAR-01, EXT-TAR-03)', () => {
     // 1 kW for one hour inside, then outside the solar window.
     expect(intervalCost(ist('14', '10:00'), ist('14', '11:00'), 1).costRs).toBeCloseTo(0.8 * 7.7, 9);
     expect(intervalCost(ist('14', '17:00'), ist('14', '18:00'), 1).costRs).toBeCloseTo(7.7, 9);
-    expect(solarRate()).toBeCloseTo(6.16, 9);
+    expect(offPeakRate()).toBeCloseTo(6.16, 9);
     expect(baseRate()).toBe(7.7);
   });
 
@@ -20,16 +20,16 @@ describe('tariff over intervals (EXT-TAR-01, EXT-TAR-03)', () => {
     // 15:30–16:30 at 6 kW: 3 kWh solar + 3 kWh at the base rate.
     const c = intervalCost(ist('14', '15:30'), ist('14', '16:30'), 6);
     expect(c.kwh).toBeCloseTo(6, 9);
-    expect(c.solarKwh).toBeCloseTo(3, 9);
+    expect(c.offPeakKwh).toBeCloseTo(3, 9);
     expect(c.costRs).toBeCloseTo(3 * 6.16 + 3 * 7.7, 9);
   });
 
   it('prorates across 09:00 and across midnight into the next solar window', () => {
     const a = intervalCost(ist('14', '08:45'), ist('14', '09:15'), 4);
-    expect(a.solarKwh).toBeCloseTo(1, 9);
+    expect(a.offPeakKwh).toBeCloseTo(1, 9);
     const b = intervalCost(ist('14', '22:00'), ist('15', '10:00'), 1);
     expect(b.kwh).toBeCloseTo(12, 9);
-    expect(b.solarKwh).toBeCloseTo(1, 9);
+    expect(b.offPeakKwh).toBeCloseTo(1, 9);
   });
 
   it('agrees with the shared per-instant rate and the measured split', () => {
@@ -77,6 +77,36 @@ const worker = (code: string, soc: number, workKw = 1.8): SchedVan => ({ code, c
 const parked = (code: string, soc: number): SchedVan => ({ code, capacityKwh: 21.3, soc, workKw: 0, works: () => false, endTargetPct: 100 });
 
 describe('scheduler (EXT-CHS-03, EXT-CHS-04)', () => {
+  it('smart: a van parked off shift within 2 points of the target has drifted, not run short; below that it charges to the full target', () => {
+    // 23:00: the parked auxiliary load takes about half a point a night off a van charged to 90 %.
+    const now = ist('14', '23:00');
+    const drifted = { ...worker('EV-01', 88.5, 1.2), endTargetPct: null };
+    const short = { ...worker('EV-02', 87.5, 1.2), endTargetPct: null };
+    const parkedDrifted = { ...parked('EV-30', 88.5), endTargetPct: 90 };
+    const r = planCharging(input(now, [drifted, short, parkedDrifted], { targetPct: 90, horizonEnd: ist('15', '20:00') }));
+    expect(r.short).toEqual([]);
+    const before8 = (code: string) => r.sessions.filter((x) => x.code === code && x.start < ist('15', '08:00'));
+    expect(before8('EV-01')).toEqual([]);
+    expect(before8('EV-30')).toEqual([]);
+    expect(before8('EV-02').length).toBeGreaterThan(0);
+    expect(r.soc.get('EV-02')![r.bounds.indexOf(ist('15', '08:00'))]).toBeGreaterThanOrEqual(89.5);
+  });
+
+  it('smart: the lowest-peak search never accepts a cap that gives up a shift-start target the full limit meets', () => {
+    // 06:30, 12 drivers at 80 % need 90 % by 08:00. A visit is at least 45 min (3 slots) and there are
+    // 6 slots before the shift, so a bay serves 2 vans: 6 bays are needed. Before the fix a cap of 1
+    // was accepted: it "waived" 10 vans' shift-start targets, and the short list did not show it
+    // (found by the full-day test with the real operations module, 14 Dec 2026).
+    const now = ist('15', '06:30');
+    const vans = Array.from({ length: 12 }, (_, i) => ({ ...worker(`EV-${String(i + 1).padStart(2, '0')}`, 80, 0.5), endTargetPct: null }));
+    const r = planCharging(input(now, vans, { targetPct: 90, horizonEnd: ist('15', '20:00') }));
+    expect(r.waived).toEqual([]);
+    expect(r.short).toEqual([]);
+    expect(r.capBays).toBe(6);
+    const k = r.bounds.indexOf(ist('15', '08:00'));
+    for (const v of vans) expect(r.soc.get(v.code)![k]).toBeGreaterThanOrEqual(89.5);
+  });
+
   it('unmanaged: a parked van below target plugs in now and charges at once to the target', () => {
     const now = ist('14', '07:00');
     const r = planCharging(input(now, [parked('EV-30', 40)], { mode: 'unmanaged' }));
@@ -91,7 +121,7 @@ describe('scheduler (EXT-CHS-03, EXT-CHS-04)', () => {
     const now = ist('14', '07:00');
     const r = planCharging(input(now, [parked('EV-30', 40)]));
     const kwh = r.sessions.reduce((a, s) => a + s.kwh, 0);
-    const solar = r.sessions.reduce((a, s) => a + s.solarKwh, 0);
+    const solar = r.sessions.reduce((a, s) => a + s.offPeakKwh, 0);
     expect(solar / kwh).toBeGreaterThan(0.999);
     expect(r.short).toEqual([]);
     // One depot visit, not many.
@@ -208,7 +238,7 @@ describe('scheduler (EXT-CHS-03, EXT-CHS-04)', () => {
     const r = planCharging(input(now, [worker('EV-03', 60, 2.5)]));
     const first = r.sessions[0]!;
     expect(first.start).toBeLessThan(ist('14', '12:30'));
-    expect(first.solarKwh / first.kwh).toBeGreaterThan(0.999);
+    expect(first.offPeakKwh / first.kwh).toBeGreaterThan(0.999);
     expect(r.short).toEqual([]);
   });
 
@@ -224,14 +254,14 @@ describe('scheduler (EXT-CHS-03, EXT-CHS-04)', () => {
     // And the next day's top-ups go into the solar window.
     const day = r.sessions.filter((s) => s.start >= ist('14', '08:00') && s.start < ist('14', '18:00'));
     expect(day.length).toBeGreaterThan(0);
-    for (const s of day) expect(s.solarKwh / s.kwh).toBeGreaterThan(0.99);
+    for (const s of day) expect(s.offPeakKwh / s.kwh).toBeGreaterThan(0.99);
   });
 
   it('with preferSolar off the tariff no longer steers the slots (cost still at the real tariff)', () => {
     const now = ist('14', '07:00');
     const r = planCharging(input(now, [parked('EV-30', 40)], { preferSolar: false }));
     // The latest slots before the horizon win: overnight, full rate.
-    expect(r.sessions.every((s) => s.solarKwh === 0)).toBe(true);
+    expect(r.sessions.every((s) => s.offPeakKwh === 0)).toBe(true);
     expect(r.sessions[0]!.costRs).toBeCloseTo(r.sessions[0]!.kwh * 7.7, 6);
   });
 

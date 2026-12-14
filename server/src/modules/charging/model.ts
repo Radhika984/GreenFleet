@@ -24,7 +24,7 @@ const sessionSchema = new Schema(
     actualStart: { type: Date, default: null },
     actualEnd: { type: Date, default: null },
     kwh: { type: Number, default: 0 },
-    solarKwh: { type: Number, default: 0 },
+    offPeakKwh: { type: Number, default: 0 },
     urgent: { type: Boolean, required: true, default: false },
     movable: { type: Boolean, required: true, default: true },
     fromPct: { type: Number, default: null },

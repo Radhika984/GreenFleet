@@ -285,22 +285,33 @@ export class Operations {
     }
     const soc = live.last.soc;
     if (this.atDepot(ov.code)) {
-      if (!ov.driver) {
-        // Smart scheduling: a van without a driver charges in its planned slot.
-        if (this.charging?.smart()) {
-          const due = await this.charging.takeDue(ov.code, this.d.clock.now().getTime(), 0);
-          if (due) return this.requestBay(ov, due.toPct);
-          return this.park(ov);
-        }
-        if (soc < this.targetPct - 5) return this.requestBay(ov);
-        return this.park(ov);
-      }
+      if (this.offDuty(ov)) return this.offDutyAtDepot(ov, soc);
       if (soc < OPS.chargeBelowPct) return this.requestBay(ov);
-      if (!this.shiftAllowed()) return this.park(ov);
       return this.startNextTrip(ov);
     }
     if (!ov.driver) return this.sendToDepot(ov, 'depot');
     return this.startNextTrip(ov);
+  }
+
+  /** Not on a delivery shift now: no driver, or (OPS_AROUND_THE_CLOCK=false) outside shift hours. */
+  private offDuty(ov: OpsVan): boolean {
+    return !ov.driver || !this.shiftAllowed();
+  }
+
+  /**
+   * An off-duty van at the depot charges as the charging policy says (module ⑧): with Smart
+   * scheduling, in its planned slot (claimed under the plan's bay cap); unmanaged, at once when it
+   * is more than 5 points below the target. The same rule for vans without a driver and for a
+   * driver back after the shift, so overnight slots are used in shift mode too.
+   */
+  private async offDutyAtDepot(ov: OpsVan, soc: number): Promise<void> {
+    if (this.charging?.smart()) {
+      const due = await this.charging.takeDue(ov.code, this.d.clock.now().getTime(), 0);
+      if (due) return this.requestBay(ov, due.toPct);
+      return this.park(ov);
+    }
+    if (soc < this.targetPct - 5) return this.requestBay(ov);
+    return this.park(ov);
   }
 
   private async park(ov: OpsVan): Promise<void> {
@@ -541,7 +552,8 @@ export class Operations {
     if (toPct !== undefined) ov.chargeTo = toPct;
     const bay =
       (await Bay.findOneAndUpdate({ orgId: this.orgId, state: 'reserved', vanId: ov.id }, { $set: { state: 'charging' } }, { sort: { n: 1 }, returnDocument: 'after' }).lean()) ??
-      (await Bay.findOneAndUpdate({ orgId: this.orgId, state: 'free' }, { $set: { state: 'charging', vanId: ov.id } }, { sort: { n: 1 }, returnDocument: 'after' }).lean());
+      (await Bay.findOneAndUpdate({ orgId: this.orgId, state: 'free' }, { $set: { state: 'charging', vanId: ov.id } }, { sort: { n: 1 }, returnDocument: 'after' }).lean()) ??
+      (await this.takeCompleteBay(ov));
     if (!bay) {
       ov.phase = 'waiting_bay';
       return;
@@ -551,6 +563,24 @@ export class Operations {
     const target = Math.min(this.targetPct, ov.chargeTo ?? this.targetPct);
     ov.chargeTo = null;
     await this.cmd(ov.code, 'charge', { where: 'bay', bayN: bay.n, powerKw: bay.powerKw, targetPct: target });
+  }
+
+  /**
+   * No free bay: a van that has finished charging ("complete", already unplugged) is moved off its
+   * bay to the parking area, and the bay goes to this van. Without this, vans parked overnight on
+   * their completed bays (shift mode) kept every bay taken and the others waited all night
+   * (full-day test with the real operations module, 14 Dec 2026).
+   */
+  private async takeCompleteBay(ov: OpsVan) {
+    const prev = await Bay.findOneAndUpdate(
+      { orgId: this.orgId, state: 'complete' },
+      { $set: { state: 'charging', vanId: ov.id } },
+      { sort: { n: 1 }, returnDocument: 'before' },
+    ).lean();
+    if (!prev) return null;
+    const moved = prev.vanId ? [...this.vans.values()].find((v) => v.id.equals(prev.vanId!)) : undefined;
+    if (moved && moved.bayN === prev.n) moved.bayN = null;
+    return { ...prev, state: 'charging' as const, vanId: ov.id };
   }
 
   /** Holds the lowest free bay for a van on its way to charge (EXT-CHS-01 "reserved"). */
@@ -608,8 +638,9 @@ export class Operations {
         if (purpose === 'depot' || purpose === 'charge') {
           ov.phase = 'parked';
           const soc = this.live(ov.code)?.last.soc ?? 0;
-          if (purpose === 'charge' || soc < OPS.chargeBelowPct || (!ov.driver && !this.charging?.smart() && soc < this.targetPct - 5)) return this.requestBay(ov);
-          if (!ov.driver || !this.shiftAllowed()) return this.park(ov);
+          if (purpose === 'charge') return this.requestBay(ov);
+          if (this.offDuty(ov)) return this.offDutyAtDepot(ov, soc);
+          if (soc < OPS.chargeBelowPct) return this.requestBay(ov);
           ov.phase = 'reloading';
           ov.readyAt = now.getTime() + OPS.reloadMin * 60_000;
           return;
@@ -690,16 +721,16 @@ export class Operations {
       if (ov.phase === 'unknown') void this.serial(ov.code, () => this.decide(ov));
       else if (ov.phase === 'waiting_bay') void this.serial(ov.code, () => this.requestBay(ov));
       else if (ov.phase === 'reloading' && now >= ov.readyAt) void this.serial(ov.code, () => this.startNextTrip(ov));
-      else if (ov.phase === 'parked' && !ov.driver && this.atDepot(ov.code) && this.parkedShouldCharge(ov, now)) {
-        void this.serial(ov.code, () => this.decide(ov));
-      } else if (ov.phase === 'parked' && ov.driver && this.shiftAllowed() && this.atDepot(ov.code)) {
+      else if (ov.phase === 'parked' && this.offDuty(ov)) {
+        if (this.atDepot(ov.code) && this.parkedShouldCharge(ov, now)) void this.serial(ov.code, () => this.decide(ov));
+      } else if (ov.phase === 'parked' && this.atDepot(ov.code)) {
         const soc = this.live(ov.code)?.last.soc ?? 0;
         void this.serial(ov.code, () => (soc >= OPS.chargeBelowPct ? this.startNextTrip(ov) : this.requestBay(ov)));
       }
     }
   }
 
-  /** A van without a driver parked at the depot: its planned slot came (smart), or it is low (unmanaged). */
+  /** An off-duty van parked at the depot: its planned slot came (smart), or it is low (unmanaged). */
   private parkedShouldCharge(ov: OpsVan, now: number): boolean {
     if (this.charging?.smart()) return this.charging.isDue(ov.code, now, 0);
     return (this.live(ov.code)?.last.soc ?? 100) < this.targetPct - 5;

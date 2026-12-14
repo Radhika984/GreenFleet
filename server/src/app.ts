@@ -14,6 +14,8 @@ import type { AuthOptions } from './core/auth.js';
 import { authRouter, type AuthRouterDeps } from './routes/auth.js';
 import { workRouter, type WorkServices } from './routes/work.js';
 import { chargingRouter } from './routes/charging.js';
+import { carbonRouter } from './routes/carbon.js';
+import type { CarbonService } from './modules/carbon/service.js';
 import type { ChargingService } from './modules/charging/service.js';
 
 export interface AppDeps {
@@ -34,6 +36,8 @@ export interface AppDeps {
   work?: () => WorkServices | null;
   /** Module ⑧: the charging service, once the runtime is up. */
   charging?: () => ChargingService | null;
+  /** Module ⑨: carbon, scenarios, scorecard. */
+  carbon?: () => CarbonService | null;
   /** Overrides 'trust proxy' (tests use it to vary the client IP). */
   trustProxy?: boolean | number;
 }
@@ -108,6 +112,7 @@ export function createApp(deps: AppDeps): Express {
   }
   if (deps.auth && deps.work) app.use('/api', workRouter({ auth: deps.auth, services: deps.work }));
   if (deps.auth && deps.charging) app.use('/api', chargingRouter({ auth: deps.auth, charging: deps.charging }));
+  if (deps.auth && deps.carbon) app.use('/api', carbonRouter({ auth: deps.auth, carbon: deps.carbon }));
   if (deps.auth) app.use('/api', incidentsRouter({ auth: deps.auth, incidents: deps.incidents ?? (() => null) }));
 
   app.use('/api', notFoundHandler);

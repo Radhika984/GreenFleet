@@ -4,6 +4,7 @@ import { createMemoryLogger } from '../src/core/log.js';
 import { runMigrations, type MigrationDef } from '../src/db/migrations.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
 import { Migration } from '../src/models/migration.js';
+import { m008OffPeakNames } from '../src/migrations/008-off-peak-names.js';
 import { clearDb, startTestDb } from './mongo.js';
 
 let db: Awaited<ReturnType<typeof startTestDb>>;
@@ -58,5 +59,19 @@ describe('migrations', () => {
     await syncAllIndexes(createMemoryLogger());
     const idx = await mongoose.connection.db!.collection('users').indexes();
     expect(idx.find((i) => i.key.email === 1)?.unique).toBe(true);
+  });
+
+  it('008 renames the tariff-window kWh from "solar" to "off-peak", values unchanged', async () => {
+    const db = mongoose.connection.db!;
+    await db.collection('vanDaily').insertOne({ v: 'EV-01', d: '2026-12-01', kwhSolar: 4.5 });
+    await db.collection('fleetDaily').insertOne({ d: '2026-12-01', kwhSolar: 40 });
+    await db.collection('chargingSessions').insertMany([{ vanId: 'EV-01', solarKwh: 2.25 }, { vanId: 'EV-02', offPeakKwh: 1 }]);
+    await runMigrations([m008OffPeakNames], createMemoryLogger());
+    const v = await db.collection('vanDaily').findOne({ v: 'EV-01' });
+    expect(v).toMatchObject({ kwhOffPeak: 4.5 });
+    expect(v).not.toHaveProperty('kwhSolar');
+    expect(await db.collection('fleetDaily').findOne({ d: '2026-12-01' })).toMatchObject({ kwhOffPeak: 40 });
+    const s = await db.collection('chargingSessions').find().sort({ vanId: 1 }).toArray();
+    expect(s.map((x) => [x.offPeakKwh, 'solarKwh' in x])).toEqual([[2.25, false], [1, false]]);
   });
 });

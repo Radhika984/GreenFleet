@@ -24,6 +24,7 @@ import { NotificationService } from './modules/notifications/service.js';
 import { VanService } from './modules/vans/service.js';
 import { WorkOrderService } from './modules/workorders/service.js';
 import { ChargingService } from './modules/charging/service.js';
+import { CarbonService } from './modules/carbon/service.js';
 
 /**
  * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
@@ -70,6 +71,8 @@ export interface Runtime {
   vanService: VanService;
   /** Module ⑧. */
   charging: ChargingService;
+  /** Module ⑨. */
+  carbon: CarbonService;
   orgId: import('mongoose').Types.ObjectId;
   pipeline(): Pipeline;
   stop(): Promise<void>;
@@ -148,6 +151,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     hubStatus: (id) => chargerStatus.hub(id),
   });
   await charging.start();
+  const carbon = new CarbonService({ clock: o.clock, ingest });
   incidents = new IncidentService({
     bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id, emit, notify, charging,
   });
@@ -220,7 +224,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
 
   return {
     bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, incidents: incidents,
-    notifications, messages, workOrders, vanService, charging, orgId: org._id,
+    notifications, messages, workOrders, vanService, charging, carbon, orgId: org._id,
     async stop() {
       await incidents!.stop();
       await charging.stop();

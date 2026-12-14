@@ -40,11 +40,11 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 export interface VanDailyRow {
-  v: string; d: string; km: number; kwhDriven: number; kwhCharged: number; kwhSolar: number; idlePct: number;
+  v: string; d: string; km: number; kwhDriven: number; kwhCharged: number; kwhOffPeak: number; idlePct: number;
   dropsTotal: number; dropsDone: number; dropsOnTime: number; maxTempC: number | null; soh: number; seeded: true;
 }
 export interface FleetDailyRow {
-  d: string; vans: number; km: number; kwhDriven: number; kwhCharged: number; kwhSolar: number; idlePct: number;
+  d: string; vans: number; km: number; kwhDriven: number; kwhCharged: number; kwhOffPeak: number; idlePct: number;
   dropsDone: number; dropsOnTime: number; dieselKg: number; gridKg: number; netKg: number; seeded: true;
 }
 export interface HealthRow { v: string; m: string; soh: number; cycles: number; seeded: true }
@@ -229,7 +229,7 @@ export function generateHistory(today: Date, profiles: VanProfile[]): History {
 
       out.vanDaily.push({
         v: p.code, d: day, km: r1(km), kwhDriven: r2(kwhDriven), kwhCharged: r2(kwhCharged),
-        kwhSolar: r2(kwhCharged * r.range(0.3, 0.5)), idlePct: r1(r.range(6, 14)),
+        kwhOffPeak: r2(kwhCharged * r.range(0.3, 0.5)), idlePct: r1(r.range(6, 14)),
         dropsTotal, dropsDone, dropsOnTime: Math.round(dropsDone * r.range(0.88, 0.98)), maxTempC,
         soh: sohAt(p, localMidnight(day).getTime(), todayMs), seeded: true,
       });
@@ -287,7 +287,7 @@ export function generateHistory(today: Date, profiles: VanProfile[]): History {
     const gridKg = gridKgForKwh(kwhDriven);
     out.fleetDaily.push({
       d, vans: rows.length, km: r1(km), kwhDriven: r2(kwhDriven), kwhCharged: r2(sum((x) => x.kwhCharged)),
-      kwhSolar: r2(sum((x) => x.kwhSolar)), idlePct: r1(sum((x) => x.idlePct) / rows.length),
+      kwhOffPeak: r2(sum((x) => x.kwhOffPeak)), idlePct: r1(sum((x) => x.idlePct) / rows.length),
       dropsDone: sum((x) => x.dropsDone), dropsOnTime: sum((x) => x.dropsOnTime),
       dieselKg: r2(dieselKg), gridKg: r2(gridKg), netKg: r2(dieselKg - gridKg), seeded: true,
     });

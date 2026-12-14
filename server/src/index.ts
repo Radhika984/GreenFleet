@@ -57,6 +57,7 @@ async function main(): Promise<void> {
     incidents: () => runtime?.incidents ?? null,
     work: () => runtime,
     charging: () => runtime?.charging ?? null,
+    carbon: () => runtime?.carbon ?? null,
   });
   const server: Server = createServer(app);
   await new Promise<void>((resolve, reject) => {

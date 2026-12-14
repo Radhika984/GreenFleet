@@ -11,6 +11,7 @@
     "start": "node dist/index.js",
     "migrate": "tsx src/migrate.ts",
     "test": "vitest run",
+    "test:slow": "vitest run -c vitest.slow.config.ts && npm run sweep",
     "seed": "tsx src/seed/index.ts",
     "admin-link": "tsx src/seed/adminLink.ts",
     "sweep": "tsx test/sweep/sweep.ts"

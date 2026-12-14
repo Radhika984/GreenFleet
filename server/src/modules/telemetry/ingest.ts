@@ -65,7 +65,7 @@ interface DayTotals {
   km: number;
   kwhDriven: number;
   kwhCharged: number;
-  kwhSolar: number;
+  kwhOffPeak: number;
   idleMin: number;
   routeMin: number;
   maxTempC: number | null;
@@ -155,7 +155,7 @@ export interface IngestOptions {
 }
 
 const emptyDay = (d: string): DayTotals => ({
-  d, km: 0, kwhDriven: 0, kwhCharged: 0, kwhSolar: 0, idleMin: 0, routeMin: 0, maxTempC: null, dropsTotal: 0, dropsDone: 0, dropsOnTime: 0,
+  d, km: 0, kwhDriven: 0, kwhCharged: 0, kwhOffPeak: 0, idleMin: 0, routeMin: 0, maxTempC: null, dropsTotal: 0, dropsDone: 0, dropsOnTime: 0,
 });
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -194,7 +194,7 @@ export class Ingest {
       const live = this.vans.get(d.v);
       if (!live) continue;
       live.day = {
-        d: today, km: d.km, kwhDriven: d.kwhDriven, kwhCharged: d.kwhCharged, kwhSolar: d.kwhSolar,
+        d: today, km: d.km, kwhDriven: d.kwhDriven, kwhCharged: d.kwhCharged, kwhOffPeak: d.kwhOffPeak,
         idleMin: d.idleMin ?? 0, routeMin: d.routeMin ?? 0, maxTempC: d.maxTempC ?? null,
         dropsTotal: d.dropsTotal, dropsDone: d.dropsDone, dropsOnTime: d.dropsOnTime,
       };
@@ -288,7 +288,7 @@ export class Ingest {
     day.km += km;
     day.kwhDriven += kwh;
     day.kwhCharged += kwhCh;
-    if (inSolarWindow(t.t)) day.kwhSolar += kwhCh;
+    if (inSolarWindow(t.t)) day.kwhOffPeak += kwhCh;
     day.maxTempC = Math.max(day.maxTempC ?? -Infinity, t.tp);
 
     // Per-minute accumulator.
@@ -583,7 +583,7 @@ export class Ingest {
         filter: { v: code, d: day.d },
         update: {
           $set: {
-            km: r2(day.km), kwhDriven: r3(day.kwhDriven), kwhCharged: r3(day.kwhCharged), kwhSolar: r3(day.kwhSolar),
+            km: r2(day.km), kwhDriven: r3(day.kwhDriven), kwhCharged: r3(day.kwhCharged), kwhOffPeak: r3(day.kwhOffPeak),
             idleMin: day.idleMin, routeMin: day.routeMin,
             idlePct: day.routeMin > 0 ? Math.round((day.idleMin / day.routeMin) * 1000) / 10 : 0,
             maxTempC: day.maxTempC === null ? null : Math.round(day.maxTempC * 10) / 10,
@@ -613,7 +613,7 @@ export class Ingest {
       {
         $set: {
           vans: rows.length, km: r2(km), kwhDriven: r2(kwhDriven), kwhCharged: r2(sum((r) => r.kwhCharged)),
-          kwhSolar: r2(sum((r) => r.kwhSolar)), idlePct: Math.round((sum((r) => r.idlePct) / rows.length) * 10) / 10,
+          kwhOffPeak: r2(sum((r) => r.kwhOffPeak)), idlePct: Math.round((sum((r) => r.idlePct) / rows.length) * 10) / 10,
           dropsDone: sum((r) => r.dropsDone), dropsOnTime: sum((r) => r.dropsOnTime),
           dieselKg: r2(dieselKg), gridKg: r2(gridKg), netKg: r2(dieselKg - gridKg), seeded: false,
         },

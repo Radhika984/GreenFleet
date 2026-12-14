@@ -98,6 +98,8 @@ export const factors = {
     unit: 'fraction off, 09:00–16:00',
     label: 'Solar-hour rebate',
     source: 'Same notice, p. 5: ToD structure for LMV-11(3): −20% from 09:00 to 16:00, 0% otherwise',
+    note:
+      'A price window on grid electricity, not solar generation: kWh charged in it are grid kWh and use the same grid emission factor (no rooftop PV is modelled).',
     url: 'https://www.dvvnl.org/UploadFiles/tariffPlan/Press%20English_FY%202026-27.pdf',
     status: 'verified',
   },
@@ -122,6 +124,15 @@ export const factors = {
     source: 'Typical single-phase AC charger',
     status: 'assumption',
   },
+  depotCleanShare: {
+    value: 0,
+    unit: 'fraction of depot charging',
+    label: 'Clean-energy share of depot charging',
+    source: 'No rooftop PV or green-power tariff at the depot is modelled, so all charging is grid electricity',
+    status: 'assumption',
+    note:
+      'Owner rule (14 Dec 2026): the 09:00–16:00 tariff window is cheaper grid power, not solar generation, so it does not count here. The Sustainability scenario slider models rooftop PV as a what-if only.',
+  },
   likelyAvoidedCost: {
     value: 15000,
     unit: '₹',
@@ -136,7 +147,10 @@ export type FactorKey = keyof typeof factors;
 /** Solar window from the tariff order, in org local time (hours, end exclusive). */
 export const SOLAR_WINDOW = { startHour: 9, endHour: 16 } as const;
 
-/** True when a moment falls in the tariff's solar window (09:00–16:00 local, end exclusive). */
+/**
+ * True when a moment falls in the tariff's solar-hours window (09:00–16:00 local, end exclusive).
+ * A cheaper grid price, not solar generation: energy charged then is grid energy (same CO₂).
+ */
 export function inSolarWindow(at: Date | number): boolean {
   const h = localHourOf(at);
   return h >= SOLAR_WINDOW.startHour && h < SOLAR_WINDOW.endHour;
@@ -147,10 +161,10 @@ export function tariffRateAt(at: Date | number): number {
   return factors.tariffBase.value * (inSolarWindow(at) ? 1 - factors.solarRebate.value : 1);
 }
 
-/** Cost in ₹ of a day's charging, given total kWh at the charger and the part charged in the solar window. */
-export function chargingCostInr(kwhCharged: number, kwhSolar: number): number {
+/** Cost in ₹ of a day's charging, given total kWh at the charger and the part charged in the off-peak (solar-hours tariff) window. */
+export function chargingCostInr(kwhCharged: number, kwhOffPeak: number): number {
   const base = factors.tariffBase.value;
-  return (kwhCharged - kwhSolar) * base + kwhSolar * base * (1 - factors.solarRebate.value);
+  return (kwhCharged - kwhOffPeak) * base + kwhOffPeak * base * (1 - factors.solarRebate.value);
 }
 
 /** Diesel CO₂ per km = (tailpipe + well-to-tank) ÷ economy. */

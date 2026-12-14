@@ -143,10 +143,10 @@ describe('the plan (EXT-CHS-02…04, EXT-TAR-03)', () => {
     expect(Date.parse(r.body.now)).toBeGreaterThan(nowMs() - 60 * 60_000);
     expect(Date.parse(r.body.now)).toBeLessThanOrEqual(nowMs());
     const st = r.body.stats;
-    for (const k of ['costRs', 'savingRs', 'monthlyRs', 'peakKw', 'solarPct']) expect(typeof st[k]).toBe('number');
+    for (const k of ['costRs', 'savingRs', 'monthlyRs', 'peakKw', 'solarHoursPct']) expect(typeof st[k]).toBe('number');
     expect(st.monthlyRs).toBe(st.savingRs * 30);
-    expect(st.solarPct).toBeGreaterThanOrEqual(0);
-    expect(st.solarPct).toBeLessThanOrEqual(100);
+    expect(st.solarHoursPct).toBeGreaterThanOrEqual(0);
+    expect(st.solarHoursPct).toBeLessThanOrEqual(100);
     expect(st.peakNote).toBe('spread across the day');
     expect(st.tariff.baseRs).toBe(7.7);
     expect(Number.isInteger(st.savingRs)).toBe(true);

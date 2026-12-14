@@ -104,7 +104,7 @@ describe('telemetry ingest (EXT-SIM-02, data-api §2.3)', () => {
 
     const d16 = (await VanDaily.findOne({ v: 'EV-16' }).lean())!;
     expect(d16.kwhCharged).toBeCloseTo((60 * 7.4) / 3600, 3);
-    expect(d16.kwhSolar).toBeCloseTo(d16.kwhCharged, 6);
+    expect(d16.kwhOffPeak).toBeCloseTo(d16.kwhCharged, 6);
     const d07 = (await VanDaily.findOne({ v: 'EV-07' }).lean())!;
     expect(d07.kwhDriven).toBeCloseTo((6 * 30) / 3600, 4);
     expect(d07.km).toBeCloseTo(0.3, 3);
@@ -117,7 +117,7 @@ describe('telemetry ingest (EXT-SIM-02, data-api §2.3)', () => {
     await ingest.flushMinutes(true);
     const d = (await VanDaily.findOne({ v: 'EV-24' }).lean())!;
     expect(d.kwhCharged).toBeGreaterThan(0);
-    expect(d.kwhSolar).toBe(0);
+    expect(d.kwhOffPeak).toBe(0);
   });
 
   it('derives status (depot, moving, stale) and counts', async () => {

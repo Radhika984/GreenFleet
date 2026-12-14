@@ -23,7 +23,7 @@ import { baseRate, intervalCost, splitCost } from './tariff.js';
  * show the saving against the unmanaged plan. Only the active mode's sessions are stored and
  * followed by operations.
  *
- * "Today" is the org-local day: what was measured so far (the ingest's charged and solar kWh
+ * "Today" is the org-local day: what was measured so far (the ingest's charged kWh and the kWh charged in the solar-hours tariff window
  * per van) plus what the plan adds until midnight.
  * The saving compares the two plans over the same horizon (now to the next 08:00): unmanaged
  * cost − smart cost, plus the energy each leaves in the batteries at the horizon valued at the
@@ -87,7 +87,7 @@ interface PlanState {
   version: number;
   smart: SchedResult;
   unmanaged: SchedResult;
-  fixed: (FixedSession & { kwhToday: number; solarToday: number; costToday: number })[];
+  fixed: (FixedSession & { kwhToday: number; offPeakToday: number; costToday: number })[];
   /** Planned depot sessions with their bay, of the active mode. */
   rows: { code: string; start: number; end: number; bayN: number | null; toPct: number }[];
   capacity: Map<string, number>;
@@ -101,6 +101,8 @@ export class ChargingService implements ChargingHooks {
   private state: PlanState | null = null;
   /** Planned (not yet claimed) depot sessions per van, in time order. */
   private planned = new Map<string, { id: string; start: number; toPct: number }[]>();
+  /** Vans that claimed a depot top-up and have not plugged in yet (on their way, or about to plug). */
+  private onWay = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private debounce: NodeJS.Timeout | null = null;
   private chain: Promise<void> = Promise.resolve();
@@ -175,9 +177,14 @@ export class ChargingService implements ChargingHooks {
     if (this.smartOn) {
       const cap = this.state?.smart.capBays;
       const atBays = [...this.d.ingest.vans.values()].filter((l) => l.plugged?.where === 'bay').length;
-      if (cap !== undefined && atBays + 1 > cap) return null;
+      // Vans already claimed and on their way count too: a driver claims up to a trip ahead, so
+      // several claims passed while the first were still driving back, and all plugged in over the
+      // cap (full-day test with the real operations module, 14 Dec 2026).
+      const coming = [...this.onWay].filter((c) => c !== code).length;
+      if (cap !== undefined && atBays + coming + 1 > cap) return null;
     }
     list!.shift();
+    this.onWay.add(code);
     await ChargingSession.updateOne({ _id: next.id, status: 'planned' }, { $set: { movable: false, dispatchedAt: new Date(now) } });
     return { toPct: next.toPct };
   }
@@ -190,6 +197,7 @@ export class ChargingService implements ChargingHooks {
     const live = this.d.ingest.vans.get(e.id);
     const soc = typeof e.data.soc === 'number' ? e.data.soc : (live?.last.soc ?? null);
     if (e.type === 'plugged') {
+      if (e.data.where !== 'hub') this.onWay.delete(e.id);
       const where = e.data.where === 'hub' ? 'hub' : 'bay';
       const bayN = typeof e.data.bayN === 'number' ? e.data.bayN : null;
       const chargerId = typeof e.data.chargerId === 'string' ? e.data.chargerId : null;
@@ -221,7 +229,7 @@ export class ChargingService implements ChargingHooks {
       const kwh = soc !== null ? Math.max(0, ((soc - from) / 100) * cap / CHARGE_MODEL.efficiency) : 0;
       const start = active.actualStart ? active.actualStart.getTime() : now.getTime();
       const c = intervalCost(start, now.getTime(), now.getTime() > start ? kwh / ((now.getTime() - start) / HOUR) : 0);
-      await ChargingSession.updateOne({ _id: active._id }, { $set: { status: 'done', actualEnd: now, toPct: soc, kwh: Math.round(kwh * 100) / 100, solarKwh: Math.round(c.solarKwh * 100) / 100 } });
+      await ChargingSession.updateOne({ _id: active._id }, { $set: { status: 'done', actualEnd: now, toPct: soc, kwh: Math.round(kwh * 100) / 100, offPeakKwh: Math.round(c.offPeakKwh * 100) / 100 } });
     }
     await this.publishBays();
     this.requestReplan('unplugged');
@@ -304,23 +312,34 @@ export class ChargingService implements ChargingHooks {
     // Fixed: vans plugged in now, and urgent stops not reached yet.
     const fixed: PlanState['fixed'] = [];
     const sessions = await ChargingSession.find({ status: { $in: ['active', 'planned'] } }).lean();
+    // Claimed depot top-ups not plugged in yet, from what is stored.
+    this.onWay = new Set(
+      sessions
+        .filter(
+          (x) =>
+            x.status === 'planned' && x.dispatchedAt && x.where === 'bay' && !this.d.ingest.vans.get(x.vanId)?.plugged &&
+            // A claim the van never followed (2 h past its planned end) no longer holds a bay.
+            (x.plannedEnd?.getTime() ?? 0) > now - 2 * HOUR,
+        )
+        .map((x) => x.vanId),
+    );
     const activeBy = new Map(sessions.filter((s) => s.status === 'active').map((s) => [s.vanId, s]));
     const eod = localMidnight(localDay(new Date(now))).getTime() + 24 * HOUR;
     const pushFixed = (f: FixedSession, socFrom: number, cap: number) => {
       const until = Math.min(f.end, eod);
       let kwhToday = 0;
-      let solarToday = 0;
+      let offPeakToday = 0;
       let costToday = 0;
       if (until > Math.max(f.start, now)) {
         const r = chargeFor(socFrom, until - Math.max(f.start, now), cap, f.powerKw, f.toPct);
         if (r.usedMs > 0) {
           const c = intervalCost(Math.max(f.start, now), Math.max(f.start, now) + r.usedMs, r.kwh / (r.usedMs / HOUR));
           kwhToday = c.kwh;
-          solarToday = c.solarKwh;
+          offPeakToday = c.offPeakKwh;
           costToday = c.costRs;
         }
       }
-      fixed.push({ ...f, kwhToday, solarToday, costToday });
+      fixed.push({ ...f, kwhToday, offPeakToday, costToday });
     };
     const vans: SchedVan[] = [];
     for (const ov of this.d.ops.vans.values()) {
@@ -369,7 +388,7 @@ export class ChargingService implements ChargingHooks {
     const docs = await ChargingSession.insertMany(
       rows.map((r) => ({
         orgId: this.d.orgId, date: localDay(new Date(r.start)), vanId: r.code, where: 'bay', bayN: r.bayN, plannedStart: new Date(r.start), plannedEnd: new Date(r.end),
-        kwh: Math.round(r.kwh * 100) / 100, solarKwh: Math.round(r.solarKwh * 100) / 100, urgent: false, movable: true, fromPct: r1(r.fromPct), toPct: r1(r.toPct),
+        kwh: Math.round(r.kwh * 100) / 100, offPeakKwh: Math.round(r.offPeakKwh * 100) / 100, urgent: false, movable: true, fromPct: r1(r.fromPct), toPct: r1(r.toPct),
         powerKw: this.bayKw, planVersion: version, mode: this.smartOn ? 'smart' : 'unmanaged', status: 'planned', source: 'plan', label: r.bayN ? `Bay ${r.bayN}` : 'Depot', createdAt: at,
       })),
     );
@@ -421,7 +440,7 @@ export class ChargingService implements ChargingHooks {
 
   // ---- views ---------------------------------------------------------------------------------------
 
-  /** Today's cost, peak and solar share for one mode (EXT-CHS-04, EXT-TAR-03). */
+  /** Today's cost, peak and share charged in the solar-hours tariff window (grid energy at the cheaper rate) for one mode (EXT-CHS-04, EXT-TAR-03). */
   private async todayStats(mode: 'smart' | 'unmanaged', now: number) {
     const st = this.state!;
     const r = mode === 'smart' ? st.smart : st.unmanaged;
@@ -430,26 +449,26 @@ export class ChargingService implements ChargingHooks {
     const eod = midnight + 24 * HOUR;
     // Measured so far today (energy at the charger, per van).
     let kwh = 0;
-    let solar = 0;
+    let offPeak = 0;
     for (const live of this.d.ingest.vans.values()) {
       if (live.day.d !== today) continue;
       kwh += live.day.kwhCharged;
-      solar += live.day.kwhSolar;
+      offPeak += live.day.kwhOffPeak;
     }
-    let cost = splitCost(kwh, solar);
+    let cost = splitCost(kwh, offPeak);
     // Still to come today: fixed sessions, then the plan.
     for (const f of st.fixed) {
       kwh += f.kwhToday;
-      solar += f.solarToday;
+      offPeak += f.offPeakToday;
       cost += f.costToday;
     }
     for (const s of r.sessions) {
       if (s.start >= eod) continue;
       const until = Math.min(s.end, eod);
       const kw = s.end > s.start ? s.kwh / ((s.end - s.start) / HOUR) : 0;
-      const c = until >= s.end ? { kwh: s.kwh, solarKwh: s.solarKwh, costRs: s.costRs } : intervalCost(s.start, until, kw);
+      const c = until >= s.end ? { kwh: s.kwh, offPeakKwh: s.offPeakKwh, costRs: s.costRs } : intervalCost(s.start, until, kw);
       kwh += c.kwh;
-      solar += c.solarKwh;
+      offPeak += c.offPeakKwh;
       cost += c.costRs;
     }
     // Peak depot load per quarter hour today: done and active sessions at the bays, then the plan.
@@ -480,7 +499,7 @@ export class ChargingService implements ChargingHooks {
     const sorted = [...slots.entries()].sort((x, y) => x[0] - y[0]);
     const peakKw = sorted.reduce((m, [, kw]) => Math.max(m, kw), 0);
     const peakAt = peakKw > 1e-6 ? sorted.find(([, kw]) => kw >= peakKw - PEAK_TIE_KW)![0] : null;
-    return { kwh, solar, cost, peakKw, peakAt };
+    return { kwh, offPeak, cost, peakKw, peakAt };
   }
 
   /** Unmanaged − smart over the plan horizon, with the energy left in the batteries at the base rate. */
@@ -539,9 +558,9 @@ export class ChargingService implements ChargingHooks {
         peakKw: Math.round(cur.peakKw),
         peakNote: this.smartOn ? 'spread across the day' : cur.peakAt !== null ? `all vans at ${hhmm(cur.peakAt)}` : 'no charging today',
         peakAt: cur.peakAt !== null ? new Date(cur.peakAt).toISOString() : null,
-        solarPct: cur.kwh > 0 ? Math.round((cur.solar / cur.kwh) * 100) : 0,
+        solarHoursPct: cur.kwh > 0 ? Math.round((cur.offPeak / cur.kwh) * 100) : 0,
         kwh: r1(cur.kwh),
-        unmanaged: { costRs: Math.round(u.cost), peakKw: Math.round(u.peakKw), solarPct: u.kwh > 0 ? Math.round((u.solar / u.kwh) * 100) : 0 },
+        unmanaged: { costRs: Math.round(u.cost), peakKw: Math.round(u.peakKw), solarHoursPct: u.kwh > 0 ? Math.round((u.offPeak / u.kwh) * 100) : 0 },
         tariff: { baseRs: baseRate(), solarWindow: '09:00–16:00' },
       },
       short: (this.smartOn ? st.smart : st.unmanaged).short,

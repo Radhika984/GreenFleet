@@ -77,8 +77,10 @@ function quarters(kw: number[], midnight: number): { at: number; kw: number }[] 
   for (let q = 0; q < 96; q++) out.push({ at: midnight + q * SLOT_MS, kw: kw.slice(q * 15, q * 15 + 15).reduce((a, b) => a + b, 0) / 15 });
   return out;
 }
+/** The peak and its time as the screen defines them: the highest quarter, timed at the first quarter within 0.5 kW of it. */
 function peakOf(qs: { at: number; kw: number }[]) {
-  return qs.reduce((best, q) => (q.kw > best.kw + 1e-6 ? q : best), { at: NaN, kw: 0 });
+  const kw = Math.max(...qs.map((q) => q.kw));
+  return { kw, at: qs.find((q) => q.kw >= kw - 0.5)?.at ?? NaN };
 }
 
 let db: Awaited<ReturnType<typeof startTestDb>>;
@@ -111,7 +113,7 @@ async function runDay(smart: boolean): Promise<DayResult> {
   const live = new Map(
     vans.map((v) => [v.code, {
       code: v.code, last: { soc: v.soc }, x: 0, y: 0, plugged: null as null | { where: string; bayN: number | null; chargerId: string | null },
-      queued: false, kwhPerKm14d: KWH_PER_KM, capacityKwh: CAP, day: { d: DAY1, kwhCharged: 0, kwhSolar: 0 },
+      queued: false, kwhPerKm14d: KWH_PER_KM, capacityKwh: CAP, day: { d: DAY1, kwhCharged: 0, kwhOffPeak: 0 },
     }]),
   );
   const ingest = { vans: live, kwhPerKmOf: () => KWH_PER_KM, atDepot: () => true, rangeKm: () => 0 } as unknown as Ingest;
@@ -168,7 +170,7 @@ async function runDay(smart: boolean): Promise<DayResult> {
   for (let m = 0; m < 48 * 60; m++) {
     const t = start + m * MIN;
     clock.set(new Date(t));
-    if (t === midnight) for (const l of live.values()) l.day = { d: DAY, kwhCharged: 0, kwhSolar: 0 };
+    if (t === midnight) for (const l of live.values()) l.day = { d: DAY, kwhCharged: 0, kwhOffPeak: 0 };
     if (m % 15 === 0) await svc.replan('quarter hour');
     if (t === midnight + 7 * HOUR) morning = await figures();
     if (t === midnight + 23 * HOUR + 45 * MIN) night = await figures();
@@ -206,7 +208,7 @@ async function runDay(smart: boolean): Promise<DayResult> {
         v.soc = c.soc;
         load += c.kwh * 60;
         l.day.kwhCharged += c.kwh;
-        if (inSolarWindow(new Date(t))) l.day.kwhSolar += c.kwh;
+        if (inSolarWindow(new Date(t))) l.day.kwhOffPeak += c.kwh;
       } else if (works(v.driver, t) && !v.waiting) {
         v.soc = Math.max(0, v.soc - ((WORK_KW / 60) / CAP) * 100);
       }

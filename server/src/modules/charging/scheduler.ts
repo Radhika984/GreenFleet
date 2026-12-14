@@ -19,8 +19,8 @@ import { intervalCost } from './tariff.js';
  *   at the end of its shift, or now if it is parked below target − 5 %, and charges at once
  *   to the target on the first free bay. Only the physical bays limit it.
  * - **Smart:** lowest peak, then cost. First the lowest depot load, in whole
- *   bays, under which every van still meets its constraints (no van short that the policy's own
- *   limits would not leave short); then, under that cap, the greedy below. Reason: cost first put
+ *   bays, under which every van still meets its constraints (no van short, and no shift-start target
+ *   given up, that the policy's own limits would not leave short or give up); then, under that cap, the greedy below. Reason: cost first put
  *   every van into the solar window, so on a full day the smart peak was all 8 bays, as high as
  *   unmanaged, while the screen said "spread across the day".
  *   Greedy: repeatedly take the van whose forecast first breaks a constraint and give
@@ -44,10 +44,16 @@ const HOUR = 3_600_000;
 export const CHARGE_MODEL = { efficiency: 0.9, taperFromPct: 90, taperMinFraction: 0.3 } as const;
 /**
  * floorPct: planning floor; parkedSlackPct: unmanaged plugs a parked van in below target − 5 %;
+ * shiftDriftPct: a van parked off shift within 2 points of the target has reached it and drifted:
+ * the parked auxiliary load (simulator 0.05 kW) uses about 0.4 kWh (1.9 points of 21.3 kWh) in an
+ * 8-hour night. Its shift-start target is what it has now, so it is not sent back for a separate
+ * half-point visit (full-day test with the real operations module, 14 Dec 2026: every van that
+ * drifted got a 45-minute visit in the last quarter hour, and the lowest-peak search raised the cap
+ * to 8 bays for it). A van below target − 2 is still charged to the full target;
  * minVisitSlots: a new depot visit is at least 3 slots (45 min, assumption) so the smart plan
  * never sends a van in for a 15-minute top-up.
  */
-export const SCHED = { floorPct: 20, parkedSlackPct: 5, minVisitSlots: 3 } as const;
+export const SCHED = { floorPct: 20, parkedSlackPct: 5, minVisitSlots: 3, shiftDriftPct: 2 } as const;
 
 /** Charger power drawn at this state of charge (the simulator's taper). */
 export function chargerKwAt(soc: number, powerKw: number): number {
@@ -133,7 +139,7 @@ export interface PlannedSession {
   start: number;
   end: number;
   kwh: number;
-  solarKwh: number;
+  offPeakKwh: number;
   costRs: number;
   fromPct: number;
   toPct: number;
@@ -149,6 +155,8 @@ export interface SchedResult {
   short: string[];
   /** Smart: the depot-load cap the plan was made under, in bays (lowest peak first). */
   capBays?: number;
+  /** Smart: shift-start targets the plan gave up on ("<van>@<epoch ms>"): no slot before that shift. */
+  waived: string[];
   /** Forecast SoC of each van at every boundary, with the plan. */
   soc: Map<string, number[]>;
 }
@@ -173,6 +181,14 @@ interface Track {
   shiftStarts: number[];
   shiftTarget: number;
   waived: Set<number>;
+  /** The target at the horizon (null: none), with the same drift allowance as shiftTarget. */
+  endTarget: number | null;
+}
+
+/** The shift-start target: the policy's, or what a parked off-shift van that drifted from it has now. */
+function driftedTarget(v: SchedVan, input: SchedInput): number {
+  const parkedOffShift = !v.works(input.now);
+  return parkedOffShift && v.soc >= input.targetPct - SCHED.shiftDriftPct ? Math.min(input.targetPct, v.soc) : input.targetPct;
 }
 
 function boundsOf(now: number, end: number): number[] {
@@ -230,7 +246,7 @@ function violation(tr: Track, floor: number): number {
     }
   }
   if (first !== -1) return first;
-  const end = tr.van.endTargetPct;
+  const end = tr.endTarget;
   if (end !== null && tr.soc[n]! < end - 0.5) return n;
   return -1;
 }
@@ -252,7 +268,11 @@ export function planCharging(input: SchedInput): SchedResult {
   const full = planOnce(input);
   const maxBays = Math.max(0, Math.min(input.bays, input.maxBays, Math.floor((input.maxKw + 1e-9) / input.bayKw)));
   if (maxBays <= 1) return { ...full, capBays: maxBays };
-  const shortOk = (r: SchedResult) => r.short.every((c) => full.short.includes(c));
+  // A cap must not leave a van short, nor give up a shift-start target, that the full limit would
+  // not (full-day test with the real operations module, 14 Dec 2026: with only the short list
+  // compared, a cap too low to reach a van before 08:00 waived its target and was accepted, and the
+  // van started its shift at 83 %).
+  const shortOk = (r: SchedResult) => r.short.every((c) => full.short.includes(c)) && r.waived.every((w) => full.waived.includes(w));
   const capped = (k: number) => planOnce({ ...input, maxBays: Math.min(input.maxBays, k), maxKw: Math.min(input.maxKw, k * input.bayKw) });
   let lo = 1;
   let hi = maxBays;
@@ -282,7 +302,8 @@ function planOnce(input: SchedInput): SchedResult {
     tracks.set(v.code, {
       van: v, charging: new Array(n).fill(false), fixedKw: new Array(n).fill(0), fixedCap: new Array(n).fill(100),
       fixedDepot: new Array(n).fill(false), parked: new Array(n).fill(false), soc: new Array(n + 1).fill(v.soc), kwh: new Array(n).fill(0), used: new Array(n).fill(0), dead: false, freeFrom: 0,
-      shiftStarts: v.workKw > 0 ? shiftStartsOf(v, b) : [], shiftTarget: input.targetPct, waived: new Set(),
+      shiftStarts: v.workKw > 0 ? shiftStartsOf(v, b) : [], shiftTarget: driftedTarget(v, input), waived: new Set(),
+      endTarget: v.endTargetPct === null ? null : driftedTarget(v, input) < input.targetPct ? Math.min(v.endTargetPct, driftedTarget(v, input)) : v.endTargetPct,
     });
   }
   // Fixed sessions occupy their slots (a bay and its power when at the depot).
@@ -323,9 +344,11 @@ function planOnce(input: SchedInput): SchedResult {
   const sessions: PlannedSession[] = [];
   const depotKw = new Array(n).fill(0);
   const short: string[] = [];
+  const waived: string[] = [];
   for (const tr of tracks.values()) {
     simulate(tr, b, input.targetPct, input.bayKw);
     if (tr.dead || violation(tr, floor) !== -1) short.push(tr.van.code);
+    for (const k of tr.waived) waived.push(`${tr.van.code}@${b[k]}`);
     let i = 0;
     while (i < n) {
       if (tr.fixedKw[i]! > 0 && tr.fixedDepot[i]) depotKw[i] += tr.kwh[i]! / ((b[i + 1]! - b[i]!) / HOUR);
@@ -335,7 +358,7 @@ function planOnce(input: SchedInput): SchedResult {
       }
       const s = i;
       let kwh = 0;
-      let solarKwh = 0;
+      let offPeakKwh = 0;
       let costRs = 0;
       let end = b[s]!;
       while (i < n && tr.charging[i]) {
@@ -347,14 +370,14 @@ function planOnce(input: SchedInput): SchedResult {
           const usedMs = Math.min(dur, tr.used[i]!);
           const c = intervalCost(b[i]!, b[i]! + usedMs, usedMs > 0 ? tr.kwh[i]! / (usedMs / HOUR) : 0);
           kwh += tr.kwh[i]!;
-          solarKwh += c.solarKwh;
+          offPeakKwh += c.offPeakKwh;
           costRs += c.costRs;
           end = b[i]! + usedMs;
         }
         i++;
       }
       if (kwh > 1e-6) {
-        sessions.push({ code: tr.van.code, start: b[s]!, end, kwh, solarKwh, costRs, fromPct: tr.soc[s]!, toPct: tr.soc[i]! });
+        sessions.push({ code: tr.van.code, start: b[s]!, end, kwh, offPeakKwh, costRs, fromPct: tr.soc[s]!, toPct: tr.soc[i]! });
       } else {
         for (let k = s; k < i; k++) tr.charging[k] = false;
       }
@@ -362,7 +385,7 @@ function planOnce(input: SchedInput): SchedResult {
   }
   sessions.sort((x, y) => x.start - y.start || x.code.localeCompare(y.code));
   const soc = new Map([...tracks.values()].map((tr) => [tr.van.code, tr.soc.slice()]));
-  return { bounds: b, sessions, depotKw, short, soc };
+  return { bounds: b, sessions, depotKw, short, waived, soc };
 }
 
 function unmanaged(input: SchedInput, b: number[], tracks: Map<string, Track>, floor: number, fits: (i: number) => boolean, take: (tr: Track, i: number) => void): void {

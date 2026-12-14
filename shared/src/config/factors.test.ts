@@ -55,7 +55,7 @@ describe('tariff (EXT-TAR-01, 02, LMV-11(3))', () => {
     expect(inSolarWindow(ist('12:00'))).toBe(true);
     expect(inSolarWindow(ist('23:30'))).toBe(false);
   });
-  it('costs a day of charging from total and solar kWh', () => {
+  it('costs a day of charging from total kWh and the kWh in the off-peak (solar-hours tariff) window', () => {
     expect(chargingCostInr(10, 0)).toBeCloseTo(77, 9);
     expect(chargingCostInr(10, 10)).toBeCloseTo(61.6, 9);
     expect(chargingCostInr(10, 4)).toBeCloseTo(6 * 7.7 + 4 * 6.16, 9);

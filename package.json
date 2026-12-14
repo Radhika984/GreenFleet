@@ -19,6 +19,7 @@
     "start": "npm run start -w @greenfleet/server",
     "migrate": "npm run build -w @greenfleet/shared && npm run migrate -w @greenfleet/server",
     "test": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run test --workspaces --if-present",
+    "test:slow": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run test:slow -w @greenfleet/server",
     "seed": "npm run build -w @greenfleet/shared && npm run seed -w @greenfleet/server",
     "admin-link": "npm run admin-link -w @greenfleet/server",
     "dev:sim": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/simulator",
