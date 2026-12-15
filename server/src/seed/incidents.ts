@@ -83,7 +83,7 @@ export async function seedIncidents(o: { log: Logger; orgId: Types.ObjectId; tod
   const b = new Baselines(createMemoryLogger(), fixedClock(o.today));
   const rows = new Map<string, Row[]>();
   const allEvents = await VanEvent.find({ type: { $in: ['heat_event', 'battery_warm', 'bms_derate'] } }, { v: 1, type: 1, at: 1, data: 1 }).lean();
-  const cursor = TelemetryMin.find({}, { v: 1, h: 1, slim: 1, 'full.spd': 1 }).sort({ h: 1, v: 1 }).lean().cursor();
+  const cursor = TelemetryMin.find({}, { v: 1, h: 1, slim: 1, 'full.spd': 1, seeded: 1 }).sort({ h: 1, v: 1 }).lean().cursor();
   await b.replay(cursor as never, allEvents as never, (m) => {
     if (!wanted(m.v, m.start)) return;
     const xs = b.excessStat(m.v, m.tMode);

@@ -2,7 +2,7 @@ import { Schema, model } from 'mongoose';
 
 /**
  * Per-minute hour buckets (docs/data-api.md §2.3). Values are scaled int32 (×10).
- * `full` is removed after 14 days; the document expires 30 days after its hour (Q12).
+ * `full` is removed after 14 days; the document expires 31 days after its hour (Q12; 31 since module ⑩).
  * Seeded buckets (C3) carry seeded: true and only the slim series.
  */
 const telemetryMinSchema = new Schema(
@@ -25,6 +25,53 @@ telemetryMinSchema.index({ v: 1, h: 1 }, { unique: true });
 telemetryMinSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
 telemetryMinSchema.index({ h: 1 });
 export const TelemetryMin = model('TelemetryMin', telemetryMinSchema, 'telemetryMin');
+
+/**
+ * Fleet air temperature per minute (module ⑩), one hour bucket per hour: the median of the
+ * vans' ambient sensors (°C ×10). Air is shared by the whole fleet, so it is kept once, not per
+ * van. The backtest uses it for the hot-day guard and forecast target (max(45, air + 14) and
+ * max(50, air + 17)), as live does. Kept as long as the slim series (31 days). Seeded hours
+ * carry the seed's climate air (the air the seeded minutes were generated with).
+ */
+const airMinSchema = new Schema(
+  {
+    h: { type: Date, required: true },
+    a: { type: [Number], required: true }, // °C ×10 per minute; null = no van reported
+    expireAt: { type: Date, required: true },
+    seeded: { type: Boolean, default: false },
+  },
+  { versionKey: false },
+);
+airMinSchema.index({ h: 1 }, { unique: true });
+airMinSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
+export const AirMin = model('AirMin', airMinSchema, 'airMin');
+
+/** Minute history kept for the backtest: 30 scored days and the 24 h warm-up before them. */
+export const SLIM_RETENTION_DAYS = 31;
+
+/**
+ * Ground-truth labels for the backtest: abnormal episodes known to be real,
+ * not detections. `seed`: the generator's own (severe / warm / mild, with the heat it added);
+ * `demo`: an injected demo fault, from injection until the simulator reports it cleared (`to` null
+ * while it runs). Normal variation is never labelled. Kept as long as the minutes they label.
+ */
+const episodeLabelSchema = new Schema(
+  {
+    v: { type: String, required: true },
+    from: { type: Date, required: true },
+    to: { type: Date, default: null },
+    kind: { type: String, required: true, enum: ['severe', 'warm', 'mild', 'injected'] },
+    extraC: { type: Number, default: null },
+    peakC: { type: Number, default: null },
+    source: { type: String, required: true, enum: ['seed', 'demo'] },
+    expireAt: { type: Date, required: true },
+    seeded: { type: Boolean, default: false },
+  },
+  { versionKey: false },
+);
+episodeLabelSchema.index({ v: 1, from: 1 }, { unique: true });
+episodeLabelSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
+export const EpisodeLabel = model('EpisodeLabel', episodeLabelSchema, 'episodeLabels');
 
 const vanDailySchema = new Schema(
   {

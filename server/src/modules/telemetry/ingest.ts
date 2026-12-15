@@ -12,7 +12,8 @@ import {
 import type { Bus } from '../../core/bus.js';
 import type { Clock } from '../../core/clock.js';
 import type { Logger } from '../../core/log.js';
-import { FleetDaily, HealthMonthly, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanEvent, VanState } from './model.js';
+import { AirMin, FleetDaily, HealthMonthly, SLIM_RETENTION_DAYS, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanEvent, VanState } from './model.js';
+import { retryingJob, type RetryingJob } from '../../jobs/retry.js';
 
 /**
  * Telemetry ingest (EXT-SIM-02, FR-01, docs/data-api.md §2.3 and §7).
@@ -55,6 +56,8 @@ interface MinuteAcc {
   kwhCh: number;
   sagSum: number;
   sagN: number;
+  ambSum: number;
+  ambN: number;
   drive: number;
   idle: number;
   charge: number;
@@ -166,6 +169,7 @@ export class Ingest {
   private kwhPerKm = new Map<string, number>();
   private soh = new Map<string, number>();
   private timers: NodeJS.Timeout[] = [];
+  private kwhJob: RetryingJob | null = null;
   private flushing = Promise.resolve();
   private stats = { received: 0, ignored: 0, rawWritten: 0, rawFailed: 0, minutesWritten: 0 };
   private readonly unsubscribe: (() => void)[] = [];
@@ -204,12 +208,15 @@ export class Ingest {
     this.timers.push(setInterval(() => this.queue(() => this.flushRaw()), 1000));
     this.timers.push(setInterval(() => this.queue(() => this.flushMinutes(false)), 5000));
     this.timers.push(setInterval(() => this.queue(() => this.snapshot()), 60_000));
-    this.timers.push(setInterval(() => this.queue(() => this.refreshKwhPerKm()), 3_600_000));
+    // Hourly; a failed refresh (a database drop) is retried after 1, 5 and 15 min (jobs/retry.ts).
+    this.kwhJob = retryingJob({ name: 'kWh/km refresh', log: this.o.log, attempt: () => this.queued(() => this.refreshKwhPerKm()) });
+    this.timers.push(setInterval(() => !this.kwhJob?.pending() && void this.kwhJob?.run(), 3_600_000));
     for (const t of this.timers) t.unref();
   }
 
   async stop(): Promise<void> {
     for (const t of this.timers) clearInterval(t);
+    this.kwhJob?.stop();
     for (const u of this.unsubscribe) u();
     this.queue(async () => {
       await this.flushRaw();
@@ -220,6 +227,13 @@ export class Ingest {
   }
 
   /** Serialises DB flushes so they never overlap. */
+  /** Like queue(), but the caller gets the outcome (the chain itself goes on after a failure). */
+  private queued(fn: () => Promise<void>): Promise<void> {
+    const p = this.flushing.then(fn);
+    this.flushing = p.catch(() => undefined);
+    return p;
+  }
+
   private queue(fn: () => Promise<void>): void {
     this.flushing = this.flushing.then(fn).catch((err: unknown) => this.o.log.error('ingest flush failed', { err }));
   }
@@ -299,7 +313,7 @@ export class Ingest {
     }
     const m = (live.min ??= {
       start: mStart, n: 0, lat: 0, lon: 0, soc: 0, tSum: 0, tMax: -Infinity, modMax: -Infinity, kwSum: 0, voltSum: 0, spdSum: 0,
-      km: 0, kwh: 0, kwhCh: 0, sagSum: 0, sagN: 0, drive: 0, idle: 0, charge: 0,
+      km: 0, kwh: 0, kwhCh: 0, sagSum: 0, sagN: 0, ambSum: 0, ambN: 0, drive: 0, idle: 0, charge: 0,
     });
     m.n++;
     m.lat = t.lat;
@@ -317,6 +331,10 @@ export class Ingest {
     if (sag !== null) {
       m.sagSum += sag;
       m.sagN++;
+    }
+    if (typeof t.amb === 'number') {
+      m.ambSum += t.amb;
+      m.ambN++;
     }
     if (t.kw < 0) m.charge++;
     else if (t.spd > 2) m.drive++;
@@ -542,7 +560,7 @@ export class Ingest {
               full: Object.fromEntries(FULL_KEYS.map((k) => [k, nulls()])),
               slim: { t: nulls(), kw: nulls(), sag: nulls() },
               n: 0,
-              expireAt: new Date(h.getTime() + 30 * 86_400_000),
+              expireAt: new Date(h.getTime() + SLIM_RETENTION_DAYS * 86_400_000),
               seeded: false,
             },
           },
@@ -573,7 +591,32 @@ export class Ingest {
       this.stats.minutesWritten += minutes.length;
     }
     if (hourOps.length) await TelemetryHour.bulkWrite(hourOps, { ordered: false });
+    await this.writeAir(minutes);
     await this.writeDays(days);
+  }
+
+  /** Fleet air per minute (module ⑩): the median of the vans' ambient readings that minute. */
+  private async writeAir(minutes: { code: string; m: MinuteAcc }[]): Promise<void> {
+    const byMin = new Map<number, number[]>();
+    for (const { m } of minutes) if (m.ambN > 0) byMin.set(m.start, [...(byMin.get(m.start) ?? []), m.ambSum / m.ambN]);
+    if (byMin.size === 0) return;
+    const ops: Parameters<typeof AirMin.bulkWrite>[0] = [];
+    for (const [start, xs] of byMin) {
+      const h = new Date(Math.floor(start / 3_600_000) * 3_600_000);
+      const i = Math.floor((start - h.getTime()) / 60_000);
+      const sorted = [...xs].sort((a, b) => a - b);
+      const mid = sorted.length >> 1;
+      const med = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+      ops.push({
+        updateOne: {
+          filter: { h },
+          update: { $setOnInsert: { a: Array.from({ length: 60 }, () => null), expireAt: new Date(h.getTime() + SLIM_RETENTION_DAYS * 86_400_000), seeded: false } },
+          upsert: true,
+        },
+      });
+      ops.push({ updateOne: { filter: { h }, update: { $set: { [`a.${i}`]: Math.round(med * 10) } } } });
+    }
+    await AirMin.bulkWrite(ops, { ordered: true });
   }
 
   private async writeDays(extra: { code: string; day: DayTotals }[]): Promise<void> {

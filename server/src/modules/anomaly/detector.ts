@@ -3,10 +3,11 @@ import type { Bus, Detection, DetectionKind } from '../../core/bus.js';
 import type { Clock } from '../../core/clock.js';
 import type { Logger } from '../../core/log.js';
 import type { RuleStore } from '../rules/store.js';
+import { GUARD_AIR_C } from '../rules/model.js';
 import type { Ingest } from '../telemetry/ingest.js';
 import { VanEvent } from '../telemetry/model.js';
 import type { Baselines } from './baselines.js';
-import { dischargeOf, ewKwStep, fleetMedian, forecast, loadParts, modeOf, sagPerKwOf, thermalModeOf, type Load, type Metric, type Mode } from './stats.js';
+import { ModeGroupSettle, dischargeOf, ewKwStep, fleetMedian, forecast, loadParts, modeOf, sagPerKwOf, thermalModeOf, type Load, type Metric, type Mode } from './stats.js';
 
 /**
  * Anomaly detection and forecast (module ③; FR-02, EXT-ANM-01…04, data-api §7).
@@ -16,7 +17,7 @@ import { dischargeOf, ewKwStep, fleetMedian, forecast, loadParts, modeOf, sagPer
  * against the van's own baseline for the current mode (the fleet's until the van has 120
  * minutes), and the 5-minute temperature trend. A battery heat detection opens when, for 10
  * consecutive seconds, z ≥ the rule's z or the forecast crosses the limit within the rule's
- * window. A pack at the absolute guard (max(45 °C, air + 12 °C)) or above with z below the
+ * window. A pack at the absolute guard (max(45 °C, air + 14 °C); 12 until 15 Dec 2026) or above with z below the
  * rule's z opens a separate "High pack temperature" detection (`pack_hot`, warning; owner,
  * 12 Dec 2026): the guard is a safety limit on the actual temperature, so a fleet-wide problem
  * still alarms, but a pack that is hot only because it works hard on a hot day is not a fault.
@@ -117,6 +118,8 @@ export class Detector {
   private readonly off: (() => void)[] = [];
   private timers: NodeJS.Timeout[] = [];
   private readonly writes: Promise<unknown>[] = [];
+  private readonly settle = new ModeGroupSettle();
+  private settled: { at: number; ready: Record<Mode, boolean> } | null = null;
 
   constructor(private readonly d: DetectorDeps) {}
 
@@ -166,7 +169,10 @@ export class Detector {
     const staleMs = this.d.ingest.staleMs();
     const vans: { tp: number; mode: Mode; ld: number; lc: number }[] = [];
     for (const w of this.watches.values()) if (w.cur && now - w.cur.t <= staleMs) vans.push(w.cur);
-    return fleetMedian(vans, mode)!;
+    // Join hysteresis (stats.ts MODE_GROUP_SETTLE_MS): updated once per second of telemetry.
+    const sec = Math.floor(now / 1000);
+    if (this.settled?.at !== sec) this.settled = { at: sec, ready: this.settle.update(vans.map((x) => x.mode), now) };
+    return fleetMedian(vans, mode, this.settled.ready[mode])!;
   }
 
   private z(v: string, mode: Mode, metric: Metric, x: number | null) {
@@ -227,7 +233,7 @@ export class Detector {
     // Hot days: the guard and the forecast target follow the van's
     // ambient sensor; in December they stay at the fixed 45 / 50 °C.
     const amb = t.amb ?? null;
-    const guardC = heatTarget(heatRule.params.guardC ?? 45, amb, heatRule.params.guardAirC ?? 12);
+    const guardC = heatTarget(heatRule.params.guardC ?? 45, amb, heatRule.params.guardAirC ?? GUARD_AIR_C);
     const limitC = heatTarget(heatRule.params.limitC ?? 50, amb, heatRule.params.limitAirC ?? 17);
 
     const zt = xs ? { z: xs.stat.z(excess - loadAdj, 'packExcess'), source: xs.source } : { z: null, source: null };

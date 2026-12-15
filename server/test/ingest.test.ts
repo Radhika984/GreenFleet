@@ -6,7 +6,7 @@ import { createMemoryLogger } from '../src/core/log.js';
 import { syncAllIndexes } from '../src/db/mongo.js';
 import { stripOldFull } from '../src/jobs/telemetryRetention.js';
 import { Ingest, SCALE } from '../src/modules/telemetry/ingest.js';
-import { FleetDaily, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanEvent, VanState } from '../src/modules/telemetry/model.js';
+import { FleetDaily, SLIM_RETENTION_DAYS, TelemetryHour, TelemetryMin, TelemetryRaw, VanDaily, VanEvent, VanState } from '../src/modules/telemetry/model.js';
 import { clearDb, startTestDb } from './mongo.js';
 
 let db: Awaited<ReturnType<typeof startTestDb>>;
@@ -68,7 +68,8 @@ describe('telemetry ingest (EXT-SIM-02, data-api §2.3)', () => {
     expect(bucket.slim!.t[0]).toBe(Math.round((30 + 0.295) * 10));
     expect(bucket.slim!.kw[0]).toBe(60);
     expect(bucket.slim!.sag[0]).toBeNull(); // no OCV fit yet: sag is unknown, not zero
-    expect(bucket.expireAt.getTime()).toBe(T0 + 30 * 86_400_000);
+    expect(bucket.expireAt.getTime()).toBe(T0 + 31 * 86_400_000); // SLIM_RETENTION_DAYS: 30 scored days + the warm-up day (module ⑩)
+    expect(SLIM_RETENTION_DAYS).toBe(31);
 
     const hour = (await TelemetryHour.findOne({ v: 'EV-07', h: new Date(T0) }).lean())!;
     expect(hour.km).toBeCloseTo(1.29, 6);

@@ -14,7 +14,8 @@ export interface RuleParams {
   windowMin?: number; // battery_heat: forecast window 5–60 min
   guardC?: number; // battery_heat: absolute guard, pack °C that alarms whatever the z
   // battery_heat, hot days: guard = max(guardC, air + guardAirC),
-  // forecast target = max(limitC, air + limitAirC). Module ⑩'s hot-day backtest tunes them.
+  // forecast target = max(limitC, air + limitAirC). Module ⑩'s hot-day backtest tuned them:
+  // guardAirC 14, limitAirC 17 confirmed.
   guardAirC?: number;
   limitAirC?: number;
   pct?: number; // low_charge: 5–50 %
@@ -29,9 +30,19 @@ export interface RuleDef {
   params: RuleParams;
 }
 
+/**
+ * Hot-day guard offset: guard = max(45 °C, air + GUARD_AIR_C) (was 12). Reason:
+ * module ⑩'s hot-day backtest (packs about 40 °C) gave 117 "High pack temperature" warnings at
+ * air + 12 °C and 22 at air + 14 °C, with every real heat event (9 of 9) still caught; the
+ * forecast target stays at air + 17 °C (air + 19 °C missed 3 of 9). Re-measured after the
+ * replay's first-minute fix and the labelled seed (15 Dec 2026): 100 → 0 warnings (seed of
+ * 2030-03-13, 8 of 8 real events caught) and 124 → 0 (seed of 2026-12-15, 3 of 3).
+ */
+export const GUARD_AIR_C = 14;
+
 /** The design's defaults (Settings › Alert rules, screenshot 20). */
 export const DEFAULT_RULES: readonly RuleDef[] = [
-  { key: 'battery_heat', enabled: true, action: 'auto', audience: 'dispatcher', params: { z: 3.0, limitC: 50, windowMin: 15, guardC: 45, guardAirC: 12, limitAirC: 17 } },
+  { key: 'battery_heat', enabled: true, action: 'auto', audience: 'dispatcher', params: { z: 3.0, limitC: 50, windowMin: 15, guardC: 45, guardAirC: GUARD_AIR_C, limitAirC: 17 } },
   { key: 'low_charge', enabled: true, action: 'approve', audience: 'dispatcher', params: { pct: 15 } },
   { key: 'idle', enabled: true, action: 'alert', audience: 'dispatcher', params: { min: 10 } },
   { key: 'telemetry_delay', enabled: true, action: 'alert', audience: 'dispatcher', params: { min: 3 } },

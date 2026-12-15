@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { EnvError, describeEnv, loadDotEnv, parseEnv } from './config/env.js';
 import { systemClock } from './core/clock.js';
@@ -58,6 +59,7 @@ async function main(): Promise<void> {
     work: () => runtime,
     charging: () => runtime?.charging ?? null,
     carbon: () => runtime?.carbon ?? null,
+    rules: () => runtime?.rulesService ?? null,
   });
   const server: Server = createServer(app);
   await new Promise<void>((resolve, reject) => {
@@ -77,6 +79,7 @@ async function main(): Promise<void> {
     deviceToken: env.SIM_DEVICE_TOKEN,
     clientOrigin: env.CLIENT_ORIGIN,
     aroundTheClock: env.OPS_AROUND_THE_CLOCK,
+    integrations: { env, sourcesPath: fileURLToPath(new URL('../data/sources.json', import.meta.url)) },
     simulator: env.SIMULATOR_MODE === 'inprocess' ? { mongoUri: env.MONGODB_URI, serverUrl: `http://127.0.0.1:${env.PORT}` } : null,
   });
 

@@ -746,6 +746,8 @@ export class IncidentService {
       tone: item.tone as NotifyInput['tone'],
       href: `/incidents/${code}`,
       at: kind === 'incident_opened' ? new Date(inc.openedAt) : new Date(inc.resolvedAt ?? this.d.clock.now()),
+      // The rule's "Who hears about it" (module ⑩, Q4); incidents without a rule go to everyone.
+      audience: inc.ruleKey ? this.d.rules.get(inc.ruleKey as Parameters<RuleStore['get']>[0])?.audience ?? 'all_dispatchers' : 'all_dispatchers',
     });
   }
 

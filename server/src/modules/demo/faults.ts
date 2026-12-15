@@ -3,6 +3,7 @@ import type { Cmd } from '@greenfleet/shared';
 import type { Bus } from '../../core/bus.js';
 import type { Logger } from '../../core/log.js';
 import type { CmdSink } from '../ops/operations.js';
+import type { DemoLabels } from '../rules/labels.js';
 
 /**
  * Injected demo faults (CLAUDE.md "Demo mode"). The server is the only sender of
@@ -23,6 +24,8 @@ export class DemoFaults {
       /** Resolves when a fleet re-initialisation in progress has finished. */
       initialised: () => Promise<void>;
       now: () => number;
+      /** Ground-truth labels for the backtest (module ⑩): opened at injection, closed when cleared. */
+      labels?: DemoLabels;
     },
   ) {}
 
@@ -39,6 +42,7 @@ export class DemoFaults {
     this.off.push(
       this.d.bus.on('vanEvent', (e) => {
         if (e.type === 'fault_cleared') {
+          void this.d.labels?.close(e.id, new Date(e.t));
           this.active.delete(e.id);
           this.clearing.delete(e.id);
         }
@@ -63,6 +67,7 @@ export class DemoFaults {
 
   async inject(code: string, module: number): Promise<void> {
     this.active.set(code, { module, since: this.d.now() });
+    void this.d.labels?.open(code, new Date(this.d.now()));
     this.clearing.delete(code);
     await this.send(code, { type: 'inject_fault', data: { kind: 'heat', module } });
     this.d.log.info('demo fault injected', { van: code, module: module + 1 });

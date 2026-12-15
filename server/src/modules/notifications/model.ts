@@ -20,6 +20,11 @@ const notificationSchema = new Schema(
     href: { type: String, required: true, maxlength: 80 },
     at: { type: Date, required: true },
     readBy: { type: [Schema.Types.ObjectId], default: [] },
+    /**
+     * Who sees it (module ⑩, Alert rules "Who hears about it", Q4): null = every dispatcher;
+     * otherwise the dispatchers on duty (signed in, with the app open) when it happened.
+     */
+    to: { type: [Schema.Types.ObjectId], default: null },
   },
   { versionKey: false, strict: 'throw' },
 );

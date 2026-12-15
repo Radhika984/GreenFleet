@@ -13,6 +13,7 @@
  * highway stretches, stop-and-go, drive-then-charge (depot bay and public hub), long idles,
  * depot returns. Public hubs are sweep fixtures, never shown anywhere.
  */
+import { appendFileSync } from 'node:fs';
 import mongoose from 'mongoose';
 import { project, rng, type Leg, type Telemetry, type VanEventMsg } from '@greenfleet/shared';
 import { ChargePoints, SimVan } from '@greenfleet/simulator';
@@ -46,6 +47,16 @@ export interface CaseOptions {
   /** Called every simulated hour with a one-line fleet summary (debugging). */
   progress?: (line: string) => void;
 }
+
+const TRACE = process.env.SWEEP_TRACE
+  ? {
+      file: process.env.SWEEP_TRACE,
+      seed: Number(process.env.SWEEP_TRACE_CASE!.split(':')[0]),
+      air: Number(process.env.SWEEP_TRACE_CASE!.split(':')[1]),
+      from: Date.parse(process.env.SWEEP_TRACE_FROM!),
+      to: Date.parse(process.env.SWEEP_TRACE_TO!),
+    }
+  : null;
 
 type Profile = 'city' | 'highway' | 'stopgo' | 'hubber' | 'longidle' | 'depot';
 const ANOMALY: DetectionKind[] = ['battery_heat', 'pack_hot', 'discharge_high', 'voltage_sag'];
@@ -482,6 +493,20 @@ export async function runCase(o: CaseOptions): Promise<CaseResult> {
         const t = ov.van;
         ov.trace.push(`${hourIst(now).toFixed(2)}h ${t.state} ${r1(t.spd)}km/h ${r1(t.kw)}kW ${r1(t.battery.packC)}°C ${st?.mode ?? '-'}`);
         if (ov.trace.length > 30) ov.trace.shift();
+      }
+    }
+    // Investigation trace (module ⑩): SWEEP_TRACE=<file> SWEEP_TRACE_CASE=<seed>:<air> SWEEP_TRACE_FROM/TO=<ISO>
+    // writes, every 10 s in the window, the pack-temperature comparison group of each thermal mode.
+    if (TRACE && TRACE.seed === o.seed && TRACE.air === o.airC && now >= TRACE.from && now <= TRACE.to && ticks % 10 === 0) {
+      const rows = [...fleet.keys()].map((code) => ({ code, st: detector.state(code), van: fleet.get(code)!.van })).filter((x) => x.st);
+      for (const m of ['charge', 'drive', 'idle'] as const) {
+        const g = rows.filter((x) => x.st!.mode === m);
+        if (m !== 'charge' && g.length >= 5) continue;
+        const desc = g
+          .sort((a, b) => a.van.battery.packC - b.van.battery.packC)
+          .map((x) => `${x.code}:${r1(x.van.battery.packC)}/${x.van.state.slice(0, 3)}/${r1(x.van.kw)}/z${x.st!.z.packExcess === null ? '-' : x.st!.z.packExcess.toFixed(2)}/med${r1(x.st!.medianC)}/adj${r1(x.st!.loadAdjC)}`)
+          .join(' ');
+        appendFileSync(TRACE.file, `${iso(now)} ${m} n${g.length} ${desc}\n`);
       }
     }
     if (o.progress && ticks % 3600 === 0) {

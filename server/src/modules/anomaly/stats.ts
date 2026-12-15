@@ -48,6 +48,36 @@ export const SD_FLOOR: Readonly<Record<Metric, number>> = { packExcess: 0.5, dis
 
 /** Fewer vans than this in a mode → the median of all reporting vans is used. */
 export const MIN_MODE_VANS = 5;
+/**
+ * Join hysteresis (module ⑩ investigation, 14 Dec 2026; proposed): a mode group becomes the
+ * comparison group only after it has held at least 5 vans for the pack's thermal time constant;
+ * below 5 the comparison is all reporting vans at once, as before. Reason: when the 5th van joins,
+ * the reference switches from all vans to the group in one second (median temperature and median
+ * loads together), and the vans that have just joined are still warm from driving (sweep, seed 1,
+ * 8 °C: 2 false alarms at 13:07 as the charge group reached 5).
+ */
+export const MODE_GROUP_SETTLE_MS = 8 * 60_000;
+
+/** Tracks, per mode, since when the mode group has held at least 5 vans. */
+export class ModeGroupSettle {
+  private since: Record<Mode, number | null> = { drive: null, charge: null, idle: null };
+  private startAt: number | null = null;
+  /** Call once per instant with the vans' modes; returns, per mode, whether its group is settled. */
+  update(modes: readonly Mode[], now: number): Record<Mode, boolean> {
+    const out = {} as Record<Mode, boolean>;
+    if (modes.length > 0) this.startAt ??= now;
+    // A group that forms while watching starts (a restart: the vans' first messages arrive over
+    // the first seconds) had no other reference before it: it is taken as settled.
+    const starting = this.startAt !== null && now - this.startAt < MODE_GROUP_SETTLE_MS;
+    for (const m of ['drive', 'charge', 'idle'] as const) {
+      const n = modes.filter((x) => x === m).length;
+      if (n < MIN_MODE_VANS) this.since[m] = null;
+      else this.since[m] ??= starting ? now - MODE_GROUP_SETTLE_MS : now;
+      out[m] = this.since[m] !== null && now - this.since[m]! >= MODE_GROUP_SETTLE_MS;
+    }
+    return out;
+  }
+}
 
 export function median(xs: readonly number[]): number | null {
   if (xs.length === 0) return null;
@@ -64,9 +94,11 @@ export function median(xs: readonly number[]): number | null {
 export function fleetMedian(
   vans: readonly { tp: number; mode: Mode; ld?: number; lc?: number }[],
   mode: Mode,
+  /** False while a mode group that has just reached 5 vans is not yet settled (join hysteresis). */
+  modeReady = true,
 ): { medianC: number; medianLoad: Load | null; n: number; scope: 'mode' | 'all' } | null {
   const same = vans.filter((x) => x.mode === mode);
-  const group = same.length >= MIN_MODE_VANS ? same : vans;
+  const group = same.length >= MIN_MODE_VANS && modeReady ? same : vans;
   if (group.length === 0) return null;
   const all = group.every((x) => x.ld !== undefined && x.lc !== undefined);
   return {

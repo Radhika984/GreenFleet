@@ -17,7 +17,9 @@ import { Org } from './models/org.js';
 import { Baselines } from './modules/anomaly/baselines.js';
 import { Detector, SIM_RECONNECT_GRACE_MS } from './modules/anomaly/detector.js';
 import { RuleStore } from './modules/rules/store.js';
+import { RulesService, type RulesServiceEnv } from './modules/rules/service.js';
 import { DemoFaults } from './modules/demo/faults.js';
+import { demoLabels } from './modules/rules/labels.js';
 import { IncidentService } from './modules/incidents/service.js';
 import { MessageService } from './modules/messages/service.js';
 import { NotificationService } from './modules/notifications/service.js';
@@ -44,6 +46,8 @@ export interface RuntimeOptions {
   /** Session revocation check for socket.io (module ⑥). */
   sessionValid?: (s: { userId: string; role: string; jti: string | null }) => Promise<boolean>;
   aroundTheClock: boolean;
+  /** Settings › Integrations (module ⑩): which keys are set (never their values) and server/data/sources.json. */
+  integrations?: { env: RulesServiceEnv; sourcesPath: string };
   /** Start the simulator in this process (hosted mode, tests). */
   simulator?: { mongoUri: string; serverUrl: string; seed?: string; phoneDelayMs?: () => number } | null;
   seed?: string;
@@ -73,6 +77,7 @@ export interface Runtime {
   charging: ChargingService;
   /** Module ⑨. */
   carbon: CarbonService;
+  rulesService: RulesService;
   orgId: import('mongoose').Types.ObjectId;
   pipeline(): Pipeline;
   stop(): Promise<void>;
@@ -141,10 +146,10 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   const hubs = await loadHubs();
   const optimizer = new RouteOptimizer(graph, { nodeId: org.depot.nodeId, name: 'Return to depot' }, hubs, chargerStatus);
   o.log.info('route optimizer ready', { hubs: hubs.length });
-  const faults = new DemoFaults({ bus, sink: broker, log: o.log, initialised: () => ops.whenInitialised(), now: () => o.clock.now().getTime() });
+  const faults = new DemoFaults({ bus, sink: broker, log: o.log, initialised: () => ops.whenInitialised(), now: () => o.clock.now().getTime(), labels: demoLabels(o.log) });
   faults.start();
   const emit = (room: string, event: string, payload: unknown) => realtime.io.to(room).emit(event, payload);
-  const notifications = new NotificationService({ orgId: org._id, clock: o.clock, log: o.log, emit });
+  const notifications = new NotificationService({ orgId: org._id, clock: o.clock, log: o.log, emit, onDuty: () => realtime.onDutyDispatchers() });
   const notify = (n: Parameters<NotificationService['safeNotify']>[0]) => notifications.safeNotify(n);
   const charging = new ChargingService({
     orgId: org._id, clock: o.clock, log: o.log, bus, ingest, ops, emit, depot: graph.xyOf(org.depot.nodeId),
@@ -222,9 +227,15 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     };
   };
 
+  const rulesService = new RulesService({
+    orgId: org._id, clock: o.clock, log: o.log, rules, pipeline,
+    env: o.integrations?.env ?? { STORAGE_LIMIT_MB: 512 }, sourcesPath: o.integrations?.sourcesPath ?? 'data/sources.json',
+  });
+  if (o.integrations) rulesService.prime();
+
   return {
     bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, incidents: incidents,
-    notifications, messages, workOrders, vanService, charging, carbon, orgId: org._id,
+    notifications, messages, workOrders, vanService, charging, carbon, rulesService, orgId: org._id,
     async stop() {
       await incidents!.stop();
       await charging.stop();

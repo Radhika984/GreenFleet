@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rng } from '@greenfleet/shared';
-import { EwStat, FORECAST_MIN_SLOPE, HALF_LIFE_SAMPLES, dischargeOf, forecast, modeOf, sagPerKwOf } from './stats.js';
+import { EwStat, FORECAST_MIN_SLOPE, HALF_LIFE_SAMPLES, MODE_GROUP_SETTLE_MS, ModeGroupSettle, dischargeOf, fleetMedian, forecast, modeOf, sagPerKwOf, type Mode } from './stats.js';
 
 describe('baseline statistics (EXT-ANM-01)', () => {
   it('starts as a running mean and variance', () => {
@@ -88,5 +88,30 @@ describe('forecast (EXT-ANM-02)', () => {
     expect(forecast(ramp(40, FORECAST_MIN_SLOPE, 300), 50).crossAt).toBeNull();
     expect(forecast(ramp(40, 0, 300), 50).crossAt).toBeNull();
     expect(forecast(ramp(40, 3, 30), 50)).toEqual({ slopeCPerMin: null, crossAt: null, steadyC: null });
+  });
+});
+
+describe('comparison group join hysteresis (module ⑩, proposed)', () => {
+  const modes = (charge: number, drive = 20): Mode[] => [...Array<Mode>(charge).fill('charge'), ...Array<Mode>(drive).fill('drive')];
+  it('a mode group becomes the comparison only after holding 5 vans for 8 minutes; below 5 it drops at once', () => {
+    const g = new ModeGroupSettle();
+    const t0 = 1_000_000;
+    // Watching starts: groups that form in the first minutes (vans arriving) are taken as settled.
+    expect(g.update(modes(3, 2), t0)).toEqual({ drive: false, charge: false, idle: false });
+    expect(g.update(modes(3), t0 + 2000)).toEqual({ drive: true, charge: false, idle: false });
+    // Later, the 5th van starts charging: not yet.
+    const t1 = t0 + MODE_GROUP_SETTLE_MS + 60_000;
+    expect(g.update(modes(5), t1).charge).toBe(false);
+    expect(g.update(modes(6), t1 + MODE_GROUP_SETTLE_MS - 1).charge).toBe(false);
+    expect(g.update(modes(5), t1 + MODE_GROUP_SETTLE_MS).charge).toBe(true);
+    // One van leaves (4): all vans at once, as the owner's rule says; rejoining starts again.
+    expect(g.update(modes(4), t1 + 2 * MODE_GROUP_SETTLE_MS).charge).toBe(false);
+    expect(g.update(modes(5), t1 + 2 * MODE_GROUP_SETTLE_MS + 1000).charge).toBe(false);
+  });
+
+  it('fleetMedian uses all vans while the group is not settled', () => {
+    const vans = [...Array.from({ length: 5 }, (_, i) => ({ tp: 20 + i, mode: 'charge' as Mode })), ...Array.from({ length: 6 }, () => ({ tp: 10, mode: 'drive' as Mode }))];
+    expect(fleetMedian(vans, 'charge')).toMatchObject({ medianC: 22, scope: 'mode', n: 5 });
+    expect(fleetMedian(vans, 'charge', false)).toMatchObject({ medianC: 10, scope: 'all', n: 11 });
   });
 });

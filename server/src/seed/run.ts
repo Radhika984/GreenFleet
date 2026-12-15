@@ -5,7 +5,7 @@ import { AREA, DEPOT_POINT, haversineM, project } from '@greenfleet/shared';
 import type { Logger } from '../core/log.js';
 import { Charger } from '../modules/chargers/model.js';
 import { MapLayer, RoadEdge, RoadNode } from '../modules/map/model.js';
-import { FleetDaily, HealthMonthly, TelemetryMin, VanDaily, VanEvent } from '../modules/telemetry/model.js';
+import { AirMin, EpisodeLabel, FleetDaily, HealthMonthly, TelemetryMin, VanDaily, VanEvent } from '../modules/telemetry/model.js';
 import { Baseline } from '../modules/anomaly/model.js';
 import { Van } from '../modules/vans/model.js';
 import { fetchOcm, fromOcm, fromOsm, hubDisplayNames, mergeChargers, nearestRoadName, OCM_ENDPOINT, type ChargerInput, type NamedPoint } from './chargers.js';
@@ -41,7 +41,7 @@ export interface SeedReport {
   layers: { docs: number; byZoomKb: number[] };
   chargers: ReturnType<typeof mergeChargers>['stats'] & { bySource: Record<string, number> };
   fleet: { vans: number; users: number };
-  history: { periodStart: string; periodEnd: string; vanDaily: number; fleetDaily: number; health: number; events: number; minuteBuckets: number };
+  history: { periodStart: string; periodEnd: string; vanDaily: number; fleetDaily: number; health: number; events: number; labels: number; minuteBuckets: number };
   incidents: { codes: string[]; considered: number; belowRule: number };
   workOrders: { count: number; first: string | null; last: string | null };
 }
@@ -145,12 +145,16 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   await HealthMonthly.deleteMany({ seeded: true });
   await VanEvent.deleteMany({ seeded: true });
   await TelemetryMin.deleteMany({ seeded: true });
+  await AirMin.deleteMany({ seeded: true });
+  await EpisodeLabel.deleteMany({ seeded: true });
   // Never overwrite or collide with a real (live) row: daily, fleet-daily, health and minute rows.
   await insertMissing(VanDaily, history.vanDaily as unknown as Record<string, unknown>[], ['v', 'd']);
   await insertMissing(FleetDaily, history.fleetDaily as unknown as Record<string, unknown>[], ['d']);
   await insertMissing(HealthMonthly, history.health as unknown as Record<string, unknown>[], ['v', 'm']);
   await insertChunks(VanEvent, history.events);
   await insertMissing(TelemetryMin, history.minutes as unknown as Record<string, unknown>[], ['v', 'h']);
+  await insertMissing(AirMin, history.air as unknown as Record<string, unknown>[], ['h']);
+  await insertMissing(EpisodeLabel, history.labels as unknown as Record<string, unknown>[], ['v', 'from']);
   // The anomaly baselines were learnt from the replaced minutes: rebuilt from the new history at
   // the next server start (seeded hub sessions give every β from day one).
   const { deletedCount: baselinesReset } = await Baseline.deleteMany({});
@@ -202,7 +206,7 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
     fleet: { vans: fleet.vans, users: fleet.users },
     history: {
       periodStart: history.periodStart, periodEnd: history.periodEnd, vanDaily: history.vanDaily.length,
-      fleetDaily: history.fleetDaily.length, health: history.health.length, events: history.events.length, minuteBuckets: history.minutes.length,
+      fleetDaily: history.fleetDaily.length, health: history.health.length, events: history.events.length, labels: history.labels.length, minuteBuckets: history.minutes.length,
     },
     incidents,
     workOrders,

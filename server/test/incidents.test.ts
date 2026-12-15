@@ -20,6 +20,7 @@ import { Route } from '../src/modules/ops/model.js';
 import { VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
+import { Notification } from '../src/modules/notifications/model.js';
 import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
@@ -103,7 +104,7 @@ beforeAll(async () => {
   const s = ioClient(`http://127.0.0.1:${port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: cookie(dispatcherId, 'dispatcher') } });
   sockets.push(s);
   s.onAny((event: string, payload: unknown) => {
-    if (event.startsWith('incident:') || event === 'org:autopilot') seen.push({ event, payload, at: Date.now() });
+    if (event.startsWith('incident:') || event === 'org:autopilot' || event === 'notification:new') seen.push({ event, payload, at: Date.now() });
   });
   await until(() => s.connected, 5_000, 50);
   await until(() => rt.ingest.vans.size === world.vans.length && rt.chargerStatus.hubIds().length === 2, 20_000);
@@ -158,6 +159,12 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
     expect(opened).toMatchObject({ state: 'open', severity: 'critical', injected: true, ruleKey: 'battery_heat' });
     expect(code).toMatch(/^INC-\d{4}$/);
     expect(Number(code.slice(4))).toBeGreaterThan(2400); // numbers start at INC-2401
+    // Battery overheating's "Who hears about it" is "Driver and on-duty dispatcher" (design default):
+    // the bell row goes to the dispatcher signed in with the app open (module ⑩, Q4).
+    expect(await until(async () => !!(await Notification.findOne({ refId: code, kind: 'incident_opened' }).lean()), 10_000, 200)).toBe(true);
+    const bell = (await Notification.findOne({ refId: code, kind: 'incident_opened' }).lean())!;
+    expect((bell.to ?? []).map(String)).toEqual([dispatcherId]);
+    expect(await until(() => seen.some((x) => x.event === 'notification:new'), 2_000)).toBe(true);
     // Autopilot acts at once: a reroute route, a measured decision, the scored candidates.
     expect(await until(async () => !!(await Incident.findOne({ code, 'reroute.routeId': { $ne: null } }).lean()), 10_000)).toBe(true);
     const inc = (await Incident.findOne({ code }).lean())!;

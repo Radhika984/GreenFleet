@@ -5,6 +5,7 @@ import type { Logger } from '../core/log.js';
 import { getUsageMb } from '../db/mongo.js';
 import { JobRun } from '../models/jobRun.js';
 import { Org } from '../models/org.js';
+import { retryingJob } from './retry.js';
 
 /**
  * Storage guard (owner addition G1, docs/data-api.md §3.1).
@@ -164,43 +165,44 @@ export function isDailyRunDue(at: Date, timeZone: string, lastRunDay: string | n
 
 /**
  * Starts the guard: one run at start-up, then daily at 03:30 in the org's time zone
- * (checked every 10 minutes). Returns a stop function.
+ * (checked every 10 minutes). A failed run (a database drop) is retried after 1, 5 and 15 min
+ * (jobs/retry.ts); the 10-minute check leaves it to those retries while one is pending.
+ * Returns a stop function.
  */
 export function startStorageGuard(deps: GuardDeps, checkEveryMs = 10 * 60_000): () => void {
   let lastRunDay: string | null = null;
-  let running = false;
 
   const timeZone = async () =>
     (await Org.findOne({}, { timeZone: 1 }).lean())?.timeZone ?? 'Asia/Kolkata';
 
-  const run = async () => {
-    if (running) return;
-    running = true;
-    try {
+  const job = retryingJob({
+    name: 'storage guard',
+    log: deps.log,
+    attempt: async () => {
       const tz = await timeZone();
       await runStorageGuard(deps);
       // A run counts as that day's daily run only if it happened at or after 03:30 local.
       const p = localParts(deps.clock.now(), tz);
       if (p.hour > 3 || (p.hour === 3 && p.minute >= 30)) lastRunDay = p.day;
-    } catch (err) {
-      deps.log.error('storage guard failed', { job: GUARD_JOB_ID, err });
-    } finally {
-      running = false;
-    }
-  };
+    },
+  });
 
-  void run();
+  void job.run();
 
   const timer = setInterval(() => {
+    if (job.pending()) return;
     void (async () => {
       try {
         const tz = await timeZone();
-        if (isDailyRunDue(deps.clock.now(), tz, lastRunDay)) await run();
+        if (isDailyRunDue(deps.clock.now(), tz, lastRunDay)) await job.run();
       } catch (err) {
         deps.log.error('storage guard schedule check failed', { job: GUARD_JOB_ID, err });
       }
     })();
   }, checkEveryMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    job.stop();
+  };
 }

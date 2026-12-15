@@ -17,6 +17,12 @@ export interface NotifyInput {
   tone: 'critical' | 'watch' | 'ok' | 'charging' | 'accent';
   href: string;
   at?: Date;
+  /**
+   * The rule's "Who hears about it" (Q4): `dispatcher` = the on-duty dispatcher(s), i.e. those
+   * signed in with the app open; every dispatcher when nobody is (so nothing is lost);
+   * `all_dispatchers` ("fleet manager") or none = every dispatcher.
+   */
+  audience?: 'dispatcher' | 'all_dispatchers';
 }
 
 export interface NotificationRow {
@@ -59,14 +65,25 @@ export class NotificationService {
       clock: Clock;
       log: Logger;
       emit: (room: string, event: string, payload: unknown) => void;
+      /** Dispatchers on duty now: user ids with a live app connection. */
+      onDuty?: () => Promise<string[]>;
     },
   ) {}
 
   async notify(n: NotifyInput): Promise<NotificationRow> {
-    const doc = await Notification.create({ orgId: this.d.orgId, ...n, at: n.at ?? this.d.clock.now(), readBy: [] });
+    const { audience, ...rest } = n;
+    const onDuty = audience === 'dispatcher' && this.d.onDuty ? [...new Set(await this.d.onDuty())] : [];
+    const to = onDuty.length > 0 ? onDuty.map((id) => new Types.ObjectId(id)) : null;
+    const doc = await Notification.create({ orgId: this.d.orgId, ...rest, at: n.at ?? this.d.clock.now(), readBy: [], to });
     const out = row(doc.toObject() as Doc, null);
-    this.d.emit('org', 'notification:new', out);
+    if (to) for (const id of onDuty) this.d.emit(`user:${id}`, 'notification:new', out);
+    else this.d.emit('org', 'notification:new', out);
     return out;
+  }
+
+  /** Notifications a dispatcher sees: everyone's, and those sent to them while on duty. */
+  private visible(userId: string) {
+    return { orgId: this.d.orgId, $or: [{ to: null }, { to: new Types.ObjectId(userId) }] };
   }
 
   /** Never throws: a failed notification must not break the action that caused it. */
@@ -79,13 +96,13 @@ export class NotificationService {
   }
 
   private unreadFilter(userId: string) {
-    return { orgId: this.d.orgId, readBy: { $ne: new Types.ObjectId(userId) } };
+    return { ...this.visible(userId), readBy: { $ne: new Types.ObjectId(userId) } };
   }
 
   async list(userId: string, limit = 8): Promise<{ unread: number; items: NotificationRow[] }> {
     const [unread, docs] = await Promise.all([
       Notification.countDocuments(this.unreadFilter(userId)),
-      Notification.find({ orgId: this.d.orgId }).sort({ at: -1, _id: -1 }).limit(limit).lean(),
+      Notification.find(this.visible(userId)).sort({ at: -1, _id: -1 }).limit(limit).lean(),
     ]);
     return { unread, items: (docs as Doc[]).map((d) => row(d, userId)) };
   }

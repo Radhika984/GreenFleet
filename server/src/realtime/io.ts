@@ -53,6 +53,8 @@ export interface Realtime {
   endSession(jti: string): void;
   /** Whether the van's driver app or simulated phone is connected now (message delivery, M7). */
   driverConnected(van: string): Promise<boolean>;
+  /** Dispatchers on duty: signed in with the app open now (Alert rules audience, Q4). */
+  onDutyDispatchers(): Promise<string[]>;
   stop(): Promise<void>;
 }
 
@@ -190,6 +192,10 @@ export function startRealtime(o: RealtimeOptions): Realtime {
         const u = s.data.user as SocketUser | undefined;
         return !!u && (u.kind === 'device' || (u.role === 'driver' && u.van === van));
       });
+    },
+    onDutyDispatchers: async () => {
+      const sockets = await io.in('org').fetchSockets();
+      return [...new Set(sockets.map((s) => s.data.user as SocketUser | undefined).flatMap((u) => (u && u.kind === 'user' && u.role === 'dispatcher' ? [u.userId] : [])))];
     },
     stop: () =>
       new Promise((resolve) => {

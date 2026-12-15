@@ -11,8 +11,10 @@ import { DAY_MS, SERVICE_INTERVAL_DAYS, type VanProfile } from './profiles.js';
  *   factors, consumption-based per C5),
  * - monthly battery health (SoH) and cycle counts,
  * - service, tyre-rotation and battery heat events,
- * - 30 days of the slim per-minute series (pack temperature, discharge, voltage sag)
- *   used by the backtest, with the heat episodes behind the events above. The pack
+ * - 31 days of the slim per-minute series (pack temperature, discharge, voltage sag)
+ *   used by the backtest (30 scored days after a 24 h warm-up; ), with the
+ *   abnormal episodes behind the events above and their ground-truth labels, plus normal
+ *   variation (see `planEpisodes`). The pack
  *   temperature comes from the simulator's own battery model (same physics as live), and
  *   about a third of the shifts include a public-hub charging session entered straight from
  *   driving and left by driving off (or parking for lunch), so the detector's driving and
@@ -21,7 +23,7 @@ import { DAY_MS, SERVICE_INTERVAL_DAYS, type VanProfile } from './profiles.js';
  */
 
 export const SHIFT_HOURS = { start: 8, end: 20 } as const; // local, end exclusive
-export const SLIM_DAYS = 30;
+export const SLIM_DAYS = 31;
 export const TYRE_ROTATION_KM = 10_000;
 export const REAL_EVENT_C = 46; // backtest "real heat event" threshold (data-api §7)
 
@@ -49,7 +51,14 @@ export interface FleetDailyRow {
 }
 export interface HealthRow { v: string; m: string; soh: number; cycles: number; seeded: true }
 export interface EventRow { v: string; type: 'battery_warm' | 'tyre_rotation' | 'service' | 'heat_event'; at: Date; data: Record<string, unknown>; seeded: true }
+/** Fleet air per minute for the seeded shift hours (module ⑩): the air the minutes were generated with. */
+export interface AirBucket { h: Date; a: number[]; expireAt: Date; seeded: true }
 export interface MinuteBucket { v: string; h: Date; n: number; slim: { t: number[]; kw: number[]; sag: number[] }; expireAt: Date; seeded: true }
+/**
+ * Ground truth for the backtest: an abnormal episode the generator made,
+ * from its start until its extra heat has faded below 0.2 °C. Normal variation has no label.
+ */
+export interface LabelRow { v: string; from: Date; to: Date; kind: AbnormalKind; extraC: number; peakC: number; source: 'seed'; expireAt: Date; seeded: true }
 export interface VanUpdate {
   code: string;
   odoKmAtSeed: number;
@@ -64,13 +73,58 @@ export interface History {
   health: HealthRow[];
   events: EventRow[];
   minutes: MinuteBucket[];
+  air: AirBucket[];
+  labels: LabelRow[];
   vanUpdates: VanUpdate[];
 }
 
-interface Episode {
+/** Abnormal (labelled) severities: severe and warm as before, mild new in module ⑩. */
+export type AbnormalKind = 'severe' | 'warm' | 'mild';
+export interface Episode {
   startMin: number; // minutes after shift start
   riseMin: number;
   extraC: number;
+  /** `normal`: normal variation, not a fault, never labelled. */
+  kind: AbnormalKind | 'normal';
+}
+
+/** Minutes after its start until an episode's extra heat is below 0.2 °C (rise, 5 min hold, τ 15 min decay). */
+export const episodeLengthMin = (e: Pick<Episode, 'riseMin' | 'extraC'>) => e.riseMin + 5 + Math.ceil(15 * Math.log(Math.max(e.extraC, 0.2) / 0.2));
+
+/**
+ * Seed assumptions for the episodes of one van-day ("episodes of varying
+ * severity, and normal variation that z 2.5 wrongly flags, so the sensitivity control is
+ * meaningful"). z is the excess over the van's normal ÷ its spread, which in this history is the
+ * 0.5 °C floor, so 1 °C ≈ z 2:
+ * - severe (a cooling fault; mostly a real event ≥ 46 °C): 0.6 % of van-days, 16–20 °C above normal;
+ * - warm (a clear early warning): 2.5 % of van-days, 6–9 °C (EV-07 has two, for its history);
+ * - mild (an early-stage problem, z about 2.5–4, so only the lower settings catch some):
+ *   MILD.rate of van-days, MILD.minC–MILD.maxC; labelled, but not on the van's record;
+ * - normal variation (a pack warming in the sun at a drop or a hot loading bay; not a fault, no
+ *   label): NORMAL.rate of van-days, NORMAL.baseC plus an exponential tail with mean
+ *   NORMAL.tailC, so it often reaches z 2.5, sometimes 3.0 and rarely 3.5.
+ * Severe and warm keep the rates and ranges they had before module ⑩.
+ * The episodes have their own random stream per van-day, so they never shift the other seeded values.
+ */
+export const MILD = { rate: 0.015, minC: 1.1, maxC: 1.9 } as const;
+export const NORMAL = { rate: 0.07, baseC: 1.0, tailC: 0.13 } as const;
+
+export function planEpisodes(code: string, day: string, forcedWarm: boolean): Episode[] {
+  const r = rng(`episodes:${code}:${day}`);
+  const out: Episode[] = [];
+  const severe = r.chance(0.006);
+  if (forcedWarm || severe || r.chance(0.025)) {
+    out.push({ startMin: r.int(60, 560), riseMin: r.int(20, 40), extraC: severe ? r.range(16, 20) : r.range(6, 9), kind: severe ? 'severe' : 'warm' });
+  } else if (r.chance(MILD.rate)) {
+    out.push({ startMin: r.int(60, 600), riseMin: r.int(15, 35), extraC: r.range(MILD.minC, MILD.maxC), kind: 'mild' });
+  }
+  if (r.chance(NORMAL.rate)) {
+    const startMin = r.int(30, 640);
+    // Kept clear of a labelled episode, so a label never covers normal variation.
+    const clear = out.every((e) => startMin > e.startMin + episodeLengthMin(e) + 30 || startMin + 60 < e.startMin);
+    if (clear) out.push({ startMin, riseMin: r.int(10, 25), extraC: NORMAL.baseC - NORMAL.tailC * Math.log(1 - r.next()), kind: 'normal' });
+  }
+  return out;
 }
 
 /** First day of the month 12 months before `today`'s month → 13 calendar months incl. the current one. */
@@ -122,13 +176,15 @@ export function planHubSession(r: Rng): HubSession | null {
  * approach to air + 4 °C + 1.1 °C per kW of driving or 0.55 per kW of charging, τ 8 min),
  * stepped once a minute with the minute's load; heat episodes are added on top.
  */
-export function shiftSeries(r: Rng, month: number, episodes: Episode[], hub: HubSession | null = null) {
+/** The seed's climate air (°C) for a month (0–11) at a local hour (assumption: monthly normals). */
+export function climateAirC(month: number, hourLocal: number): number {
   const [mx, mn] = CLIMATE[month]!;
+  return mn + (mx - mn) * Math.max(0, Math.sin((Math.PI * (hourLocal - 6)) / 16));
+}
+
+export function shiftSeries(r: Rng, month: number, episodes: Episode[], hub: HubSession | null = null) {
   const minutes = (SHIFT_HOURS.end - SHIFT_HOURS.start) * 60;
-  const air = (min: number) => {
-    const hour = SHIFT_HOURS.start + min / 60;
-    return mn + (mx - mn) * Math.max(0, Math.sin((Math.PI * (hour - 6)) / 16));
-  };
+  const air = (min: number) => climateAirC(month, SHIFT_HOURS.start + min / 60);
   const extra = (min: number) => {
     let e = 0;
     for (const ep of episodes) {
@@ -175,7 +231,18 @@ export function generateHistory(today: Date, profiles: VanProfile[]): History {
   const periodEnd = addDays(todayKey, -1);
   const slimStart = addDays(todayKey, -SLIM_DAYS);
   const todayMs = localMidnight(todayKey).getTime();
-  const out: History = { periodStart, periodEnd, vanDaily: [], fleetDaily: [], health: [], events: [], minutes: [], vanUpdates: [] };
+  const out: History = { periodStart, periodEnd, vanDaily: [], fleetDaily: [], health: [], events: [], minutes: [], air: [], labels: [], vanUpdates: [] };
+  for (let day = slimStart; day <= periodEnd; day = addDays(day, 1)) {
+    const month = Number(day.slice(5, 7)) - 1;
+    const midnight = localMidnight(day).getTime();
+    for (let h = SHIFT_HOURS.start; h < SHIFT_HOURS.end; h++) {
+      const hStart = new Date(midnight + h * 3_600_000);
+      out.air.push({
+        h: hStart, a: Array.from({ length: 60 }, (_, i) => Math.round(climateAirC(month, h + i / 60) * 10)),
+        expireAt: new Date(hStart.getTime() + SLIM_DAYS * DAY_MS), seeded: true,
+      });
+    }
+  }
 
   for (const p of profiles) {
     const r = rng(`history:${p.code}`);
@@ -201,11 +268,7 @@ export function generateHistory(today: Date, profiles: VanProfile[]): History {
       let maxTempC = r1(CLIMATE[month]![0] + r.range(7, 11));
 
       if (day >= slimStart) {
-        const episodes: Episode[] = [];
-        const severe = r.chance(0.006);
-        if (forcedWarm.has(day) || severe || r.chance(0.025)) {
-          episodes.push({ startMin: r.int(60, 560), riseMin: r.int(20, 40), extraC: severe ? r.range(16, 20) : r.range(6, 9) });
-        }
+        const episodes = planEpisodes(p.code, day, forcedWarm.has(day));
         // Its own random stream per van-day, so the minute series never shifts the other seeded values.
         const rm = rng(`minutes:${p.code}:${day}`);
         const series = shiftSeries(rm, month, episodes, planHubSession(rm));
@@ -219,10 +282,19 @@ export function generateHistory(today: Date, profiles: VanProfile[]): History {
           });
         }
         maxTempC = r1(Math.max(...series.t) / 10);
+        const shiftStart = midnight + SHIFT_HOURS.start * 3_600_000;
         for (const ep of episodes) {
+          if (ep.kind === 'normal') continue;
           const win = series.t.slice(ep.startMin, ep.startMin + ep.riseMin + 40);
           const peakC = r1(Math.max(...win) / 10);
-          const at = new Date(midnight + SHIFT_HOURS.start * 3_600_000 + (ep.startMin + ep.riseMin) * 60_000);
+          const from = new Date(shiftStart + ep.startMin * 60_000);
+          out.labels.push({
+            v: p.code, from, to: new Date(from.getTime() + episodeLengthMin(ep) * 60_000), kind: ep.kind, extraC: r1(ep.extraC), peakC,
+            source: 'seed', expireAt: new Date(from.getTime() + SLIM_DAYS * DAY_MS), seeded: true,
+          });
+          // A mild episode went unnoticed: it is in the labels, not on the van's record.
+          if (ep.kind === 'mild') continue;
+          const at = new Date(shiftStart + (ep.startMin + ep.riseMin) * 60_000);
           out.events.push({ v: p.code, type: peakC >= REAL_EVENT_C ? 'heat_event' : 'battery_warm', at, data: { peakC }, seeded: true });
         }
       }

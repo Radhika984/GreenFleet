@@ -548,12 +548,22 @@ describe('two loads: driving and charging heat the pack differently (fix D, )', 
 describe('hot days: guard and forecast target follow the ambient sensor', () => {
   const mod = (c: number) => Array.from({ length: 12 }, () => c);
 
-  it('guard = max(45, air + 12) and target = max(50, air + 17); fixed without a reading', () => {
-    expect(heatTarget(45, 20, 12)).toBe(45); // December afternoon
+  it('guard = max(45, air + 14) and target = max(50, air + 17); fixed without a reading', () => {
+    expect(heatTarget(45, 20, 14)).toBe(45); // December afternoon
     expect(heatTarget(50, 20, 17)).toBe(50);
-    expect(heatTarget(45, 38, 12)).toBe(50);
+    expect(heatTarget(45, 38, 14)).toBe(52);
     expect(heatTarget(50, 38, 17)).toBe(55);
-    expect(heatTarget(45, null, 12)).toBe(45);
+    expect(heatTarget(45, null, 14)).toBe(45);
+  });
+
+  it('on a 38 °C day the guard is 52 °C (air + 14, ): a fleet at 51.9 °C does not alarm, at 52 °C it does', async () => {
+    const s = setup();
+    for (let i = 0; i < 60; i++) s.feed({ tp: 51.9, mt: mod(51.9), amb: 38 }, {}, { tp: 51.9, mt: mod(51.9), amb: 38 });
+    expect(s.opened).toEqual([]);
+    for (let i = 0; i < DEBOUNCE_SAMPLES; i++) s.feed({ tp: 52, mt: mod(52), amb: 38 }, {}, { tp: 52, mt: mod(52), amb: 38 });
+    expect(s.mine().map((d) => d.kind)).toEqual(['pack_hot']);
+    expect(s.mine()[0]!.facts).toMatchObject({ trigger: 'guard', guardC: 52, ambientC: 38 });
+    await s.detector.stop();
   });
 
   it('a normal driving van on a 38 °C day does not alarm (it would have with the fixed 45 °C guard)', async () => {
@@ -586,7 +596,7 @@ describe('hot days: guard and forecast target follow the ambient sensor', () => 
       s.feed({ tp: c, mt: mod(c), amb: 38 }, {}, { tp: 47.5, mt: mod(47.5), amb: 38 });
     }
     expect(s.mine()).toHaveLength(1);
-    expect(s.mine()[0]!.facts).toMatchObject({ trigger: 'z', guardC: 50, limitC: 55, ambientC: 38 });
+    expect(s.mine()[0]!.facts).toMatchObject({ trigger: 'z', guardC: 52, limitC: 55, ambientC: 38 });
     expect(i).toBeLessThan(60);
     expect(s.opened).toHaveLength(1); // only the faulty van
     await s.detector.stop();
@@ -833,6 +843,20 @@ describe('threshold rules at their boundaries (EXT-ANM-03)', () => {
     });
   });
 
+  it('a disabled Battery overheating rule never fires: not by z, the forecast or the guard (EXT-SET-01)', async () => {
+    const s = setup();
+    s.rules.set({ ...s.rules.get('battery_heat'), enabled: false });
+    // z far above 3, a steep rise (forecast) and a pack at the guard, for 3 minutes.
+    for (let i = 0; i < 180; i++) s.feed({ tp: 40 + i * 0.05, mt: Array.from({ length: 12 }, () => 40 + i * 0.05) });
+    expect(s.mine().filter((d) => d.kind === 'battery_heat' || d.kind === 'pack_hot')).toEqual([]);
+    expect(s.detector.state(V)!.z.packExcess).toBeGreaterThan(3);
+    // Switched back on (Save reloads the store): the next readings alarm.
+    s.rules.set({ ...s.rules.get('battery_heat'), enabled: true });
+    for (let i = 0; i < DEBOUNCE_SAMPLES; i++) s.feed({ tp: 49, mt: Array.from({ length: 12 }, () => 49) });
+    expect(s.mine().map((d) => d.kind)).toEqual(['battery_heat']);
+    await s.detector.stop();
+  });
+
   it('reads thresholds from the saved Alert rules', async () => {
     const org = await Org.collection.insertOne({ name: 'Test org' });
     expect(await ensureDefaultRules(org.insertedId)).toBe(4);
@@ -915,13 +939,16 @@ describe('baseline persistence (EXT-ANM-04)', () => {
     const b = new Baselines(createMemoryLogger(), fixedClock(new Date(T0)));
     expect(await b.load()).toEqual({ loaded: 0, bootstrapped: 6 * 59 });
     const st = b.raw(V, 'drive')!;
-    expect(st.packExcess.n).toBe(59);
+    // Each van's first minute in the history starts from parked loads (module ⑩): after one
+    // minute at 6 kW its 8-minute average is 0.7 kW, so that minute is idle; driving from the 2nd.
+    expect(st.packExcess.n).toBe(58);
+    expect(b.raw(V, 'idle')!.packExcess.n).toBe(1);
     expect(st.packExcess.mean).toBeCloseTo(1, 9); // the 12 °C warming through the hour is gone
     expect(b.raw('EV-01', 'drive')!.packExcess.mean).toBeCloseTo(0, 9);
     expect(st.discharge.n).toBe(0); // seeded minutes carry no speed
     expect(st.sagPerKw.mean).toBeCloseTo(0.85, 6);
-    expect(b.raw(FLEET, 'drive')!.packExcess.n).toBe(6 * 59);
-    expect(await Baseline.countDocuments()).toBe(7);
+    expect(b.raw(FLEET, 'drive')!.packExcess.n).toBe(6 * 58);
+    expect(await Baseline.countDocuments()).toBe(14);
     // The next start loads, it does not bootstrap again.
     expect((await new Baselines(createMemoryLogger(), fixedClock(new Date(T0))).load()).bootstrapped).toBe(0);
   });

@@ -2,7 +2,7 @@ import type { Clock } from '../../core/clock.js';
 import type { Logger } from '../../core/log.js';
 import { TelemetryMin, VanEvent } from '../telemetry/model.js';
 import { Baseline } from './model.js';
-import { BETA_MAX, BETA_MAX_SE, BETA_MIN, BETA_MIN_N, EwStat, LOAD_PARTS, LoadFit, METRICS, MIN_BASELINE_N, MODES, betaUsable, dischargeOf, ewKwStep, fleetMedian, loadParts, modeOf, sagPerKwOf, thermalModeOf, type Load, type LoadPart, type Metric, type Mode, type PartFit } from './stats.js';
+import { BETA_MAX, BETA_MAX_SE, BETA_MIN, BETA_MIN_N, EwStat, LOAD_PARTS, LoadFit, ModeGroupSettle, METRICS, MIN_BASELINE_N, MODES, betaUsable, dischargeOf, ewKwStep, fleetMedian, loadParts, modeOf, sagPerKwOf, thermalModeOf, type Load, type LoadPart, type Metric, type Mode, type PartFit } from './stats.js';
 
 export const FLEET = '*';
 
@@ -310,7 +310,7 @@ export class Baselines {
    */
   private async bootstrap(): Promise<number> {
     const events = await VanEvent.find({ type: { $in: ['heat_event', 'battery_warm', 'bms_derate'] } }, { v: 1, type: 1, at: 1, data: 1 }).lean();
-    const cursor = TelemetryMin.find({}, { v: 1, h: 1, slim: 1, 'full.spd': 1 }).sort({ h: 1, v: 1 }).lean().cursor();
+    const cursor = TelemetryMin.find({}, { v: 1, h: 1, slim: 1, 'full.spd': 1, seeded: 1 }).sort({ h: 1, v: 1 }).lean().cursor();
     return this.replay(cursor as AsyncIterable<HistoryBucket>, events as HistoryEvent[]);
   }
 
@@ -333,9 +333,14 @@ export class Baselines {
     const isExcluded = (v: string, t: number) => (excluded.get(v) ?? []).some(([a, b]) => t >= a && t < b);
     const ewD = new Map<string, number>(); // per van: driving kW over the thermal time constant
     const ewC = new Map<string, number>(); // per van: charging kW over the same constant
-    let group: { v: string; h: Date; slim: { t: (number | null)[]; kw: (number | null)[]; sag: (number | null)[] }; spd?: (number | null)[] }[] = [];
+    const lastAt = new Map<string, number>(); // per van: start of its previous minute
+    const settle = new ModeGroupSettle(); // join hysteresis, as live (stats.ts MODE_GROUP_SETTLE_MS)
+    let group: { v: string; h: Date; slim: { t: (number | null)[]; kw: (number | null)[]; sag: (number | null)[] }; spd?: (number | null)[]; seeded?: boolean }[] = [];
     const flush = () => {
       if (hour === null) return;
+      // An hour with both live and seeded minutes (the seed re-run after live data existed, or a
+      // dev database) mixes two different worlds in one fleet median: only the live ones are used.
+      if (group.some((g) => g.seeded === true) && group.some((g) => g.seeded !== true)) group = group.filter((g) => g.seeded !== true);
       for (let i = 0; i < 60; i++) {
         const rows: { v: string; tp: number; kw: number; sag: number | null; spd: number | null; mode: Mode; ld: number; lc: number }[] = [];
         for (const b of group) {
@@ -348,20 +353,40 @@ export class Baselines {
           // The minute's mean kW stands in for its driving and charging parts: within a minute
           // a van drives, charges or idles, so the sign rarely changes.
           const parts = loadParts(kw / 10);
-          const ed = ewKwStep(ewD.get(b.v) ?? null, parts.d, 60);
-          const ec = ewKwStep(ewC.get(b.v) ?? null, parts.c, 60);
+          // A gap in a van's minutes (overnight between seeded shifts, a restart) means it stood
+          // parked: its 8-minute loads decay over the gap first (module ⑩, 14 Dec 2026). Without
+          // this the first minute of every shift kept last evening's loads, and the backtest found
+          // every van "hot" at 08:00.
+          const start0 = b.h.getTime() + i * 60_000;
+          const prevAt = lastAt.get(b.v);
+          lastAt.set(b.v, start0);
+          const gapS = prevAt === undefined ? 0 : (start0 - prevAt) / 1000 - 60;
+          // A van's first minute in the history starts from parked (0 kW), as the seeded shifts do
+          // and as its pack (at air temperature) shows. Starting from the minute's own kW made
+          // every van that set off at once look "fully loaded" in its first minute, so the slower
+          // ones read cooler than their load and the next ones hot (module ⑩, 15 Dec 2026: 11
+          // vans "hot" at 08:00 on the first Monday of the backtest).
+          let d0 = ewD.get(b.v) ?? 0;
+          let c0 = ewC.get(b.v) ?? 0;
+          if (gapS > 0) {
+            d0 = ewKwStep(d0, 0, gapS);
+            c0 = ewKwStep(c0, 0, gapS);
+          }
+          const ed = ewKwStep(d0, parts.d, 60);
+          const ec = ewKwStep(c0, parts.c, 60);
           ewD.set(b.v, ed);
           ewC.set(b.v, ec);
           rows.push({ v: b.v, tp: t / 10, kw: kw / 10, sag: sag === null || sag === undefined ? null : sag / 10, spd, mode: thermalModeOf(ed - ec, ed + ec), ld: ed, lc: ec });
         }
         const start = hour + i * 60_000;
+        const ready = settle.update(rows.map((r) => r.mode), start);
         for (const r of rows) {
           const excludedNow = isExcluded(r.v, start);
           if (excludedNow && !observe) {
             skipped++;
             continue;
           }
-          const med = fleetMedian(rows, r.mode)!;
+          const med = fleetMedian(rows, r.mode, ready[r.mode])!;
           const loadDiff = med.medianLoad === null ? null : { d: r.ld - med.medianLoad.d, c: r.lc - med.medianLoad.c };
           observe?.({ v: r.v, start, tp: r.tp, kw: r.kw, tMode: r.mode, medianC: med.medianC, medianScope: med.scope, medianN: med.n, loadDiff, excluded: excludedNow });
           if (excludedNow) {
@@ -381,7 +406,7 @@ export class Baselines {
         flush();
         hour = h;
       }
-      group.push({ v: b.v, h: b.h, slim: b.slim as never, spd: (b.full as { spd?: (number | null)[] } | undefined)?.spd });
+      group.push({ v: b.v, h: b.h, slim: b.slim as never, spd: (b.full as { spd?: (number | null)[] } | undefined)?.spd, seeded: b.seeded === true });
     }
     flush();
     const fleetDrive = this.beta(FLEET, 'drive');
@@ -451,6 +476,7 @@ export interface HistoryBucket {
   h: Date;
   slim?: { t: (number | null)[]; kw: (number | null)[]; sag: (number | null)[] } | null;
   full?: { spd?: (number | null)[] } | null;
+  seeded?: boolean;
 }
 export interface HistoryEvent {
   v: string;
