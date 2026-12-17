@@ -59,6 +59,8 @@ export interface DemoServiceDeps {
   knownVan: (code: string) => boolean;
   /** The van is driving now (fresh telemetry, moving, not plugged, queued or idle). */
   isDriving: (code: string) => boolean;
+  /** The daily reset restores the settings a demo session may change and removes the vans it added. */
+  restore?: () => Promise<{ restored: string[]; vansRemoved: string[] }>;
   /** Test hooks. */
   timing?: { autoDelayMs?: number; pollMs?: number; resetCheckMs?: number; resetRetryMs?: readonly number[] };
   sleep?: (ms: number) => Promise<void>;
@@ -241,12 +243,14 @@ export class DemoService {
    * ends with them), active demo faults cleared, paced vans back to normal time, any injection in
    * flight dropped. One audit entry per run, also when there was nothing to reset.
    */
-  async reset(): Promise<{ incidents: string[]; faults: string[]; paced: string[] }> {
+  async reset(): Promise<{ incidents: string[]; faults: string[]; paced: string[]; restored: string[]; vansRemoved: string[] }> {
     const at = this.d.clock.now();
     const day = localParts(at, await this.timeZone()).day;
     this.generation++;
     const incidents = await this.d.closeInjected(RESET_REASON);
     const { faults, paced } = await this.d.faults.resetAll();
+    // The settings a demo session may change, and the vans it added.
+    const { restored, vansRemoved } = (await this.d.restore?.()) ?? { restored: [], vansRemoved: [] };
     await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { pending: null, lastResetDay: day } });
     await Audit.create({
       orgId: this.d.orgId,
@@ -254,10 +258,10 @@ export class DemoService {
       action: 'demo.reset',
       target: { type: 'demo', id: null },
       before: null,
-      after: { day, incidents, faults, paced },
+      after: { day, incidents, faults, paced, restored, vansRemoved },
       at,
     });
-    this.d.log.info('demo reset', { day, incidents, faults, paced });
-    return { incidents, faults, paced };
+    this.d.log.info('demo reset', { day, incidents, faults, paced, restored, vansRemoved });
+    return { incidents, faults, paced, restored, vansRemoved };
   }
 }

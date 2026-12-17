@@ -33,6 +33,9 @@ const rule = z.strictObject({
   action: z.enum(['auto', 'approve', 'alert']).optional(),
   audience: z.enum(['dispatcher', 'all_dispatchers']).optional(),
   params,
+}).refine((r) => r.key !== 'telemetry_delay' || r.params.min === undefined || r.params.min <= 60, {
+  // requirements §4: telemetry delay 1–60 min (idle, which shares the field, allows 1–120).
+  message: 'Use 1 to 60 minutes.', path: ['params', 'min'],
 });
 export const rulesBody = z.strictObject({ rules: z.array(rule).min(1).max(4) });
 export const backtestBody = z.strictObject({ z: zValue, limitC: z.number().min(40).max(60), windowMin: z.number().int().min(5).max(60) });

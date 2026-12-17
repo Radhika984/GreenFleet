@@ -26,7 +26,12 @@ export function normalisePlate(raw: string): string | null {
 export interface VanActor {
   id: string;
   requestId: string | null;
+  /** A demo session: capped at DEMO_MAX_VANS, and its vans go at the daily reset. */
+  demo?: boolean;
 }
+
+/** The most vans the shared hosted demo may grow to through demo sessions. */
+export const DEMO_MAX_VANS = 40;
 
 export class VanService {
   constructor(
@@ -60,6 +65,9 @@ export class VanService {
   async add(input: { plate: string; model: 'Tata Ace EV'; driverId: string | null }, by: VanActor) {
     const plate = normalisePlate(input.plate);
     if (!plate) throw new AppError(400, 'VALIDATION', 'Use a plate like UP16 EV 4821.', { plate: 'Use a plate like UP16 EV 4821.' });
+    if (by.demo && (await Van.countDocuments({ orgId: this.d.orgId })) >= DEMO_MAX_VANS) {
+      throw new AppError(403, 'DEMO_LOCKED', `The demo fleet is full (${DEMO_MAX_VANS} vans). Vans added in the demo are removed every night at 03:00.`);
+    }
     if (await Van.exists({ plate })) throw new AppError(409, 'PLATE_TAKEN', 'That plate is already in the fleet.', { plate: 'That plate is already in the fleet.' });
 
     let driver: { _id: Types.ObjectId; name: string } | null = null;
@@ -76,7 +84,7 @@ export class VanService {
     try {
       van = await Van.create({
         orgId: this.d.orgId, code, plate, model: input.model, capacityKwh: factors.batteryCapacity.value,
-        driverId: driver?._id ?? null, inServiceSince: now, odoKmAtSeed: 0, seeded: false,
+        driverId: driver?._id ?? null, inServiceSince: now, odoKmAtSeed: 0, seeded: false, demoAdded: !!by.demo,
       });
     } catch (err) {
       if ((err as { code?: number }).code === 11000) throw new AppError(409, 'PLATE_TAKEN', 'That plate is already in the fleet.', { plate: 'That plate is already in the fleet.' });

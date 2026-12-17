@@ -70,9 +70,15 @@ export class MessageService {
     if (r.matchedCount !== 1 && !(await Message.exists(mine))) throw new AppError(404, 'NOT_FOUND', 'Message not found.');
   }
 
-  /** The latest unread messages for a van's Driver app (Now tab shows 3). */
+  /**
+   * The latest unread messages for a van's Driver app (Now tab shows 3): only those sent to the
+   * van's current driver, so a replacement driver never sees (and cannot dismiss) messages sent
+   * to the previous one (independent review before Phase 8).
+   */
   async unreadFor(vanCode: string, limit = 3) {
-    const docs = await Message.find({ vanId: vanCode, readAt: null }).sort({ sentAt: -1 }).limit(limit).lean();
+    const van = await Van.findOne({ orgId: this.d.orgId, code: vanCode }, { driverId: 1 }).lean();
+    if (!van?.driverId) return [];
+    const docs = await Message.find({ vanId: vanCode, toUserId: van.driverId, readAt: null }).sort({ sentAt: -1 }).limit(limit).lean();
     return docs.map((m) => ({ id: m._id.toString(), from: m.fromName, text: m.text, sentAt: m.sentAt.toISOString() }));
   }
 }

@@ -204,6 +204,11 @@ describe('alert rules API (EXT-SET-01, 03, 04, 05, 06)', () => {
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'low_charge', enabled: true, params: { pct: 60 } }] }).expect(400);
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'idle', enabled: true, params: {} }, { key: 'idle', enabled: false, params: {} }] }).expect(400);
     await request(app).put('/api/rules').set('Cookie', cookie('driver')).send({ rules: [{ key: 'idle', enabled: true, params: {} }] }).expect(403);
+    // requirements §4: telemetry delay 1–60 min, idle 1–120 min (one shared field).
+    const late = await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'telemetry_delay', enabled: true, params: { min: 61 } }] }).expect(400);
+    expect(JSON.stringify(late.body)).toContain('Use 1 to 60 minutes.');
+    await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'telemetry_delay', enabled: true, params: { min: 60 } }] }).expect(200);
+    await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'idle', enabled: true, params: { min: 120 } }] }).expect(200);
     // The fixed action itself is accepted.
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'low_charge', enabled: true, action: 'approve', params: { pct: 20 } }] }).expect(200);
     expect(store.get('low_charge').params.pct).toBe(20);

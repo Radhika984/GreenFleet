@@ -20,6 +20,7 @@ import { Route } from '../src/modules/ops/model.js';
 import { AlertRule, DEFAULT_RULES } from '../src/modules/rules/model.js';
 import { HealthMonthly, TelemetryMin, VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
+import { DEMO_MAX_VANS } from '../src/modules/vans/service.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
 import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
@@ -452,6 +453,20 @@ describe('map and chargers (EXT-MAP-01…04, EXT-OCM-02)', () => {
 });
 
 describe('Driver app (EXT-DRV-01…07)', () => {
+  it('messages: only those sent to the van\'s current driver (a replacement driver never sees the previous one\'s)', async () => {
+    await request(app).post('/api/messages').set('Cookie', D()).send({ vanCode: 'EV-07', text: 'For Arjun only.' }).expect(200);
+    const view = async () => (await request(app).get('/api/driver/state?van=EV-07').set('Cookie', D()).expect(200)).body.messages as { text: string }[];
+    expect((await view()).map((m) => m.text)).toContain('For Arjun only.');
+    const ev07 = (await Van.findOne({ code: 'EV-07' }).lean())!;
+    await Van.updateOne({ _id: ev07._id }, { $set: { driverId: new Types.ObjectId() } });
+    try {
+      expect((await view()).map((m) => m.text)).not.toContain('For Arjun only.');
+    } finally {
+      await Van.updateOne({ _id: ev07._id }, { $set: { driverId: ev07.driverId } });
+    }
+    expect((await view()).map((m) => m.text)).toContain('For Arjun only.');
+  }, 30_000);
+
   it('state: the van, tiles, the dispatch number, unread messages, and the route to the next drop', async () => {
     await request(app).post('/api/messages').set('Cookie', D()).send({ vanCode: 'EV-07', text: 'Please call the depot.' }).expect(200);
     expect(await until(async () => !!(await Route.findOne({ v: 'EV-07', active: true, purpose: 'drops' }).lean()), 30_000)).toBe(true);
@@ -545,5 +560,58 @@ describe('PATCH /org moves the depot (Q9): snapped to a road, bays move with it,
       return !!l && Math.hypot(l.x - xy.x, l.y - xy.y) < 50;
     }, 20_000)).toBe(true);
     expect(rt.ingest.atDepot(rt.ingest.vans.get('EV-09')!)).toBe(true);
+  }, 40_000);
+
+  it('a reroute to a depot bay keeps its route id with a path to the new depot; a pending depot stop gets the new depot node', async () => {
+    const oldNode = (await Org.findById(world.orgId).lean())!.depot!.nodeId!;
+    type Opt = Parameters<Runtime['ops']['reroute']>[1];
+    const depotOpt = (code: string, afterDrop: Opt['afterDrop']): Opt => {
+      const l = rt.ingest.vans.get(code)!;
+      const p = rt.graph.shortestPath(rt.graph.nearest(l.x, l.y)!.osmId, oldNode)!;
+      return { kind: 'depot', chargerId: null, name: 'Depot', powerKw: 7.4, path: { points: p.points, speeds: p.speeds, lengthM: p.lengthM, durationS: p.durationS }, nodeId: oldNode, afterDrop };
+    };
+    expect(await until(() => !!rt.ingest.vans.get('EV-16') && !!rt.ingest.vans.get('EV-03'), 20_000)).toBe(true);
+    const { routeId } = await rt.ops.reroute('EV-16', depotOpt('EV-16', null), 'test');
+    await rt.ops.reroute('EV-03', depotOpt('EV-03', { n: 999, nodeId: oldNode }), 'test');
+    expect(rt.ops.pendingStop('EV-03')).toMatchObject({ afterDrop: 999 });
+
+    const target = gid(6, 6);
+    const ll = unproject(rt.graph.xyOf(target).x, rt.graph.xyOf(target).y);
+    await request(app).patch('/api/org').set('Cookie', D()).send({ depot: { lat: ll.lat, lon: ll.lon } }).expect(200);
+    const nxy = rt.graph.xyOf(target);
+    // EV-16: the same route id (the incident and the driver app follow it), now ending at the new depot.
+    const route = (await Route.findOne({ v: 'EV-16', active: true }).lean())!;
+    expect(route.routeId).toBe(routeId);
+    expect(route.purpose).toBe('reroute');
+    const end = route.geom!.at(-1)! as unknown as [number, number];
+    expect(Math.hypot(end[0]! - nxy.x, end[1]! - nxy.y)).toBeLessThan(1);
+    // EV-03: still waits for its drop, then goes to the new depot.
+    const pending = (rt.ops as unknown as { vans: Map<string, { pending: { opt: { nodeId: number } } | null }> }).vans.get('EV-03')!.pending!;
+    expect(pending.opt.nodeId).toBe(target);
+    expect(rt.ops.pendingStop('EV-03')).toMatchObject({ afterDrop: 999 });
+  }, 40_000);
+
+  it('a demo session may not change the organization; the vans it adds are marked and capped at 40', async () => {
+    const demoD = `${SESSION_COOKIE}=${jwt.sign({ sub: dispatcherId, role: 'dispatcher', jti: new Types.ObjectId().toString(), demo: true }, SECRET, { algorithm: 'HS256', expiresIn: '1h' })}`;
+    const before = (await Org.findById(world.orgId).lean())!;
+    const r = await request(app).patch('/api/org').set('Cookie', demoD).send({ name: 'Taken over' }).expect(403);
+    expect(r.body.error.code).toBe('DEMO_LOCKED');
+    expect((await Org.findById(world.orgId).lean())!.name).toBe(before.name);
+    await request(app).get('/api/org').set('Cookie', demoD).expect(200); // reading is fine
+    const added = await request(app).post('/api/vans').set('Cookie', demoD).send({ plate: 'UP16 EV 7001', model: 'Tata Ace EV', driverId: null }).expect(201);
+    expect((await Van.findOne({ code: added.body.van.code }).lean())!.demoAdded).toBe(true);
+    const n = await Van.countDocuments({ orgId: world.orgId });
+    await Van.insertMany(Array.from({ length: DEMO_MAX_VANS - n }, (_, i) => ({
+      orgId: world.orgId, code: `EV-${800 + i}`, plate: `UP16 EV ${8000 + i}`, model: 'Tata Ace EV', capacityKwh: 21.3, driverId: null, inServiceSince: new Date(), odoKmAtSeed: 0,
+    })));
+    try {
+      const full = await request(app).post('/api/vans').set('Cookie', demoD).send({ plate: 'UP16 EV 7002', model: 'Tata Ace EV', driverId: null }).expect(403);
+      expect(full.body.error).toEqual({ code: 'DEMO_LOCKED', message: `The demo fleet is full (${DEMO_MAX_VANS} vans). Vans added in the demo are removed every night at 03:00.` });
+      // A normal dispatcher is not capped, and their van is not marked.
+      const own = await request(app).post('/api/vans').set('Cookie', D()).send({ plate: 'UP16 EV 7003', model: 'Tata Ace EV', driverId: null }).expect(201);
+      expect((await Van.findOne({ code: own.body.van.code }).lean())!.demoAdded).toBe(false);
+    } finally {
+      await Van.deleteMany({ code: /^EV-8\d\d$/ });
+    }
   }, 40_000);
 });

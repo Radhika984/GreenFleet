@@ -29,7 +29,8 @@ export interface RulesServiceEnv {
   STORAGE_LIMIT_MB: number;
 }
 
-type Actor = { id: string; name: string; requestId?: string | null };
+/** A user, or the system (id null: the daily demo reset). */
+type Actor = { id: string | null; name: string; requestId?: string | null };
 
 /** Fixed actions of the rules without an action select (Q7): only Battery overheating is editable. */
 export const FIXED_ACTION: Record<Exclude<RuleKey, 'battery_heat'>, RuleDef['action']> = { low_charge: 'approve', idle: 'alert', telemetry_delay: 'alert' };
@@ -113,7 +114,7 @@ export class RulesService {
     const changed = next.filter((r) => JSON.stringify(r) !== JSON.stringify(before.find((b) => b.key === r.key)));
     if (changed.length > 0) {
       await recordAudit({
-        orgId: this.d.orgId, actor: { type: 'user', id: actor.id }, action: 'rules.update', target: { type: 'org', id: String(this.d.orgId) },
+        orgId: this.d.orgId, actor: actor.id ? { type: 'user', id: actor.id } : { type: 'system', id: null }, action: 'rules.update', target: { type: 'org', id: String(this.d.orgId) },
         before: Object.fromEntries(changed.map((r) => [r.key, before.find((b) => b.key === r.key)])), after: Object.fromEntries(changed.map((r) => [r.key, r])),
         requestId: actor.requestId ?? null,
       }, this.d.clock);

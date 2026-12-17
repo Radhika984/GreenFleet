@@ -17,6 +17,11 @@ export interface SessionUser {
   role: 'dispatcher' | 'driver';
   vanId: string | null;
   jti: string | null;
+  /**
+   * A "Try the demo" session, or a sign-in to one of the demo accounts: on the
+   * shared hosted demo it may not change the team or the organization, and its added vans are capped.
+   */
+  demo: boolean;
 }
 
 const claimsSchema = z.object({
@@ -24,6 +29,7 @@ const claimsSchema = z.object({
   role: z.enum(['dispatcher', 'driver']),
   vanId: z.string().regex(VAN_CODE).nullish(),
   jti: z.string().optional(),
+  demo: z.literal(true).optional(),
 });
 
 export interface AuthOptions {
@@ -36,7 +42,7 @@ export function readSession(token: string | undefined, secret: string): SessionU
   try {
     const parsed = claimsSchema.safeParse(jwt.verify(token, secret, { algorithms: ['HS256'] }));
     if (!parsed.success) return null;
-    return { userId: parsed.data.sub, role: parsed.data.role, vanId: parsed.data.vanId ?? null, jti: parsed.data.jti ?? null };
+    return { userId: parsed.data.sub, role: parsed.data.role, vanId: parsed.data.vanId ?? null, jti: parsed.data.jti ?? null, demo: parsed.data.demo === true };
   } catch {
     return null;
   }
@@ -56,6 +62,15 @@ export function requireRole(o: AuthOptions, ...roles: SessionUser['role'][]) {
       next();
     })().catch(next);
   };
+}
+
+/** After requireRole: a demo session may not do this (the hosted demo is shared by every visitor). */
+export function refuseDemo(req: Request, res: Response, next: NextFunction): void {
+  void req;
+  if ((res.locals.user as SessionUser | undefined)?.demo) {
+    return next(new AppError(403, 'DEMO_LOCKED', "The demo account can't change this. Sign in with your own account to do it."));
+  }
+  next();
 }
 
 export function userOf(res: Response): SessionUser {

@@ -71,9 +71,38 @@ interface DayResult {
   trips: number;
   sessions: number;
   errors: number;
+  /** The depot-move scenario only. */
+  move: MoveResult | null;
   /** Debug only (OPS_DAY_DEBUG): each van's state at a few moments, and time spent. */
   snaps: Record<string, string[]>;
   timing: Record<string, number>;
+}
+
+interface MoveResult {
+  at: string;
+  oldXy: { x: number; y: number };
+  newXy: { x: number; y: number };
+  /** Each group at the moment of the move. */
+  chargingAtBays: string[];
+  parkedAtDepot: string[];
+  toDepot: string[];
+  onTrips: string[];
+  /** What operations returned (re-placed at the new depot). */
+  moved: string[];
+  /** Right after the move (settled): each re-placed van's distance from the new depot, m, and whether it still holds a simulator bay. */
+  afterMove: Record<string, { distNewM: number; plugged: boolean }>;
+  /** Commands sent to the vans on trips at the move ('init' would mean they were re-placed). */
+  tripCmds: string[];
+  /** The vans driving to the depot at the move: route commands they got at the move (same route id?). */
+  redirects: Record<string, { sameRouteId: boolean; endM: number }>;
+  /** Where each van driving to the depot at the move ended its route, m from the new depot. */
+  arrivals: Record<string, number>;
+  /** Every plug-in at a bay after the move: the van's distance from the new depot, m. */
+  bayPlugDistM: number[];
+  /** Vans standing still within 150 m of the old depot, off a trip, 30 min or more after the move. */
+  strandedAtOld: string[];
+  tripsAfter: number;
+  sessionsAfter: number;
 }
 
 const errorLines: unknown[] = [];
@@ -99,7 +128,15 @@ afterAll(async () => {
   await db?.stop();
 });
 
-async function runDay(smart: boolean): Promise<DayResult> {
+/** The depot-move scenario: moved to `to` (a road node) once vans are on the road, charging at bays and driving to the depot. */
+interface MoveOpts {
+  to: number;
+  /** The earliest moment for the move, and the end of the run. */
+  after: number;
+  end: number;
+}
+
+async function runDay(smart: boolean, moveOpts: MoveOpts | null = null): Promise<DayResult> {
   await Promise.all([Org.deleteMany({}), Bay.deleteMany({}), Van.deleteMany({}), VanState.deleteMany({}), ChargingSession.deleteMany({}), DayPlan.deleteMany({}), Route.deleteMany({})]);
   const depotNode = (await RoadNode.findById(gid(0, 0)).lean())!;
   const org = await Org.create({
@@ -117,7 +154,7 @@ async function runDay(smart: boolean): Promise<DayResult> {
   // From noon on the first day: its afternoon and night build each mode's own overnight state.
   const start = localMidnight(DAY1).getTime() + 12 * HOUR;
   const midnight = localMidnight(DAY).getTime();
-  const end = midnight + 24 * HOUR;
+  const end = moveOpts?.end ?? midnight + 24 * HOUR;
   const clock = fixedClock(new Date(start));
   const log = createMemoryLogger();
   const bus = new Bus((event, err) => log.error('bus listener failed', { event, err }));
@@ -138,7 +175,9 @@ async function runDay(smart: boolean): Promise<DayResult> {
   const emitFor = (code: string) => (type: VanEventMsg['type'], data: Record<string, string | number | boolean | null> = {}) => {
     events.push({ v: 1, id: code, t: clock.now().getTime(), type, data });
   };
+  const cmdLog: { t: number; code: string; type: Cmd['type']; routeId: string | null }[] = [];
   const handle = (code: string, cmd: Cmd): void => {
+    cmdLog.push({ t: clock.now().getTime(), code, type: cmd.type, routeId: cmd.type === 'route' ? cmd.data.routeId : null });
     const emit = emitFor(code);
     if (cmd.type === 'init' || cmd.type === 'add_van') {
       sim.get(code)?.park(emit, chargers);
@@ -195,7 +234,57 @@ async function runDay(smart: boolean): Promise<DayResult> {
     }
   };
 
-  const result: DayResult = { kw: [], baysMax: 0, overCap: [], atShiftStart: new Map(), minSoc: 100, trips: 0, sessions: 0, errors: 0, snaps: {}, timing: {} };
+  const result: DayResult = { kw: [], baysMax: 0, overCap: [], atShiftStart: new Map(), minSoc: 100, trips: 0, sessions: 0, errors: 0, move: null, snaps: {}, timing: {} };
+  const oldXy = graph.xyOf(depotNode._id);
+  const distTo = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.round(Math.hypot(p.x - q.x, p.y - q.y));
+  let move: MoveResult | null = null;
+  let movedAt = Infinity;
+  const stillSince = new Map<string, number>();
+  const routeOf = new Map<string, string | null>();
+  /** As in runtime.ts (the PATCH /org path is tested in fleet-api.test.ts): the org, the ingest, the charging service, operations, a re-plan. */
+  const moveDepot = async (t: number) => {
+    const to = moveOpts!.to;
+    const newXy = graph.xyOf(to);
+    const phases = ops.phases();
+    const groups = { chargingAtBays: [] as string[], parkedAtDepot: [] as string[], toDepot: [] as string[], onTrips: [] as string[] };
+    for (const v of sim.values()) {
+      const ph = phases[v.code];
+      if (v.pluggedAt?.where === 'bay') groups.chargingAtBays.push(v.code);
+      else if (ph === 'to_depot') groups.toDepot.push(v.code);
+      else if (ph === 'trip') groups.onTrips.push(v.code);
+      else if (v.state === 'idle' && distTo(v, oldXy) <= 150) groups.parkedAtDepot.push(v.code);
+    }
+    for (const c of groups.toDepot) routeOf.set(c, (ops as unknown as { vans: Map<string, { routeId: string | null }> }).vans.get(c)!.routeId);
+    const before = cmdLog.length;
+    const nd = (await RoadNode.findById(to).lean())!;
+    await Org.updateOne({ _id: org._id }, { $set: { depot: { name: 'Depot', lat: nd.lat, lon: nd.lon, nodeId: to } } });
+    ingest.setDepot(newXy);
+    svc.setDepot(newXy);
+    const moved = await ops.relocateDepot(to);
+    replanWanted = true;
+    await settle();
+    const after = cmdLog.slice(before);
+    move = {
+      at: hhmm(t), oldXy, newXy, ...groups, moved,
+      afterMove: Object.fromEntries(moved.map((c) => [c, { distNewM: distTo(sim.get(c)!, newXy), plugged: chargers.bays.some((b) => b.plugged === c) }])),
+      tripCmds: after.filter((c) => groups.onTrips.includes(c.code)).map((c) => `${c.code} ${c.type}`),
+      redirects: Object.fromEntries(groups.toDepot.map((c) => {
+        const r = after.find((x) => x.code === c && x.type === 'route');
+        return [c, { sameRouteId: !!r && r.routeId === routeOf.get(c), endM: -1 }];
+      })),
+      arrivals: {}, bayPlugDistM: [], strandedAtOld: [], tripsAfter: 0, sessionsAfter: 0,
+    };
+    movedAt = t;
+  };
+  if (moveOpts) {
+    bus.on('vanEvent', (e) => {
+      if (!move || clock.now().getTime() < movedAt) return;
+      const v = sim.get(e.id);
+      if (!v) return;
+      if (e.type === 'plugged' && e.data.where === 'bay') move.bayPlugDistM.push(distTo(v, move.newXy));
+      if (e.type === 'plan_complete' && move.toDepot.includes(e.id) && !(e.id in move.arrivals)) move.arrivals[e.id] = distTo(v, move.newXy);
+    });
+  }
   if (process.env.OPS_DAY_DEBUG) {
     // Debug only: every claim and bay request in the last hour before the measured day's shift.
     const trace = (result.snaps['trace'] = [] as string[]);
@@ -271,6 +360,22 @@ async function runDay(smart: boolean): Promise<DayResult> {
       replanWanted = false;
       await timed('replan', () => svc.replan('event'));
     }
+    if (moveOpts && !move && t >= moveOpts.after) {
+      const phases = Object.values(ops.phases());
+      const atBays = chargers.bays.filter((b) => b.plugged !== null).length;
+      if (atBays >= 2 && phases.filter((p) => p === 'to_depot').length >= 2 && phases.filter((p) => p === 'trip').length >= 10) await moveDepot(t);
+    }
+    const mv = move as MoveResult | null; // set inside moveDepot
+    if (mv && t >= movedAt + 30 * MIN) {
+      const phases = ops.phases();
+      for (const v of sim.values()) {
+        const still = v.state === 'idle' || v.state === 'charging' || v.state === 'queued';
+        if (still && phases[v.code] !== 'trip' && distTo(v, oldXy) <= 150) {
+          if (!stillSince.has(v.code)) stillSince.set(v.code, t);
+          if (t - stillSince.get(v.code)! >= 10 * MIN && !mv.strandedAtOld.includes(v.code)) mv.strandedAtOld.push(v.code);
+        } else stillSince.delete(v.code);
+      }
+    }
     const plugged = chargers.bays.flatMap((b) => (b.plugged !== null ? [b.plugged] : []));
     for (const code of [...capSincePlug.keys()]) if (!plugged.includes(code)) capSincePlug.delete(code);
     for (const code of plugged) capSincePlug.set(code, Math.max(capSincePlug.get(code) ?? capAtTick, capAtTick, capNow()));
@@ -297,6 +402,12 @@ async function runDay(smart: boolean): Promise<DayResult> {
   result.trips = await Route.countDocuments({ purpose: 'drops', startedAt: { $gte: new Date(midnight) } });
   result.sessions = await ChargingSession.countDocuments({ status: { $in: ['active', 'done'] }, actualStart: { $gte: new Date(midnight) } });
   result.errors = log.lines.filter((e) => e.level === 'error').length;
+  if (move) {
+    const m = move as MoveResult;
+    m.tripsAfter = await Route.countDocuments({ purpose: 'drops', startedAt: { $gte: new Date(movedAt) } });
+    m.sessionsAfter = await ChargingSession.countDocuments({ status: { $in: ['active', 'done'] }, actualStart: { $gte: new Date(movedAt) } });
+    result.move = m;
+  }
   errorLines.push(...log.lines.filter((e) => e.level === 'error' || e.level === 'warn').slice(0, 20));
   return result;
 }
@@ -357,5 +468,65 @@ describe('a full simulated day with the real operations module, shift mode (EXT-
     expect(uPeak).toBeGreaterThan(8 * 7.4 * 0.95);
     expect(sPeak).toBeLessThanOrEqual(POLICY.maxKw);
     expect(sPeak).toBeLessThan(uPeak * 0.75);
+  });
+});
+
+describe('moving the depot with the full 30-van fleet (EXT-SET-07, Q9; )', () => {
+  // The rig above, smart charging, from noon. Once at least 2 vans charge at bays, 2 drive to the
+  // depot and 10 are on trips (from 13:00), the depot moves 1.5 km in each direction (to the grid
+  // centre), exactly as runtime.ts does it after PATCH /org. The run goes on to 12:00 the next day.
+  let r: DayResult;
+  let m: MoveResult;
+  const NEW_DEPOT = gid(10, 10);
+
+  beforeAll(async () => {
+    r = await runDay(true, { to: NEW_DEPOT, after: localMidnight(DAY1).getTime() + 13 * HOUR, end: localMidnight(DAY).getTime() + 12 * HOUR });
+    m = r.move!;
+    if (process.env.OPS_DAY_DEBUG) {
+      const { writeFileSync } = await import('node:fs');
+      writeFileSync(process.env.OPS_DAY_DEBUG + '.move.json', JSON.stringify({ move: m, errorLines, atShiftStart: Object.fromEntries(r.atShiftStart) }, null, 1));
+    }
+  }, 900_000);
+
+  it('the move happened with vans charging at bays, vans driving to the depot and vans on trips', () => {
+    expect(m).not.toBeNull();
+    expect(m.chargingAtBays.length).toBeGreaterThanOrEqual(2);
+    expect(m.toDepot.length).toBeGreaterThanOrEqual(2);
+    expect(m.onTrips.length).toBeGreaterThanOrEqual(10);
+    expect(Math.hypot(m.newXy.x - m.oldXy.x, m.newXy.y - m.oldXy.y)).toBeGreaterThan(2000);
+  });
+
+  it('vans charging at bays and parked at the depot are re-placed at the new depot, their bays freed', () => {
+    expect([...m.moved].sort()).toEqual([...m.chargingAtBays, ...m.parkedAtDepot].sort());
+    for (const [code, a] of Object.entries(m.afterMove)) {
+      expect(a.distNewM, code).toBeLessThanOrEqual(1);
+      // Unplugged at the old site; a van still below its target plugs in again at the new depot.
+    }
+  });
+
+  it('vans on trips carry on: nothing is sent to them at the move', () => {
+    expect(m.tripCmds).toEqual([]);
+  });
+
+  it('vans driving to the old depot get the same route, now to the new depot, and arrive there', () => {
+    for (const [code, d] of Object.entries(m.redirects)) expect(d.sameRouteId, code).toBe(true);
+    expect(Object.keys(m.arrivals).sort()).toEqual([...m.toDepot].sort());
+    for (const [code, d] of Object.entries(m.arrivals)) expect(d, code).toBeLessThanOrEqual(150);
+  });
+
+  it('afterwards every bay plug-in is at the new depot, and no van is left standing at the old one', () => {
+    expect(m.bayPlugDistM.length).toBeGreaterThan(5);
+    expect(Math.max(...m.bayPlugDistM)).toBeLessThanOrEqual(150);
+    expect(m.strandedAtOld).toEqual([]);
+  });
+
+  it('the fleet keeps working: trips and charging sessions after the move, no errors, every driver van ready at 08:00', () => {
+    expect(m.tripsAfter).toBeGreaterThan(DRIVERS * 2);
+    expect(m.sessionsAfter).toBeGreaterThan(DRIVERS / 2);
+    expect(r.errors).toBe(0);
+    expect(r.baysMax).toBeLessThanOrEqual(8);
+    expect(r.overCap).toEqual([]);
+    expect(r.atShiftStart.size).toBe(DRIVERS);
+    for (const soc of r.atShiftStart.values()) expect(soc).toBeGreaterThanOrEqual(POLICY.targetPct - 5);
   });
 });

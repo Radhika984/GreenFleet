@@ -20,6 +20,8 @@ export const ERROR_CODES = [
   'INCIDENT_OPEN',
   'INJECT_PENDING',
   'DEMO_COOLDOWN',
+  // Demo sessions on the shared hosted demo.
+  'DEMO_LOCKED',
   'INTERNAL',
 ] as const;
 

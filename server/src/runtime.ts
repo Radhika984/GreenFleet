@@ -31,6 +31,11 @@ import { CarbonService } from './modules/carbon/service.js';
 import { FleetService } from './modules/fleet/service.js';
 import { MapService } from './modules/map/service.js';
 import { DriverService } from './modules/driver/service.js';
+import { Bay } from './modules/chargers/model.js';
+import { DEFAULT_RULES } from './modules/rules/model.js';
+import { VanState } from './modules/telemetry/model.js';
+import { Van } from './modules/vans/model.js';
+import { User } from './models/user.js';
 
 /**
  * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
@@ -213,12 +218,15 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     nextService: (code) => fleet.nextServiceFor(code),
   });
   await incidents.start();
+  // The daily demo reset's restore, set once the rules service exists below.
+  const demoHooks: { restore: (() => Promise<{ restored: string[]; vansRemoved: string[] }>) | null } = { restore: null };
   if (o.demo?.enabled) {
     demo = new DemoService({
       orgId: org._id, clock: o.clock, log: o.log, faults,
       heatIncidentOpen: () => inc.heatIncidentOpen(),
       closeInjected: (reason) => inc.closeInjected(reason),
       knownVan: (code) => ingest.vans.has(code),
+      restore: async () => (demoHooks.restore ? demoHooks.restore() : { restored: [], vansRemoved: [] }),
       isDriving: (code) => {
         const l = ingest.vans.get(code);
         return !!l && !ingest.isStale(l) && ingest.activity(l) === 'driving';
@@ -286,6 +294,48 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     env: o.integrations?.env ?? { STORAGE_LIMIT_MB: 512 }, sourcesPath: o.integrations?.sourcesPath ?? 'data/sources.json',
   });
   if (o.integrations) rulesService.prime();
+
+  /**
+   * Daily demo reset: what a demo session may change goes back to the seeded
+   * values (alert rules, Autopilot, smart charging, charging policy), each through its own service so
+   * the live pipeline follows and each change is audited as the system; the vans added in the demo
+   * are removed (their driver keeps no van, their open incidents close with "Demo reset").
+   */
+  demoHooks.restore = async () => {
+    const sys = { id: null, name: 'Demo reset' };
+    const restored: string[] = [];
+    const rulesNow = JSON.stringify((await rulesService.list()).rules);
+    const defaults = DEFAULT_RULES.map((r) => ({ key: r.key, enabled: r.enabled, action: r.action, audience: r.audience, params: { ...r.params } }));
+    await rulesService.save(defaults, sys);
+    if (JSON.stringify((await rulesService.list()).rules) !== rulesNow) restored.push('alert rules');
+    if (!incidents.autopilotState.enabled) {
+      await incidents.setAutopilot(true, sys);
+      restored.push('autopilot');
+    }
+    if (!charging.smart()) {
+      await charging.setSmart(true, sys);
+      restored.push('smart charging');
+    }
+    const policy = ChargingService.defaultPolicy(await Bay.countDocuments({ orgId: org._id }), charging.bayPowerKw);
+    if (JSON.stringify(charging.getPolicy()) !== JSON.stringify(policy)) {
+      await charging.setPolicy(policy, sys);
+      restored.push('charging policy');
+    }
+    const vansRemoved: string[] = [];
+    for (const v of await Van.find({ orgId: org._id, demoAdded: true }, { code: 1 }).lean()) {
+      await incidents.closeForVan(v.code, 'Demo reset');
+      await ops.removeVan(v.code);
+      ingest.vans.delete(v.code);
+      await VanState.deleteOne({ v: v.code });
+      for (const u of await User.find({ vanId: v._id }, { _id: 1 }).lean()) {
+        await User.updateOne({ _id: u._id }, { $set: { vanId: null } });
+        await o.revokeUser?.(u._id.toString());
+      }
+      await Van.deleteOne({ _id: v._id });
+      vansRemoved.push(v.code);
+    }
+    return { restored, vansRemoved };
+  };
 
   return {
     bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, demo, incidents: incidents,

@@ -559,6 +559,19 @@ export class IncidentService {
     return closed;
   }
 
+  /** The daily demo reset removes a demo-added van: its open incidents close with the reason. */
+  async closeForVan(vanCode: string, reason: string): Promise<string[]> {
+    const open = await Incident.find({ orgId: this.d.orgId, state: 'open', vanId: vanCode }, { code: 1 }).lean();
+    const closed: string[] = [];
+    for (const { code } of open) {
+      const ref = this.open.get(code);
+      if (!ref) continue;
+      await this.serial(ref.vanId, () => this.resolve(ref, this.d.clock.now(), reason));
+      closed.push(code);
+    }
+    return closed;
+  }
+
   /** Records a confirmation; the first one is timed (server-side, push → first ack). */
   async ack(pushId: string, vanCode: string, device: string, at: Date): Promise<{ firstAck: boolean; ackAt: string; arriveAt: string | null } | null> {
     const push = await Push.findOneAndUpdate({ pushId, vanId: vanCode }, { $push: { acks: { at, device } } }, { returnDocument: 'before' }).lean();
@@ -656,7 +669,8 @@ export class IncidentService {
 
   // ---- Autopilot switch (EXT-CMD-05) ---------------------------------------------------------
 
-  async setAutopilot(enabled: boolean, actor: Extract<Actor, { type: 'user' }>) {
+  /** A user, or the system (id null: the daily demo reset). */
+  async setAutopilot(enabled: boolean, actor: { id: string | null; name: string; requestId?: string | null }) {
     const at = this.d.clock.now();
     const before = await Org.findOneAndUpdate(
       { _id: this.d.orgId },
@@ -665,7 +679,7 @@ export class IncidentService {
     ).lean();
     this.autopilot = { enabled, by: actor.id, at };
     await recordAudit({
-      orgId: this.d.orgId, actor: { type: 'user', id: actor.id }, action: 'org.autopilot', target: { type: 'org', id: String(this.d.orgId) },
+      orgId: this.d.orgId, actor: actor.id ? { type: 'user', id: actor.id } : { type: 'system', id: null }, action: 'org.autopilot', target: { type: 'org', id: String(this.d.orgId) },
       before: { enabled: !!before?.autopilot?.enabled }, after: { enabled }, requestId: actor.requestId ?? null,
     }, this.d.clock);
     const out = { enabled, by: actor.name, at: at.toISOString() };

@@ -64,7 +64,7 @@ function build(o: Opts = {}) {
     env,
     log,
     version: '0.1.0',
-    trustProxy: true,
+    trustProxy: 1, // one proxy hop, as in production (true made express-rate-limit warn on stderr)
     apiLimitPerMin: 10_000,
     auth: { jwtSecret: SECRET, sessionValid },
     authRoutes: { service, oauth, oauthRedirectBase: 'http://localhost:4000', ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}) },
@@ -228,6 +228,21 @@ describe('demo accounts (EXT-AUTH-04)', () => {
     expect(await Login.countDocuments({ method: 'demo' })).toBe(2);
   });
 
+  it('a demo session (the button, or a password sign-in to a demo account) may not invite; without DEMO_MODE the account is a normal dispatcher', async () => {
+    const { app } = build({ demo: true });
+    const viaButton = cookiePair(sessionCookie(await request(app).post('/api/auth/demo').send({ role: 'dispatcher' }).expect(200))!);
+    const viaPassword = cookiePair(sessionCookie(await login(app, 'demo.dispatch@test.local', PW))!);
+    for (const c of [viaButton, viaPassword]) {
+      const r = await request(app).post('/api/users/invites').set('Cookie', c).send({ email: 'x1@test.local', name: 'X', role: 'dispatcher' }).expect(403);
+      expect(r.body.error).toEqual({ code: 'DEMO_LOCKED', message: "The demo account can't change this. Sign in with your own account to do it." });
+      await request(app).get('/api/users').set('Cookie', c).expect(200); // reading is fine
+    }
+    expect(await Invite.countDocuments()).toBe(0);
+    const { app: plain } = build({ demo: false });
+    const c = cookiePair(sessionCookie(await login(plain, 'demo.dispatch@test.local', PW, '10.0.0.2'))!);
+    await request(plain).post('/api/users/invites').set('Cookie', c).send({ email: 'x2@test.local', name: 'X2', role: 'dispatcher' }).expect(201);
+  });
+
   it('without DEMO_MODE the endpoint is 404 and providers say demo: false', async () => {
     const { app } = build({ demo: false });
     await request(app).post('/api/auth/demo').send({ role: 'dispatcher' }).expect(404);
@@ -279,6 +294,19 @@ describe('sign out (EXT-AUTH-11)', () => {
       });
     const s1 = await connect(c);
     const s2 = await connect(other);
+    // The websocket upgrade checks the Origin too (cors covers only polling): another site's page
+    // cannot open a socket with the user's cookie; the web app's own origin can.
+    const fromOrigin = (origin: string) =>
+      new Promise<ClientSocket>((resolve, reject) => {
+        const s = ioClient(`http://127.0.0.1:${port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: other, origin } });
+        s.once('connect', () => resolve(s));
+        s.once('connect_error', (e) => {
+          s.close();
+          reject(e);
+        });
+      });
+    await expect(fromOrigin('https://evil.example')).rejects.toThrow();
+    (await fromOrigin(ORIGIN)).close();
     const gone = new Promise<string>((r) => s1.once('disconnect', (reason) => r(reason)));
 
     const out = await request(app).post('/api/auth/logout').set('Cookie', c).expect(204);
@@ -401,6 +429,17 @@ describe('OAuth (EXT-AUTH-05, 06; mocked provider)', () => {
       expect(sessionCookie(res)).toBeNull();
     }
     expect((await User.findById(ids.disp).lean())!.oauth!.google).toBeNull();
+  });
+
+  it('an invited user (no password set yet) is neither signed in nor linked', async () => {
+    const inv = await User.create({ orgId: ids.orgId, email: 'invited.oauth@test.local', name: 'Invited Person', role: 'dispatcher', status: 'invited' });
+    const { app } = build({ oauth: true, fetchImpl: provider({ sub: 'g-inv', email: 'invited.oauth@test.local', email_verified: true }, []) });
+    const { loc, cookie } = await start(app, 'google');
+    const res = await request(app).get(`/api/auth/oauth/google/callback?code=abc&state=${loc.searchParams.get('state')}`).set('Cookie', cookie).expect(302);
+    expect(res.headers.location).toBe(`${ORIGIN}/login?error=oauth_no_account&provider=google`);
+    expect(sessionCookie(res)).toBeNull();
+    expect((await User.findById(inv._id).lean())!.oauth?.google ?? null).toBeNull();
+    await User.deleteOne({ _id: inv._id });
   });
 
   it('an account linked to one identity is not taken over by another with the same email', async () => {

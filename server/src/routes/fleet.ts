@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { VAN_CODE } from '@greenfleet/shared';
-import { requireRole, userOf, type AuthOptions } from '../core/auth.js';
+import { refuseDemo, requireRole, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
 import { NO_FIELDS, validate, type Validated } from '../core/validate.js';
 import type { ChargingService } from '../modules/charging/service.js';
@@ -47,6 +47,7 @@ export function fleetRouter(deps: { auth: AuthOptions; services: () => FleetServ
   r.patch(
     '/org',
     D,
+    refuseDemo, // the depot, name and dispatch number are shown to every visitor
     validate({
       query: NO_FIELDS,
       body: z

@@ -49,6 +49,7 @@ interface UserLike {
   name: string;
   role: 'dispatcher' | 'driver';
   vanId?: Types.ObjectId | null;
+  email?: string;
 }
 
 /** Compared against when the email is unknown, so a miss takes as long as a wrong password. */
@@ -103,8 +104,11 @@ export class AuthService {
     const lifeMs = remember ? REMEMBER_MS : SESSION_MS;
     const user = await this.publicUser(u);
     await Login.create({ jti, userId: u._id, method, remember, autoInjectDone: false, createdAt: now, expiresAt: new Date(now.getTime() + lifeMs) });
+    // A demo session: "Try the demo", or the demo accounts signed in any other way.
+    const demoAccounts = [this.o.demo.dispatcherEmail, this.o.demo.driverEmail].filter(Boolean).map((e) => e!.toLowerCase());
+    const demo = this.o.demo.enabled && (method === 'demo' || (!!u.email && demoAccounts.includes(u.email.toLowerCase())));
     const token = jwt.sign(
-      { sub: user.id, role: user.role, ...(user.vanId ? { vanId: user.vanId } : {}), jti },
+      { sub: user.id, role: user.role, ...(user.vanId ? { vanId: user.vanId } : {}), jti, ...(demo ? { demo: true } : {}) },
       this.o.jwtSecret,
       { algorithm: 'HS256', expiresIn: Math.floor(lifeMs / 1000) },
     );
@@ -146,7 +150,9 @@ export class AuthService {
     if (!u && email && id.canLinkByEmail) {
       const byEmail = await User.findOne({ email: email.trim().toLowerCase() }).lean();
       // An account already linked to another identity at this provider is not taken over.
-      if (byEmail && !byEmail.oauth?.[provider]) {
+      // Only an active account is linked: an invited user sets a password through the invite
+      // link first, and their account is not bound to an identity before.
+      if (byEmail && byEmail.status === 'active' && !byEmail.oauth?.[provider]) {
         await User.updateOne({ _id: byEmail._id, [field]: null }, { $set: { [field]: subject } });
         u = await User.findById(byEmail._id).lean();
         if (u?.oauth?.[provider] !== subject) u = null;

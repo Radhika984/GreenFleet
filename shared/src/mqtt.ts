@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AREA } from './geo.js';
 
 /**
  * MQTT payloads (docs/data-api.md §4). Every message carries `v: 1`. Payloads over 4 KB are
@@ -18,20 +19,23 @@ export const TOPICS = {
   status: 'sim/status',
 } as const;
 
-/** EXT-SIM-02: one message per van per second. */
+/** The bounding box ± 0.01° (requirements §4). */
+const AREA_MARGIN = 0.01;
+
+/** EXT-SIM-02: one message per van per second. Ranges: requirements §4. */
 export const telemetrySchema = z.strictObject({
   v: z.literal(1),
   id: vanCode,
   t: z.number().int().positive(), // epoch ms
-  lat: z.number().min(-90).max(90),
-  lon: z.number().min(-180).max(180),
+  lat: z.number().min(AREA.s - AREA_MARGIN).max(AREA.n + AREA_MARGIN),
+  lon: z.number().min(AREA.w - AREA_MARGIN).max(AREA.e + AREA_MARGIN),
   hdg: z.number().min(0).max(360),
-  spd: z.number().min(0).max(130), // km/h
+  spd: z.number().min(0).max(120), // km/h
   soc: z.number().min(0).max(100), // %
-  tp: z.number().min(-30).max(120), // pack °C = mean of modules (A1)
-  mt: z.array(z.number().min(-30).max(120)).length(12),
+  tp: z.number().min(-10).max(90), // pack °C = mean of modules (A1)
+  mt: z.array(z.number().min(-10).max(90)).length(12),
   kw: z.number().min(-100).max(150), // + discharge, − charge
-  volt: z.number().min(0).max(1000),
+  volt: z.number().min(0).max(500),
   odo: z.number().min(0),
   ts: z.number().min(1).max(60), // time scale (1, or 30 for an injected incident van)
   // Ambient air °C from the van's outside sensor: sets the hot-day heat

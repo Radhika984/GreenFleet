@@ -19,6 +19,8 @@ import { DEMO_MODULE } from '../src/modules/demo/service.js';
 import { Incident } from '../src/modules/incidents/model.js';
 import { PACE_NOTE } from '../src/modules/incidents/service.js';
 import { Van } from '../src/modules/vans/model.js';
+import { ChargingService } from '../src/modules/charging/service.js';
+import { DEFAULT_RULES } from '../src/modules/rules/model.js';
 import { Push } from '../src/modules/incidents/model.js';
 import { Route } from '../src/modules/ops/model.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
@@ -117,7 +119,7 @@ describe('DEMO_MODE on, end to end', () => {
   it('a first start after 03:00 runs that day\'s reset (nothing to reset), audited once', async () => {
     expect(await until(async () => (await Audit.countDocuments({ action: 'demo.reset' })) === 1, 5_000)).toBe(true);
     const a = (await Audit.findOne({ action: 'demo.reset' }).lean())!;
-    expect(a.after).toEqual({ day: '2030-03-13', incidents: [], faults: [], paced: [] });
+    expect(a.after).toEqual({ day: '2030-03-13', incidents: [], faults: [], paced: [], restored: [], vansRemoved: [] });
     expect((await DemoState.findById(DEMO_STATE_ID).lean())!.lastResetDay).toBe('2030-03-13');
   });
 
@@ -202,7 +204,8 @@ describe('DEMO_MODE on, end to end', () => {
     const mark = log.lines.length;
     expect(rt.broker.disconnectSimulator()).toBe(1);
     expect(await until(() => log.lines.slice(mark).some((l) => l.msg === 'demo fault re-applied after simulator re-init' && l.van === 'EV-07'), 30_000)).toBe(true);
-    expect(log.lines.slice(mark).some((l) => l.msg === 'demo pacing re-applied after simulator re-init' && l.van === 'EV-07' && l.scale === 30)).toBe(true);
+    // Written after the fault's line, once one more command is sent: wait for it too (it raced under load).
+    expect(await until(() => log.lines.slice(mark).some((l) => l.msg === 'demo pacing re-applied after simulator re-init' && l.van === 'EV-07' && l.scale === 30), 10_000)).toBe(true);
     expect(await until(() => ts('EV-07') === 30, 15_000)).toBe(true);
     for (const [v, l] of rt.ingest.vans) if (v !== 'EV-07') expect(l.last.ts).toBe(1);
     expect((await Incident.findOne({ code }).lean())!.state).toBe('open');
@@ -226,4 +229,32 @@ describe('DEMO_MODE on, end to end', () => {
     const d = await request(app).get(`/api/incidents/${code}`).set('Cookie', cookie(dispatchers[0]!, 'dispatcher')).expect(200);
     expect(d.body.policyText).toBe('Injected demo fault · demo time 30×'); // it did run on demo time
   }, 30_000);
+
+  it('the daily reset also restores what a demo session may change and removes the vans it added', async () => {
+    const user = { id: dispatchers[0]!, name: 'Visitor', requestId: null };
+    await rt.rulesService.save([{ key: 'battery_heat', enabled: true, action: 'alert', params: { z: 2.5 } }, { key: 'idle', enabled: false, params: {} }], user);
+    await rt.incidents.setAutopilot(false, user);
+    await rt.charging.setSmart(false, user);
+    await rt.charging.setPolicy({ ...rt.charging.getPolicy(), targetPct: 60 }, user);
+    const { van } = await rt.vanService.add({ plate: 'UP16 EV 7101', model: 'Tata Ace EV', driverId: null }, { id: dispatchers[0]!, requestId: null, demo: true });
+    expect(await until(() => rt.ingest.vans.has(van.code), 15_000)).toBe(true);
+
+    const out = await rt.demo!.reset();
+    expect(out.restored).toEqual(['alert rules', 'autopilot', 'smart charging', 'charging policy']);
+    expect(out.vansRemoved).toEqual([van.code]);
+    expect(JSON.stringify((await rt.rulesService.list()).rules)).toBe(JSON.stringify(DEFAULT_RULES));
+    expect(rt.incidents.autopilotState.enabled).toBe(true);
+    expect(rt.charging.smart()).toBe(true);
+    expect(rt.charging.getPolicy()).toEqual(ChargingService.defaultPolicy(8, rt.charging.bayPowerKw));
+    expect(await Van.exists({ code: van.code })).toBeNull();
+    expect(rt.ops.vans.has(van.code)).toBe(false);
+    expect(rt.ingest.vans.has(van.code)).toBe(false);
+    // Each restore is audited as the system, and the reset lists them.
+    const ap = (await Audit.findOne({ action: 'org.autopilot' }).sort({ at: -1 }).lean())!;
+    expect(ap.actor).toEqual({ type: 'system', id: null });
+    const a = (await Audit.findOne({ action: 'demo.reset' }).sort({ at: -1 }).lean())!;
+    expect(a.after).toMatchObject({ restored: out.restored, vansRemoved: [van.code] });
+    // A second run has nothing left to restore.
+    expect(await rt.demo!.reset()).toMatchObject({ restored: [], vansRemoved: [] });
+  }, 40_000);
 });

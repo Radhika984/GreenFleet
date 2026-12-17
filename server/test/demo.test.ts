@@ -308,7 +308,7 @@ describe('daily demo reset at 03:00 IST', () => {
     const r = await t.svc.request('EV-11', 'key', 'u');
     expect(r.status).toBe('waiting');
     const out = await t.svc.reset();
-    expect(out).toEqual({ incidents: ['INC-2410'], faults: ['EV-07'], paced: [] });
+    expect(out).toEqual({ incidents: ['INC-2410'], faults: ['EV-07'], paced: [], restored: [], vansRemoved: [] }); // no restore hook in this unit test (runtime wires it; demo-e2e)
     expect(await (r as Extract<typeof r, { status: 'waiting' }>).done).toBe('skipped');
     expect(t.faults.injected).toEqual([]);
     const a = (await Audit.findOne({ action: 'demo.reset' }).lean())!;

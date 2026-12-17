@@ -10,3 +10,6 @@ server/data/*
 .DS_Store
 test-results/
 playwright-report/
+
+# VS Code "GitHub Copilot app modernization" extension runtime (local only, never committed)
+.github/modernize/

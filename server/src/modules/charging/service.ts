@@ -80,7 +80,8 @@ export interface Policy {
   maxKw: number;
 }
 
-type Actor = { id: string; name: string; requestId?: string | null };
+/** A user, or the system (id null: the daily demo reset). */
+type Actor = { id: string | null; name: string; requestId?: string | null };
 
 interface PlanState {
   at: number;
@@ -674,11 +675,20 @@ export class ChargingService implements ChargingHooks {
     await Org.updateOne({ _id: this.d.orgId }, { $set: { 'smartCharging.enabled': enabled, 'smartCharging.changedBy': actor.id, 'smartCharging.changedAt': at } });
     this.smartOn = enabled;
     await recordAudit({
-      orgId: this.d.orgId, actor: { type: 'user', id: actor.id }, action: 'org.smart_charging', target: { type: 'org', id: String(this.d.orgId) },
+      orgId: this.d.orgId, actor: actor.id ? { type: 'user', id: actor.id } : { type: 'system', id: null }, action: 'org.smart_charging', target: { type: 'org', id: String(this.d.orgId) },
       before: { enabled: before }, after: { enabled }, requestId: actor.requestId ?? null,
     }, this.d.clock);
     await this.replan(enabled ? 'smart on' : 'smart off');
     return this.plan();
+  }
+
+  /** The seeded policy (seed/fleet.ts): what the daily demo reset restores. */
+  static defaultPolicy(bays: number, bayKw: number): Policy {
+    return { targetPct: 100, preferSolar: true, maxBays: bays, maxKw: Math.round(bays * bayKw * 10) / 10 };
+  }
+
+  get bayPowerKw(): number {
+    return this.bayKw;
   }
 
   getPolicy(): Policy {
@@ -695,7 +705,7 @@ export class ChargingService implements ChargingHooks {
     this.policy = { ...p };
     this.d.ops.setTargetPct(p.targetPct);
     await recordAudit({
-      orgId: this.d.orgId, actor: { type: 'user', id: actor.id }, action: 'org.charging_policy', target: { type: 'org', id: String(this.d.orgId) },
+      orgId: this.d.orgId, actor: actor.id ? { type: 'user', id: actor.id } : { type: 'system', id: null }, action: 'org.charging_policy', target: { type: 'org', id: String(this.d.orgId) },
       before, after: p, requestId: actor.requestId ?? null,
     }, this.d.clock);
     await this.replan('policy');

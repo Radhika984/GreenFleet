@@ -87,6 +87,12 @@ export function startRealtime(o: RealtimeOptions): Realtime {
     serveClient: false,
     cors: { origin: o.clientOrigin, credentials: true },
     maxHttpBufferSize: 16 * 1024,
+    // `cors` only covers HTTP long-polling: the websocket upgrade is checked here too. As REST
+    // (app.ts): no Origin (the simulated phones, server-side clients) or the web app's own.
+    allowRequest: (req, cb) => {
+      const origin = req.headers.origin;
+      cb(null, !origin || origin === o.clientOrigin);
+    },
   });
 
   io.use((socket, next) => {

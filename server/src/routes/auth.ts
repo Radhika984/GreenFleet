@@ -3,7 +3,7 @@ import { ipKeyGenerator, rateLimit, type RateLimitRequestHandler } from 'express
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { VAN_CODE } from '@greenfleet/shared';
-import { readSession, requireRole, SESSION_COOKIE, userOf, type AuthOptions } from '../core/auth.js';
+import { readSession, refuseDemo, requireRole, SESSION_COOKIE, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
 import type { Logger } from '../core/log.js';
 import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
@@ -220,6 +220,7 @@ export function authRouter(d: AuthRouterDeps): Router {
   r.post(
     '/users/invites',
     D,
+    refuseDemo, // an invite link would outlive the demo
     validate({
       query: NO_FIELDS,
       body: z.strictObject({

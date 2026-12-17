@@ -17,6 +17,8 @@ const vanSchema = new Schema(
       lastTyreRotationKm: { type: Number, default: null },
     },
     seeded: { type: Boolean, default: false },
+    /** Added by a demo session: removed by the daily demo reset. */
+    demoAdded: { type: Boolean, default: false },
   },
   { versionKey: false, timestamps: true },
 );

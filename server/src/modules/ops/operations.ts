@@ -56,6 +56,8 @@ export const DESIGN_START: Record<string, { soc: number; at: 'road' | 'bay' | 'd
 };
 
 type Phase = 'unknown' | 'trip' | 'to_depot' | 'to_charger' | 'waiting_bay' | 'charging' | 'reloading' | 'parked';
+/** On a route (stopped at a drop or in traffic included): a depot move never re-places these. */
+const MOVING_PHASES: ReadonlySet<Phase> = new Set(['trip', 'to_depot', 'to_charger']);
 
 interface OpsVan {
   code: string;
@@ -266,6 +268,21 @@ export class Operations {
   }
 
   /**
+   * The daily demo reset removes a van added in the demo: its bay is freed,
+   * its route ended, and the simulator drops it.
+   */
+  async removeVan(code: string): Promise<void> {
+    const ov = this.vans.get(code);
+    if (!ov) return;
+    await this.serial(code, async () => {
+      await this.releaseBay(ov);
+      await Route.updateMany({ v: code, active: true }, { $set: { active: false, endedAt: this.d.clock.now() }, $unset: { geom: '', nodeIds: '' } });
+      await this.cmd(code, 'remove_van', {});
+    });
+    this.vans.delete(code);
+  }
+
+  /**
    * Settings › Organization moved the depot (Q9: inside the area, snapped to a road; the bays move
    * with it). Vans at the old depot (parked, waiting for a bay or on a bay) are placed at the new
    * one with their charge and odometer and take their next job from there; a van on the road
@@ -276,9 +293,21 @@ export class Operations {
     this.depotNode = nodeId;
     this.depot = this.d.graph.xyOf(nodeId);
     const moved: string[] = [];
+    const redirected: string[] = [];
     for (const ov of this.vans.values()) {
       const live = this.live(ov.code);
-      if (!live || Math.hypot(live.x - old.x, live.y - old.y) > 150 || live.last.spd >= 1) continue;
+      if (!live) continue;
+      // Driving to the old depot (to park, to charge, or a reroute to a depot bay): the same trip,
+      // now to the new depot. Without this a van arrived at the old spot and plugged in or parked
+      // there; an off-duty van stayed there for good (independent review before Phase 8).
+      const toDepot = ov.phase === 'to_depot' || (ov.phase === 'to_charger' && ov.reroute?.kind === 'depot');
+      if (toDepot || ov.pending?.opt.kind === 'depot') {
+        redirected.push(ov.code);
+        await this.serial(ov.code, () => this.redirectToDepot(ov));
+        continue;
+      }
+      // A van on a delivery trip is never moved, even one stopped at a drop near the old depot.
+      if (MOVING_PHASES.has(ov.phase) || Math.hypot(live.x - old.x, live.y - old.y) > 150 || live.last.spd >= 1) continue;
       moved.push(ov.code);
       await this.serial(ov.code, async () => {
         const now = this.d.clock.now();
@@ -295,8 +324,35 @@ export class Operations {
         });
       });
     }
-    this.d.log.info('depot relocated', { nodeId, moved });
+    this.d.log.info('depot relocated', { nodeId, moved, redirected });
     return moved;
+  }
+
+  /**
+   * The depot moved while the van was on its way there. A stop after a drop just gets the new
+   * depot node (its route is made from the drop). A van driving there keeps its route id (the
+   * incident and the driver app follow it by id) with a new path from where it is now.
+   * Not rescaled for demo time ×30: the depot is not moved during a paced demo incident.
+   */
+  private async redirectToDepot(ov: OpsVan): Promise<void> {
+    if (ov.pending?.opt.kind === 'depot') ov.pending.opt.nodeId = this.depotNode;
+    const toDepot = ov.phase === 'to_depot' || (ov.phase === 'to_charger' && ov.reroute?.kind === 'depot');
+    if (!toDepot || !ov.routeId) return;
+    const live = this.live(ov.code);
+    const start = live ? this.d.graph.nearest(live.x, live.y) : null;
+    const p = start ? this.d.graph.shortestPath(start.osmId, this.depotNode) : null;
+    if (!live || !p) return this.d.log.warn('depot moved: no route to the new depot', { van: ov.code });
+    const now = this.d.clock.now();
+    const points = p.points.map(([x, y]) => [round1(x), round1(y)] as [number, number]);
+    const durationS = p.durationS / TRAVEL_TIME_FACTOR;
+    const route = await Route.findOneAndUpdate(
+      { routeId: ov.routeId, active: true },
+      { $set: { geom: points, lengthM: Math.round(p.lengthM), etaAt: new Date(now.getTime() + durationS * 1000) } },
+      { projection: { purpose: 1 }, returnDocument: 'after' },
+    ).lean();
+    if (!route) return;
+    const leg: Leg = { kind: 'depot', points, speeds: p.speeds, dwellS: 0 };
+    await this.cmd(ov.code, 'route', { routeId: ov.routeId, purpose: route.purpose as 'depot' | 'charge' | 'reroute', legs: [leg] });
   }
 
   // ---- decisions ---------------------------------------------------------------------------

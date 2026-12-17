@@ -175,7 +175,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ plate: string; model: 'Tata Ace EV'; driverId: string | null }>;
       res.status(201);
-      return svc().vanService.add(body, { id: userOf(res).userId, requestId: reqId(res) });
+      return svc().vanService.add(body, { id: userOf(res).userId, requestId: reqId(res), demo: userOf(res).demo });
     }),
   );
 

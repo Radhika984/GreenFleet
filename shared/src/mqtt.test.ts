@@ -17,6 +17,14 @@ describe('MQTT schemas', () => {
     expect(telemetrySchema.safeParse({ ...msg, id: 'VAN-7' }).success).toBe(false);
     expect(telemetrySchema.safeParse({ ...msg, soc: 120 }).success).toBe(false);
   });
+  it('telemetry ranges follow requirements §4: the area ± 0.01°, speed ≤ 120, temperatures −10…90, voltage ≤ 500', () => {
+    for (const bad of [{ lat: 28.59 }, { lat: 28.691 }, { lon: 77.314 }, { lon: 77.451 }, { spd: 121 }, { tp: 91 }, { tp: -11 }, { volt: 501 }, { mt: [...msg.mt.slice(1), 90.5] }]) {
+      expect(telemetrySchema.safeParse({ ...msg, ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+    for (const ok of [{ lat: 28.596 }, { lon: 77.449 }, { spd: 120 }, { tp: 90 }, { tp: -10 }, { volt: 500 }]) {
+      expect(telemetrySchema.safeParse({ ...msg, ...ok }).success, JSON.stringify(ok)).toBe(true);
+    }
+  });
   it('validates commands by type', () => {
     expect(cmdSchema.parse({ v: 1, cmdId: 'c1', type: 'time_scale', data: { scale: 30 } }).type).toBe('time_scale');
     expect(cmdSchema.safeParse({ v: 1, cmdId: 'c1', type: 'time_scale', data: { scale: 100 } }).success).toBe(false);
