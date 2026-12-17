@@ -45,6 +45,8 @@ export interface RealtimeOptions {
   onAck?: (a: { pushId: string; device: string; vanCode: string; at: Date }) => Promise<{ firstAck: boolean; ackAt: string; arriveAt: string | null } | null>;
   /** Revocation check of a session (module ⑥): its `logins` document exists and the user still matches. */
   sessionValid?: (s: { userId: string; role: string; jti: string | null }) => Promise<boolean>;
+  /** Command loaded for a dispatcher session (`command:opened`): the demo auto-inject check (module ⑪). */
+  onCommandOpened?: (s: { userId: string; jti: string | null }) => Promise<unknown>;
 }
 
 export interface Realtime {
@@ -139,6 +141,12 @@ export function startRealtime(o: RealtimeOptions): Realtime {
     socket.on('van:unwatch', (payload: unknown) => {
       const p = watchSchema.safeParse(payload);
       if (user.kind === 'user' && user.role === 'dispatcher' && p.success) void socket.leave(`van:${p.data.vanId}`);
+    });
+
+    socket.on('command:opened', () => {
+      if (user.kind !== 'user' || user.role !== 'dispatcher' || !o.onCommandOpened) return;
+      const jti = typeof socket.data.jti === 'string' ? socket.data.jti : null;
+      o.onCommandOpened({ userId: user.userId, jti }).catch((err: unknown) => o.log.error('command:opened failed', { err }));
     });
 
     // A driver (own van) or a simulated phone confirms a push. The server times the first

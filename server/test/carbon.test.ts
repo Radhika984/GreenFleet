@@ -87,6 +87,7 @@ describe('GET /carbon (FR-04, EXT-SUS-01, 02)', () => {
     const idle = feb.reduce((a, r) => a + r.idlePct, 0) / feb.length;
     expect(res.body.scorecard).toEqual(scorecard({ kwhPerKm: s.kwh / s.km, offPeakShare: s.offPeak / s.charged, cleanShare: 0, idlePct: idle }));
     expect(res.body.factors.map((f: { label: string }) => f.label)).toEqual(['Grid emission factor', 'Grid losses', 'Charger efficiency', 'Diesel baseline']);
+    expect(res.body.methodNotes).toEqual([]); // demo time only in demo mode
   });
 
   it('this month: the seeded days of March plus today\'s live totals; year to date from 1 January', async () => {

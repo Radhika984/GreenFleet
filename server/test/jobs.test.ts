@@ -26,7 +26,7 @@ describe('telemetry retention during a database drop', () => {
     const now = new Date('2030-03-13T06:30:00Z');
     const old = new Date(now.getTime() - 20 * 86_400_000);
     const nulls = Array.from({ length: 60 }, () => null);
-    await TelemetryMin.create({ v: 'EV-01', h: old, n: 0, full: { spd: nulls }, slim: { t: nulls, kw: nulls, sag: nulls }, expireAt: new Date(now.getTime() + 86_400_000) });
+    await TelemetryMin.collection.insertOne({ v: 'EV-01', h: old, n: 0, full: { spd: nulls }, slim: { t: nulls, kw: nulls, sag: nulls }, expireAt: new Date(now.getTime() + 86_400_000) });
     const real = TelemetryMin.updateMany.bind(TelemetryMin);
     const drop = Object.assign(new Error('Connection pool for 127.0.0.1:27017 was cleared'), { name: 'MongoPoolClearedError' });
     const spy = vi.spyOn(TelemetryMin, 'updateMany').mockRejectedValueOnce(drop).mockRejectedValueOnce(drop).mockImplementation(real as never);

@@ -11,7 +11,7 @@ import { Counter, nextSeq } from '../../models/counter.js';
 import { Org } from '../../models/org.js';
 import { User } from '../../models/user.js';
 import { Bay } from '../chargers/model.js';
-import type { DemoFaults } from '../demo/faults.js';
+import { DEMO_PACE, type DemoFaults } from '../demo/faults.js';
 import { DayPlan, Route } from '../ops/model.js';
 import type { Operations } from '../ops/operations.js';
 import type { Planner } from '../ops/planner.js';
@@ -92,7 +92,18 @@ export interface IncidentServiceDeps {
   notify?: (n: NotifyInput) => Promise<void>;
   /** The charging plan (module ⑧): each reroute is an urgent session that never moves. */
   charging?: { urgent(u: UrgentStop): Promise<void> };
+  /**
+   * Demo pacing (EXT-DEMO-04, DEMO_MODE only): an injected heat incident's van runs at 30× from
+   * the reroute to the close. Off: injected incidents run in real time (tests, DEMO_MODE=false).
+   */
+  demoPacing?: boolean;
 }
+
+/** Timeline notes of the demo pacing (existing timeline items; ). */
+export const PACE_NOTE = {
+  on: { text: `Demo time ×${DEMO_PACE}`, sub: `Demo pacing: from here this van's simulation runs ${DEMO_PACE}× faster until the incident closes. Decision and acknowledgement times are measured in real time.` },
+  off: { text: 'Demo time back to normal', sub: "The van's simulation runs in real time again." },
+} as const;
 
 export interface UrgentStop {
   vanCode: string; kind: 'hub' | 'depot'; chargerId: string | null; bayN: number | null; reason: 'heat' | 'low';
@@ -456,7 +467,29 @@ export class IncidentService {
       arriveAt: stop.arriveAt, chargeMin, waitMin: opt.waitMin, powerKw, incidentCode: ref.code,
     }).catch((err: unknown) => this.d.log.error('urgent charging session not stored', { code: ref.code, err }));
     this.d.log.info('incident reroute', { code: ref.code, van: ref.vanId, to: opt.name, by: createdBy, decisionMs: r1(decisionMs) });
+    await this.paceOn(ref, now);
     await this.publish(ref.code);
+  }
+
+  /** Demo pacing on (EXT-DEMO-04): an injected heat incident's van, from its (first) reroute. */
+  private async paceOn(ref: OpenRef, at: Date): Promise<void> {
+    if (!this.d.demoPacing || ref.type !== 'battery_heat') return;
+    const done = await Incident.updateOne(
+      { _id: ref.id, injected: true, 'facts.demoPace': { $exists: false } },
+      { $set: { 'facts.demoPace': { scale: DEMO_PACE, from: at, to: null } }, $push: { events: { at, kind: 'note', ...PACE_NOTE.on } } },
+    );
+    if (done.modifiedCount !== 1) return;
+    await this.d.faults.setPace(ref.vanId, DEMO_PACE).catch((err: unknown) => this.d.log.error('demo pacing not set', { code: ref.code, err }));
+  }
+
+  /** Demo pacing off when the incident closes. */
+  private async paceOff(ref: OpenRef, at: Date): Promise<void> {
+    const done = await Incident.updateOne(
+      { _id: ref.id, state: 'open', 'facts.demoPace.to': null, 'facts.demoPace.scale': { $gt: 1 } },
+      { $set: { 'facts.demoPace.to': at }, $push: { events: { at, kind: 'note', ...PACE_NOTE.off } } },
+    );
+    if (done.modifiedCount !== 1) return;
+    await this.d.faults.setPace(ref.vanId, 1).catch((err: unknown) => this.d.log.error('demo pacing not cleared', { code: ref.code, err }));
   }
 
   private async pendingDrops(code: string): Promise<DropStop[]> {
@@ -476,6 +509,27 @@ export class IncidentService {
   }
 
   // ---- driver acknowledgement (EXT-SIM-04, EXT-DRV-04) ----------------------------------------
+
+  /** An open Battery overheating incident anywhere in the fleet (demo injection rules, ). */
+  heatIncidentOpen(): boolean {
+    return [...this.open.values()].some((r) => r.type === 'battery_heat');
+  }
+
+  /**
+   * Daily demo reset: every injected incident still open is closed with the
+   * reason "Demo reset" (its demo pacing ends with it). Returns the codes closed.
+   */
+  async closeInjected(reason: string): Promise<string[]> {
+    const open = await Incident.find({ orgId: this.d.orgId, state: 'open', injected: true }, { code: 1 }).lean();
+    const closed: string[] = [];
+    for (const { code } of open) {
+      const ref = this.open.get(code);
+      if (!ref) continue;
+      await this.serial(ref.vanId, () => this.resolve(ref, this.d.clock.now(), reason));
+      closed.push(code);
+    }
+    return closed;
+  }
 
   /** Records a confirmation; the first one is timed (server-side, push → first ack). */
   async ack(pushId: string, vanCode: string, device: string, at: Date): Promise<{ firstAck: boolean; ackAt: string; arriveAt: string | null } | null> {
@@ -717,6 +771,8 @@ export class IncidentService {
   }
 
   private async resolve(ref: OpenRef, at: Date, text: string, extra: Record<string, unknown> = {}): Promise<void> {
+    // Demo time ends first, so the timeline reads "Demo time back to normal", then "Resolved".
+    await this.paceOff(ref, at);
     const done = await Incident.updateOne(
       { _id: ref.id, state: 'open' },
       {
@@ -824,7 +880,8 @@ export class IncidentService {
     return {
       ...rest,
       title: INCIDENT_TITLE[i.type as IncidentType],
-      policyText: i.injected ? 'Injected demo fault' : i.ruleKey ? (RULE_TITLE[i.ruleKey] ?? i.ruleKey) : 'Driver report',
+      // Demo pacing is declared on the policy line (an existing component), .
+      policyText: i.injected ? ((i.facts as { demoPace?: unknown } | null)?.demoPace ? `Injected demo fault · demo time ${DEMO_PACE}×` : 'Injected demo fault') : i.ruleKey ? (RULE_TITLE[i.ruleKey] ?? i.ruleKey) : 'Driver report',
       avoidedCost: i.type === 'battery_heat' ? { value: factors.likelyAvoidedCost.value, unit: factors.likelyAvoidedCost.unit, label: 'A roadside stop and tow', status: factors.likelyAvoidedCost.status } : null,
       events: [...i.events].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime()),
     };

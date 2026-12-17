@@ -18,7 +18,8 @@ import { Baselines } from './modules/anomaly/baselines.js';
 import { Detector, SIM_RECONNECT_GRACE_MS } from './modules/anomaly/detector.js';
 import { RuleStore } from './modules/rules/store.js';
 import { RulesService, type RulesServiceEnv } from './modules/rules/service.js';
-import { DemoFaults } from './modules/demo/faults.js';
+import { DEMO_PACE, DemoFaults } from './modules/demo/faults.js';
+import { DemoService, type DemoServiceDeps } from './modules/demo/service.js';
 import { demoLabels } from './modules/rules/labels.js';
 import { IncidentService } from './modules/incidents/service.js';
 import { MessageService } from './modules/messages/service.js';
@@ -49,6 +50,8 @@ export interface RuntimeOptions {
   /** Settings › Integrations (module ⑩): which keys are set (never their values) and server/data/sources.json. */
   integrations?: { env: RulesServiceEnv; sourcesPath: string };
   /** Start the simulator in this process (hosted mode, tests). */
+  /** DEMO_MODE (module ⑪): auto-inject, Shift + O, demo pacing and the daily demo reset. Off when absent. */
+  demo?: { enabled: boolean; timing?: DemoServiceDeps['timing'] };
   simulator?: { mongoUri: string; serverUrl: string; seed?: string; phoneDelayMs?: () => number } | null;
   seed?: string;
 }
@@ -67,6 +70,8 @@ export interface Runtime {
   optimizer: RouteOptimizer;
   planner: Planner;
   faults: DemoFaults;
+  /** Module ⑪: null unless DEMO_MODE. */
+  demo: DemoService | null;
   incidents: IncidentService;
   /** Module ⑦. */
   notifications: NotificationService;
@@ -117,6 +122,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   o.log.info('anomaly baselines', { ...b, entries: baselines.size() });
 
   const broker = await startBroker({ bind: o.mqtt.bind, port: o.mqtt.port, simUser: o.mqtt.user, simPass: o.mqtt.pass, log: o.log, bus });
+  let demo: DemoService | null = null;
   // Van status colours come from open incidents (set once the incident service exists).
   let incidents: IncidentService | null = null;
   const ingest = new Ingest({
@@ -136,6 +142,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     http: o.http, bus, ingest, log: o.log, clock: o.clock, jwtSecret: o.jwtSecret, deviceToken: o.deviceToken, clientOrigin: o.clientOrigin,
     onAck: (a) => incidents?.ack(a.pushId, a.vanCode, a.device, a.at) ?? Promise.resolve(null),
     ...(o.sessionValid ? { sessionValid: o.sessionValid } : {}),
+    onCommandOpened: (s) => demo?.onCommandOpened(s) ?? Promise.resolve(false),
   });
   const ops = new Operations({ bus, sink: broker, ingest, graph, planner, log: o.log, clock: o.clock, rand, aroundTheClock: o.aroundTheClock });
   await ops.start();
@@ -146,9 +153,9 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   const hubs = await loadHubs();
   const optimizer = new RouteOptimizer(graph, { nodeId: org.depot.nodeId, name: 'Return to depot' }, hubs, chargerStatus);
   o.log.info('route optimizer ready', { hubs: hubs.length });
-  const faults = new DemoFaults({ bus, sink: broker, log: o.log, initialised: () => ops.whenInitialised(), now: () => o.clock.now().getTime(), labels: demoLabels(o.log) });
-  faults.start();
   const emit = (room: string, event: string, payload: unknown) => realtime.io.to(room).emit(event, payload);
+  const faults = new DemoFaults({ bus, sink: broker, log: o.log, initialised: () => ops.whenInitialised(), now: () => o.clock.now().getTime(), labels: demoLabels(o.log), emit });
+  await faults.start();
   const notifications = new NotificationService({ orgId: org._id, clock: o.clock, log: o.log, emit, onDuty: () => realtime.onDutyDispatchers() });
   const notify = (n: Parameters<NotificationService['safeNotify']>[0]) => notifications.safeNotify(n);
   const charging = new ChargingService({
@@ -156,9 +163,10 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     hubStatus: (id) => chargerStatus.hub(id),
   });
   await charging.start();
-  const carbon = new CarbonService({ clock: o.clock, ingest });
+  const carbon = new CarbonService({ clock: o.clock, ingest, ...(o.demo?.enabled ? { demoPace: DEMO_PACE } : {}) });
   incidents = new IncidentService({
     bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id, emit, notify, charging,
+    demoPacing: !!o.demo?.enabled,
   });
   const inc = incidents;
   const messages = new MessageService({
@@ -174,6 +182,21 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     ...(o.revokeUser ? { revokeUser: o.revokeUser } : {}),
   });
   await incidents.start();
+  if (o.demo?.enabled) {
+    demo = new DemoService({
+      orgId: org._id, clock: o.clock, log: o.log, faults,
+      heatIncidentOpen: () => inc.heatIncidentOpen(),
+      closeInjected: (reason) => inc.closeInjected(reason),
+      knownVan: (code) => ingest.vans.has(code),
+      isDriving: (code) => {
+        const l = ingest.vans.get(code);
+        return !!l && !ingest.isStale(l) && ingest.activity(l) === 'driving';
+      },
+      ...(o.demo.timing ? { timing: o.demo.timing } : {}),
+    });
+    await demo.start();
+    o.log.info('demo mode on', { target: 'EV-07' });
+  }
   o.log.info('incidents ready', { open: incidents.openCount(), autopilot: incidents.autopilotState.enabled });
 
   let sim: { stop(): Promise<void> } | null = null;
@@ -234,9 +257,10 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   if (o.integrations) rulesService.prime();
 
   return {
-    bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, incidents: incidents,
+    bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, demo, incidents: incidents,
     notifications, messages, workOrders, vanService, charging, carbon, rulesService, orgId: org._id,
     async stop() {
+      demo?.stop();
       await incidents!.stop();
       await charging.stop();
       faults.stop();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carbonOf, methodCards, roundHalfEven, scenarioNetKg, scorecard } from './carbon.js';
+import { carbonOf, demoTimeNote, methodCards, roundHalfEven, scenarioNetKg, scorecard } from './carbon.js';
 import { chargingCostInr, dieselKgPerKm, factors, gridKgForKwh } from './config/factors.js';
 
 describe('net carbon (EXT-CO2-01, 02, 04)', () => {
@@ -131,5 +131,10 @@ describe('"How we count it" from config (EXT-CO2-03)', () => {
       { label: 'Charger efficiency', value: '90%', status: 'assumption', statusText: 'Assumption', source: 'Typical AC charging loss' },
       { label: 'Diesel baseline', value: '22 km/l · 2.68 kg/l + well-to-tank', status: 'secondary', statusText: 'Secondary source', source: 'Tata Ace diesel; UK DESNZ factors' },
     ]);
+  });
+
+  it('keeps the four cards; demo time is one line of text, not a fifth card', () => {
+    expect(methodCards()).toHaveLength(4);
+    expect(demoTimeNote(30)).toBe("Demo time: in demo mode an injected incident's van runs 30× from reroute to close, so its km and kWh accrue at that pace. Decision and acknowledgement times are measured in real time.");
   });
 });

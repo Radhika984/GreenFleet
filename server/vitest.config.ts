@@ -9,6 +9,11 @@ export default defineConfig({
     environment: 'node',
     // mongodb-memory-server downloads a MongoDB binary on first use.
     hookTimeout: 180_000,
+    // Four files run the real simulator in real time (incidents, demo-e2e, work, rules); with the
+    // default 7 workers on 8 cores they starved each other (hook timeouts, real-time races). Module ⑪.
+    maxWorkers: 4,
+    // Show console output (the in-memory MongoDB start time of every file, test/mongo.ts).
+    silent: false,
     testTimeout: 30_000,
   },
 });

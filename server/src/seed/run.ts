@@ -166,9 +166,9 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   );
   log.info('seed history', { periodStart: history.periodStart, periodEnd: history.periodEnd, minuteBuckets: history.minutes.length });
 
-  // ⑤ Seeded resolved incidents from the history's heat and warm episodes.
+  // ⑤ Seeded resolved incidents from the history's heat and warm episodes (numbered backwards to WO-0192 since 15 Dec).
   const incidents = await seedIncidents({ log, orgId: fleet.orgId, today: opts.today, depotNodeId: depot.node.id });
-  // ⑥ Completed work orders from the history's maintenance events, from WO-0068.
+  // ⑥ Completed work orders from the history's maintenance events, from WO-0068 (numbered backwards to WO-0192 since 15 Dec).
   const workOrders = await seedWorkOrders({ log, orgId: fleet.orgId });
 
   // sources.json (committed): what was downloaded, when, from where, under which licence. No keys.

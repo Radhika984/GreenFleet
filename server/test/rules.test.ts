@@ -231,7 +231,7 @@ describe('live ground truth: injected demo faults are labelled', () => {
     const bus = new Bus();
     let t = Date.parse('2030-03-13T06:00:00Z');
     const faults = new DemoFaults({ bus, sink: { publishCmd: async () => undefined }, log: createMemoryLogger(), initialised: async () => undefined, now: () => t, labels: demoLabels(createMemoryLogger()) });
-    faults.start();
+    await faults.start();
     await faults.inject('EV-11', 6);
     await vi.waitFor(async () => expect(await EpisodeLabel.findOne({ v: 'EV-11', source: 'demo' }).lean()).not.toBeNull());
     expect(await EpisodeLabel.findOne({ v: 'EV-11', source: 'demo' }).lean()).toMatchObject({ kind: 'injected', from: new Date(t), to: null, seeded: false });

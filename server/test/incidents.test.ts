@@ -21,6 +21,8 @@ import { VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
 import { Notification } from '../src/modules/notifications/model.js';
+import { Login } from '../src/modules/auth/model.js';
+import { DemoState } from '../src/modules/demo/model.js';
 import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
@@ -402,4 +404,28 @@ describe('module ⑤ decisions', () => {
     expect((inc.facts as { workOrderCode: string }).workOrderCode).toBe('WO-0193');
     await expect(rt.incidents.resolveReportByWorkOrder(code, 'WO-0194', { id: dispatcherId, name: 'Priya Nair' })).rejects.toMatchObject({ code: 'STATE_CHANGED' });
   });
+});
+
+describe('DEMO_MODE off (module ⑪): no demo behaviour at all', () => {
+  it('no Shift + O endpoint, no auto-inject on Command, no reset, no demo time on the injected incident', async () => {
+    expect(rt.demo).toBe(null);
+    await request(app).post('/api/demo/inject').set('Cookie', cookie(dispatcherId, 'dispatcher')).send({}).expect(404);
+    const jti = 'jti-demo-off';
+    await Login.create({ jti, userId: new Types.ObjectId(dispatcherId), method: 'password', remember: false, createdAt: clock.now(), expiresAt: new Date(nowMs() + 3_600_000) });
+    const tok = jwt.sign({ sub: dispatcherId, role: 'dispatcher', jti }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+    const s = ioClient(`http://127.0.0.1:${port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: `${SESSION_COOKIE}=${tok}` } });
+    sockets.push(s);
+    expect(await until(() => s.connected, 5_000, 50)).toBe(true);
+    s.emit('command:opened', {});
+    await wait(1_500);
+    expect((await Login.findOne({ jti }).lean())!.autoInjectDone).toBe(false);
+    expect(await Audit.countDocuments({ action: { $in: ['demo.inject', 'demo.reset'] } })).toBe(0);
+    expect(await DemoState.countDocuments()).toBe(0);
+    // The module ⑤ run injected a fault directly: it ran in real time, and says so.
+    const inc = (await Incident.findOne({ injected: true }).lean())!;
+    expect((inc.facts as { demoPace?: unknown }).demoPace).toBeUndefined();
+    expect(inc.events.some((e) => e.kind === 'note' && /Demo time/.test(e.text))).toBe(false);
+    const d = await request(app).get(`/api/incidents/${inc.code}`).set('Cookie', cookie(dispatcherId, 'dispatcher')).expect(200);
+    expect(d.body.policyText).toBe('Injected demo fault');
+  }, 20_000);
 });

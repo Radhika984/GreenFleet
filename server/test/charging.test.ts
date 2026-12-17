@@ -344,6 +344,8 @@ describe('bays and hubs (EXT-CHS-01, EXT-CHS-05)', () => {
     const r = await request(app).get('/api/charging/hubs').set('Cookie', D()).expect(200);
     // The test hubs are OSM records, so the caption and each hub name OSM and its licence.
     expect(r.body).toMatchObject({ source: 'OpenStreetMap', sourceText: 'from OpenStreetMap · queue is estimated', queueEstimated: true });
+    // Charger assumptions on the Charging screen: the caption and each hub's tooltip.
+    expect(r.body.assumptionsText).toBe('7.4 kW and 1 connector assumed where OpenStreetMap gives none');
     for (const h of r.body.hubs) expect(h).toMatchObject({ source: 'osm', sourceName: 'OpenStreetMap', licence: 'ODbL', sourceUrl: expect.stringMatching(/^https:\/\/www\.openstreetmap\.org\/node\/90[01]$/) });
     expect(r.body.hubs).toHaveLength(2);
     const [a, b] = r.body.hubs;
@@ -352,6 +354,8 @@ describe('bays and hubs (EXT-CHS-01, EXT-CHS-05)', () => {
     expect(one).toMatchObject({ connectors: 2, connectorsAssumed: false, powerKw: 7.4, powerAssumed: true, location: 'Row 6' });
     const two = r.body.hubs.find((h: { name: string }) => h.name === 'Test Hub 2 · Test Nagar');
     expect(two).toMatchObject({ connectors: 1, connectorsAssumed: true, location: 'Test Nagar' });
+    expect(one.assumptionTitle).toBe('Assumption: OpenStreetMap gives no power; 7.4 kW is used.');
+    expect(two.assumptionTitle).toBe('Assumption: OpenStreetMap gives no connector count; 1 connector is used. Assumption: OpenStreetMap gives no power; 7.4 kW is used.');
     for (const h of r.body.hubs) {
       expect(typeof h.free).toBe('number');
       expect(typeof h.queue).toBe('number');

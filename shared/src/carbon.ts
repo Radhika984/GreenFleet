@@ -167,3 +167,11 @@ export function methodCards(): MethodCard[] {
     ),
   ];
 }
+
+/**
+ * One line inside the "How we count it" card, below its four factor cards, only in demo mode
+ * (no fifth card): an injected incident's van runs on accelerated demo time.
+ */
+export function demoTimeNote(pace: number): string {
+  return `Demo time: in demo mode an injected incident's van runs ${pace}× from reroute to close, so its km and kWh accrue at that pace. Decision and acknowledgement times are measured in real time.`;
+}

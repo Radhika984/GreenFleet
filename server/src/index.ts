@@ -60,6 +60,7 @@ async function main(): Promise<void> {
     charging: () => runtime?.charging ?? null,
     carbon: () => runtime?.carbon ?? null,
     rules: () => runtime?.rulesService ?? null,
+    ...(env.DEMO_MODE ? { demo: () => runtime?.demo ?? null } : {}),
   });
   const server: Server = createServer(app);
   await new Promise<void>((resolve, reject) => {
@@ -79,6 +80,7 @@ async function main(): Promise<void> {
     deviceToken: env.SIM_DEVICE_TOKEN,
     clientOrigin: env.CLIENT_ORIGIN,
     aroundTheClock: env.OPS_AROUND_THE_CLOCK,
+    demo: { enabled: env.DEMO_MODE },
     integrations: { env, sourcesPath: fileURLToPath(new URL('../data/sources.json', import.meta.url)) },
     simulator: env.SIMULATOR_MODE === 'inprocess' ? { mongoUri: env.MONGODB_URI, serverUrl: `http://127.0.0.1:${env.PORT}` } : null,
   });

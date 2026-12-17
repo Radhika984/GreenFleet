@@ -613,9 +613,9 @@ export class ChargingService implements ChargingHooks {
    * its own source and licence: in this area Open Charge Map has none, so all three
    * are OpenStreetMap records (ODbL); the caption names the sources of the hubs shown, never a fixed one.
    */
-  async hubs(): Promise<{ source: string; sourceText: string; queueEstimated: true; hubs: HubRow[] }> {
+  async hubs(): Promise<{ source: string; sourceText: string; assumptionsText: string | null; queueEstimated: true; hubs: HubRow[] }> {
     const hubs = await this.hubRows();
-    return { ...hubsCaption(hubs), queueEstimated: true, hubs };
+    return { ...hubsCaption(hubs), assumptionsText: hubAssumptionsText(hubs), queueEstimated: true, hubs };
   }
 
   private async hubRows(): Promise<HubRow[]> {
@@ -632,6 +632,7 @@ export class ChargingService implements ChargingHooks {
           id, name: c.displayName, ...chargerSource(c.source, c.sourceId, c.licence),
           connectors: c.connectors ?? st?.connectors ?? 1, connectorsAssumed: c.connectors === null,
           powerKw: c.powerKw ?? HUB_POWER_WHEN_UNKNOWN_KW.value, powerAssumed: c.powerKw === null,
+          assumptionTitle: null as string | null,
           location: c.roadName ?? c.placeLabel ?? c.address ?? null,
           free: st?.free ?? null, queue: st?.queue ?? null, waitMin: st ? Math.round(st.waitMin) : null,
           arriving: rerouting.filter((r) => r.targetId === id && r.etaAt > now).map((r) => ({ vanCode: r.v, at: r.etaAt.toISOString() })),
@@ -639,6 +640,7 @@ export class ChargingService implements ChargingHooks {
           distanceKm: r1(dx(c) / 1000),
         };
       })
+      .map((h) => ({ ...h, assumptionTitle: hubAssumptionTitle(h) }))
       .sort((a, b) => a.distanceKm - b.distanceKm);
   }
 
@@ -775,6 +777,30 @@ export function hubsCaption(hubs: { sourceName: string }[]): { source: string; s
   return { source, sourceText: source ? `from ${source} · queue is estimated` : 'queue is estimated' };
 }
 
+/**
+ * Charger assumptions: shown on the Charging screen, not in the CO₂
+ * methodology (they do not affect CO₂). The hub's native `title` tooltip (design lock §3.6).
+ */
+export function hubAssumptionTitle(h: { sourceName: string; connectors: number; connectorsAssumed: boolean; powerKw: number; powerAssumed: boolean }): string | null {
+  const parts: string[] = [];
+  if (h.connectorsAssumed) parts.push(`Assumption: ${h.sourceName} gives no connector count; ${h.connectors} connector${h.connectors === 1 ? '' : 's'} ${h.connectors === 1 ? 'is' : 'are'} used.`);
+  if (h.powerAssumed) parts.push(`Assumption: ${h.sourceName} gives no power; ${h.powerKw} kW is used.`);
+  return parts.length ? parts.join(' ') : null;
+}
+
+/** The hubs caption's assumption part, e.g. "7.4 kW and 1 connector assumed where OpenStreetMap gives none"; null when no hub shown uses one. */
+export function hubAssumptionsText(hubs: { sourceName: string; connectors: number; connectorsAssumed: boolean; powerKw: number; powerAssumed: boolean }[]): string | null {
+  const assumed = hubs.filter((h) => h.connectorsAssumed || h.powerAssumed);
+  if (!assumed.length) return null;
+  const what: string[] = [];
+  const kw = assumed.find((h) => h.powerAssumed)?.powerKw;
+  if (kw !== undefined) what.push(`${kw} kW`);
+  const n = assumed.find((h) => h.connectorsAssumed)?.connectors;
+  if (n !== undefined) what.push(`${n} connector${n === 1 ? '' : 's'}`);
+  const names = [...new Set(assumed.map((h) => h.sourceName))].sort();
+  return `${what.join(' and ')} assumed where ${names.join(' and ')} ${names.length > 1 ? 'give' : 'gives'} none`;
+}
+
 /** Where a public hub's record comes from, shown with it. */
 export function chargerSource(source: string, sourceId: string, licence: string): { source: 'osm' | 'ocm'; sourceName: string; sourceUrl: string; licence: string } {
   if (source === 'osm') {
@@ -795,6 +821,8 @@ export interface HubRow {
   connectorsAssumed: boolean;
   powerKw: number;
   powerAssumed: boolean;
+  /** Native tooltip text on the "{n} connectors" text when a value is assumed, else null. */
+  assumptionTitle: string | null;
   location: string | null;
   free: number | null;
   queue: number | null;

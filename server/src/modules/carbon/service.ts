@@ -1,5 +1,5 @@
 import {
-  carbonOf, dieselKgPerKm, factors, localDay, methodCards, roundHalfEven, scorecard, type MethodCard, type Scorecard,
+  carbonOf, demoTimeNote, dieselKgPerKm, factors, localDay, methodCards, roundHalfEven, scorecard, type MethodCard, type Scorecard,
 } from '@greenfleet/shared';
 import type { Clock } from '../../core/clock.js';
 import type { Ingest } from '../telemetry/ingest.js';
@@ -49,6 +49,8 @@ export interface CarbonPeriod {
   scenario: { km: number; dieselKgPerKm: number; evKgPerKm: number };
   scorecard: Scorecard | null;
   factors: MethodCard[];
+  /** Lines inside the "How we count it" card, below the factor cards (demo time, DEMO_MODE only). */
+  methodNotes: string[];
   days: number;
   seededDays: number;
 }
@@ -56,7 +58,8 @@ export interface CarbonPeriod {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 export class CarbonService {
-  constructor(private readonly d: { clock: Clock; ingest: Pick<Ingest, 'vans'> }) {}
+  /** `demoPace`: DEMO_MODE's pacing of injected incident vans (module ⑪), declared in the methodology. */
+  constructor(private readonly d: { clock: Clock; ingest: Pick<Ingest, 'vans'>; demoPace?: number }) {}
 
   /** The org-local date range of a period, today included where it applies. */
   range(period: Period): { from: string; to: string; label: string; heroLabel: string } {
@@ -158,6 +161,8 @@ export class CarbonService {
             })
           : null,
       factors: methodCards(),
+      // Lines inside the "How we count it" card below the factor cards: demo time in demo mode only.
+      methodNotes: this.d.demoPace ? [demoTimeNote(this.d.demoPace)] : [],
       days: t.days, seededDays: t.seededDays,
     };
   }

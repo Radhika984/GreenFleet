@@ -16,6 +16,10 @@ export const ERROR_CODES = [
   'OUT_OF_AREA',
   'RATE_LIMITED',
   'UNAVAILABLE',
+  // Module ⑪ demo injection (POST /demo/inject).
+  'INCIDENT_OPEN',
+  'INJECT_PENDING',
+  'DEMO_COOLDOWN',
   'INTERNAL',
 ] as const;
 

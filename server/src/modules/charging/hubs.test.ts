@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chargerSource, costNoteFor, hubsCaption } from './service.js';
+import { chargerSource, costNoteFor, hubAssumptionTitle, hubAssumptionsText, hubsCaption } from './service.js';
 
 /** Each public hub shows its real source and licence; the caption names only the sources shown. */
 describe('public hub source and licence (EXT-CHS-05)', () => {
@@ -24,6 +24,25 @@ describe('public hub source and licence (EXT-CHS-05)', () => {
     });
     expect(hubsCaption([{ sourceName: 'OpenStreetMap' }, { sourceName: 'Open Charge Map' }]).sourceText).toBe('from Open Charge Map and OpenStreetMap · queue is estimated');
     expect(hubsCaption([])).toEqual({ source: '', sourceText: 'queue is estimated' });
+  });
+});
+
+describe('charger assumptions on the Charging screen', () => {
+  const hub = (o: Partial<{ sourceName: string; connectors: number; connectorsAssumed: boolean; powerKw: number; powerAssumed: boolean }>) => ({
+    sourceName: 'OpenStreetMap', connectors: 2, connectorsAssumed: false, powerKw: 30, powerAssumed: false, ...o,
+  });
+
+  it('the tooltip names each assumed value and its source; none when nothing is assumed', () => {
+    expect(hubAssumptionTitle(hub({}))).toBe(null);
+    expect(hubAssumptionTitle(hub({ powerKw: 7.4, powerAssumed: true }))).toBe('Assumption: OpenStreetMap gives no power; 7.4 kW is used.');
+    expect(hubAssumptionTitle(hub({ sourceName: 'Open Charge Map', connectors: 1, connectorsAssumed: true }))).toBe('Assumption: Open Charge Map gives no connector count; 1 connector is used.');
+  });
+
+  it('the caption lists only the assumptions the hubs shown use', () => {
+    expect(hubAssumptionsText([hub({})])).toBe(null);
+    expect(hubAssumptionsText([hub({}), hub({ powerKw: 7.4, powerAssumed: true })])).toBe('7.4 kW assumed where OpenStreetMap gives none');
+    expect(hubAssumptionsText([hub({ powerKw: 7.4, powerAssumed: true }), hub({ connectors: 1, connectorsAssumed: true })])).toBe('7.4 kW and 1 connector assumed where OpenStreetMap gives none');
+    expect(hubAssumptionsText([hub({ powerKw: 7.4, powerAssumed: true }), hub({ sourceName: 'Open Charge Map', connectors: 1, connectorsAssumed: true })])).toBe('7.4 kW and 1 connector assumed where Open Charge Map and OpenStreetMap give none');
   });
 });
 

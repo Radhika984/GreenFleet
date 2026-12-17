@@ -1,0 +1,213 @@
+import { createServer, type Server } from 'node:http';
+import jwt from 'jsonwebtoken';
+import { Types } from 'mongoose';
+import request from 'supertest';
+import { io as ioClient, type Socket } from 'socket.io-client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { demoTimeNote, unproject } from '@greenfleet/shared';
+import { createApp } from '../src/app.js';
+import { SESSION_COOKIE } from '../src/core/auth.js';
+import { runningClock } from '../src/core/clock.js';
+import { createMemoryLogger } from '../src/core/log.js';
+import { syncAllIndexes } from '../src/db/mongo.js';
+import { Audit } from '../src/models/audit.js';
+import { User } from '../src/models/user.js';
+import { Login } from '../src/modules/auth/model.js';
+import { Charger } from '../src/modules/chargers/model.js';
+import { DEMO_STATE_ID, DemoState, DemoVan } from '../src/modules/demo/model.js';
+import { DEMO_MODULE } from '../src/modules/demo/service.js';
+import { Incident } from '../src/modules/incidents/model.js';
+import { PACE_NOTE } from '../src/modules/incidents/service.js';
+import { Van } from '../src/modules/vans/model.js';
+import { startRuntime, type Runtime } from '../src/runtime.js';
+import { gid, seedWorld, type World } from './fixtures/world.js';
+import { startTestDb } from './mongo.js';
+
+/**
+ * Module ⑪ end to end with DEMO_MODE on, on the real simulator, broker and pipeline: two
+ * dispatchers open Command at the same moment → one real injection on EV-07 (while it drives) →
+ * the detector and Autopilot run unchanged → demo time 30× on EV-07 only, marked in the timeline,
+ * the policy line and the methodology → Shift + O refused while the incident is open → a simulator
+ * reconnect re-applies the fault and the pacing → the daily reset closes it ("Demo reset"),
+ * audited. The rules themselves (cooldowns, waits, schedule, restart) are in demo.test.ts.
+ */
+
+const SECRET = 'test-jwt-secret-'.padEnd(40, 'x');
+const DEVICE = 'device-token-'.padEnd(32, 'd');
+const PASS = 'mqtt-pass-'.padEnd(20, 'p');
+
+let db: Awaited<ReturnType<typeof startTestDb>>;
+let http: Server;
+let port: number;
+let rt: Runtime;
+let world: World;
+let app: ReturnType<typeof createApp>;
+const dispatchers: string[] = [];
+let driverId: string;
+const log = createMemoryLogger();
+const sockets: Socket[] = [];
+const seen: { event: string; payload: unknown }[] = [];
+
+const clock = runningClock('2030-03-13T07:00:00+05:30');
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(fn: () => boolean | Promise<boolean>, ms: number, step = 200): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await wait(step);
+  }
+  return false;
+}
+const token = (sub: string, role: 'dispatcher' | 'driver', jti: string, vanId?: string) =>
+  jwt.sign({ sub, role, ...(vanId ? { vanId } : {}), jti }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+const cookie = (sub: string, role: 'dispatcher' | 'driver', vanId?: string) => `${SESSION_COOKIE}=${token(sub, role, new Types.ObjectId().toString(), vanId)}`;
+const ts = (code: string) => rt.ingest.vans.get(code)?.last.ts ?? null;
+
+beforeAll(async () => {
+  db = await startTestDb();
+  await syncAllIndexes(createMemoryLogger());
+  world = await seedWorld();
+  for (const [i, node] of [gid(6, 6), gid(10, 3)].entries()) {
+    const r = Math.floor((node - 500_000) / 100);
+    const c = (node - 500_000) % 100;
+    const x = 2000 + c * 120;
+    const y = 1500 + r * 120;
+    await Charger.create({
+      orgId: world.orgId, source: 'osm', sourceId: `node/${900 + i}`, name: `Test Hub ${i + 1}`, displayName: `Test Hub ${i + 1} · Test Nagar`,
+      ...unproject(x, y), x, y, nodeId: node, snapM: 0, connectors: 2, powerKw: null, licence: 'ODbL', seededAt: new Date(),
+    });
+  }
+  for (const [n, email] of [['Priya Nair', 'priya@test.local'], ['Rahul Mehta', 'rahul@test.local']] as const) {
+    dispatchers.push(String((await User.create({ orgId: world.orgId, email, name: n, role: 'dispatcher' }))._id));
+  }
+  const ev07 = (await Van.findOne({ code: 'EV-07' }).lean())!;
+  driverId = String((await User.create({ _id: ev07.driverId!, orgId: world.orgId, email: 'arjun@test.local', name: 'Arjun Verma', role: 'driver', vanId: ev07._id }))._id);
+
+  app = createApp({
+    env: { NODE_ENV: 'test', CLIENT_ORIGIN: 'http://localhost:5173', STORAGE_LIMIT_MB: 512 } as never,
+    log, version: 'test', auth: { jwtSecret: SECRET }, apiLimitPerMin: 10_000,
+    incidents: () => rt?.incidents ?? null, carbon: () => rt?.carbon ?? null, demo: () => rt?.demo ?? null,
+  });
+  http = createServer();
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
+  port = (http.address() as { port: number }).port;
+  rt = await startRuntime({
+    http, log, clock,
+    mqtt: { bind: '127.0.0.1', port: 0, user: 'simulator', pass: PASS },
+    jwtSecret: SECRET, deviceToken: DEVICE, clientOrigin: 'http://localhost:5173', aroundTheClock: true, seed: 'demo',
+    demo: { enabled: true, timing: { autoDelayMs: 300 } },
+    simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'incidents-sim', phoneDelayMs: () => 400 },
+  });
+  await until(() => rt.ingest.vans.size === world.vans.length && rt.chargerStatus.hubIds().length === 2, 20_000);
+  await request(app).put('/api/org/autopilot').set('Cookie', cookie(dispatchers[0]!, 'dispatcher')).send({ enabled: true }).expect(200);
+}, 300_000);
+
+afterAll(async () => {
+  for (const s of sockets) s.disconnect();
+  await rt?.stop();
+  await db?.stop();
+}, 60_000);
+
+describe('DEMO_MODE on, end to end', () => {
+  let code = '';
+
+  it('a first start after 03:00 runs that day\'s reset (nothing to reset), audited once', async () => {
+    expect(await until(async () => (await Audit.countDocuments({ action: 'demo.reset' })) === 1, 5_000)).toBe(true);
+    const a = (await Audit.findOne({ action: 'demo.reset' }).lean())!;
+    expect(a.after).toEqual({ day: '2030-03-13', incidents: [], faults: [], paced: [] });
+    expect((await DemoState.findById(DEMO_STATE_ID).lean())!.lastResetDay).toBe('2030-03-13');
+  });
+
+  it('two dispatchers open Command at the same moment: one real injection on EV-07, while it drives', async () => {
+    expect(await until(() => (rt.ingest.vans.get('EV-07')?.last.spd ?? 0) > 3 && !rt.ops.initialisingFleet, 60_000)).toBe(true);
+    const jtis = ['jti-priya', 'jti-rahul'];
+    for (const [i, jti] of jtis.entries()) {
+      await Login.create({ jti, userId: new Types.ObjectId(dispatchers[i]), method: 'demo', remember: false, createdAt: clock.now(), expiresAt: new Date(clock.now().getTime() + 3_600_000) });
+      const s = ioClient(`http://127.0.0.1:${port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: `${SESSION_COOKIE}=${token(dispatchers[i]!, 'dispatcher', jti)}` } });
+      s.onAny((event: string, payload: unknown) => {
+        if (event === 'demo:pace') seen.push({ event, payload });
+      });
+      sockets.push(s);
+    }
+    expect(await until(() => sockets.every((s) => s.connected), 5_000, 50)).toBe(true);
+    for (const s of sockets) s.emit('command:opened', {});
+    expect(await until(async () => (await Audit.countDocuments({ action: 'demo.inject' })) === 1, 130_000, 200)).toBe(true);
+    // Both reload Command: still once per sign-in.
+    for (const s of sockets) s.emit('command:opened', {});
+    await wait(1_500);
+    expect(await Audit.countDocuments({ action: 'demo.inject' })).toBe(1);
+    expect(rt.faults.isInjected('EV-07')).toBe(true);
+    expect(rt.faults.vans()).toEqual(['EV-07']);
+    for (const jti of jtis) expect((await Login.findOne({ jti }).lean())!.autoInjectDone).toBe(true);
+    const a = (await Audit.findOne({ action: 'demo.inject' }).lean())!;
+    expect(a).toMatchObject({ actor: { type: 'system' }, target: { type: 'van', id: 'EV-07' }, after: { source: 'auto', module: DEMO_MODULE + 1 } });
+    expect(dispatchers).toContain((a.after as { signedInUser: string }).signedInUser);
+    expect(await DemoVan.findOne({ v: 'EV-07' }).lean()).toMatchObject({ fault: { module: DEMO_MODULE } });
+  }, 200_000);
+
+  it('the pipeline runs unchanged; then demo time 30× on EV-07 only, in the timeline, the policy line and the methodology', async () => {
+    expect(await until(async () => !!(await Incident.findOne({ vanId: 'EV-07', type: 'battery_heat' }).lean()), 120_000, 500)).toBe(true);
+    code = (await Incident.findOne({ vanId: 'EV-07', type: 'battery_heat' }).lean())!.code;
+    expect(await until(async () => !!((await Incident.findOne({ code }).lean())!.facts as { demoPace?: unknown }).demoPace, 15_000)).toBe(true);
+    const inc = (await Incident.findOne({ code }).lean())!;
+    expect(inc).toMatchObject({ injected: true, managedBy: 'autopilot', state: 'open' });
+    expect(inc.reroute?.routeId).toBeTruthy();
+    const pace = (inc.facts as { demoPace: { scale: number; from: Date; to: Date | null } }).demoPace;
+    expect(pace).toMatchObject({ scale: 30, to: null });
+    // From the reroute: the note sits right after it in the timeline.
+    const note = inc.events.find((e) => e.kind === 'note' && e.text === PACE_NOTE.on.text)!;
+    expect(note.sub).toBe(PACE_NOTE.on.sub);
+    expect(new Date(note.at).getTime()).toBeGreaterThanOrEqual(new Date(inc.events.find((e) => e.kind === 'reroute')!.at).getTime());
+    // The decision time is a real measurement, not scaled.
+    expect((inc.facts as { decisionMs: number }).decisionMs).toBeLessThan(2000);
+    const d = await request(app).get(`/api/incidents/${code}`).set('Cookie', cookie(dispatchers[0]!, 'dispatcher')).expect(200);
+    expect(d.body.policyText).toBe('Injected demo fault · demo time 30×');
+    // Only the incident van runs on demo time.
+    expect(await until(() => ts('EV-07') === 30, 10_000)).toBe(true);
+    for (const [v, l] of rt.ingest.vans) if (v !== 'EV-07') expect(l.last.ts).toBe(1);
+    expect(seen).toContainEqual({ event: 'demo:pace', payload: { vanId: 'EV-07', scale: 30 } });
+    expect(await DemoVan.findOne({ v: 'EV-07' }).lean()).toMatchObject({ pace: 30 });
+    const carbon = await request(app).get('/api/carbon').set('Cookie', cookie(dispatchers[0]!, 'dispatcher')).expect(200);
+    // The design's four cards stay; demo time is one line inside the card.
+    expect(carbon.body.factors).toHaveLength(4);
+    expect(carbon.body.methodNotes).toEqual([demoTimeNote(30)]);
+  }, 160_000);
+
+  it('Shift + O is refused while the overheating incident is open; dispatchers only; bad input 400', async () => {
+    const r = await request(app).post('/api/demo/inject').set('Cookie', cookie(dispatchers[1]!, 'dispatcher')).send({ vanCode: 'EV-03' }).expect(409);
+    expect(r.body.error.code).toBe('INCIDENT_OPEN');
+    await request(app).post('/api/demo/inject').send({}).expect(401);
+    await request(app).post('/api/demo/inject').set('Cookie', cookie(driverId, 'driver', 'EV-07')).send({}).expect(403);
+    await request(app).post('/api/demo/inject').set('Cookie', cookie(dispatchers[1]!, 'dispatcher')).send({ vanCode: 'EV7' }).expect(400);
+    expect(await Audit.countDocuments({ action: 'demo.inject' })).toBe(1);
+  });
+
+  it('a simulator reconnect re-applies the fault and the demo time to EV-07 only', async () => {
+    const mark = log.lines.length;
+    expect(rt.broker.disconnectSimulator()).toBe(1);
+    expect(await until(() => log.lines.slice(mark).some((l) => l.msg === 'demo fault re-applied after simulator re-init' && l.van === 'EV-07'), 30_000)).toBe(true);
+    expect(log.lines.slice(mark).some((l) => l.msg === 'demo pacing re-applied after simulator re-init' && l.van === 'EV-07' && l.scale === 30)).toBe(true);
+    expect(await until(() => ts('EV-07') === 30, 15_000)).toBe(true);
+    for (const [v, l] of rt.ingest.vans) if (v !== 'EV-07') expect(l.last.ts).toBe(1);
+    expect((await Incident.findOne({ code }).lean())!.state).toBe('open');
+  }, 60_000);
+
+  it('the daily reset closes it with "Demo reset", clears the fault, returns EV-07 to normal time, audited', async () => {
+    const out = await rt.demo!.reset();
+    expect(out.incidents).toEqual([code]);
+    expect(out.faults).toEqual(['EV-07']);
+    const inc = (await Incident.findOne({ code }).lean())!;
+    expect(inc).toMatchObject({ state: 'resolved', resolution: 'Demo reset' });
+    expect((inc.facts as { demoPace: { to: Date | null } }).demoPace.to).not.toBe(null);
+    const kinds = inc.events.map((e) => `${e.kind}:${e.text}`);
+    expect(kinds.slice(-2)).toEqual([`note:${PACE_NOTE.off.text}`, 'resolved:Resolved']);
+    expect(rt.faults.vans()).toEqual([]);
+    expect(await DemoVan.countDocuments()).toBe(0);
+    expect(await until(() => ts('EV-07') === 1, 10_000)).toBe(true);
+    expect(await until(() => seen.some((s) => (s.payload as { scale: number }).scale === 1), 2_000)).toBe(true);
+    const a = (await Audit.findOne({ action: 'demo.reset' }).sort({ at: -1 }).lean())!;
+    expect(a.after).toMatchObject({ incidents: [code], faults: ['EV-07'] });
+    const d = await request(app).get(`/api/incidents/${code}`).set('Cookie', cookie(dispatchers[0]!, 'dispatcher')).expect(200);
+    expect(d.body.policyText).toBe('Injected demo fault · demo time 30×'); // it did run on demo time
+  }, 30_000);
+});
