@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { requireRole, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
-import { validate, type Validated } from '../core/validate.js';
+import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import { User } from '../models/user.js';
 import type { Sensitivity } from '../modules/rules/backtest.js';
 import type { RuleInput, RulesService } from '../modules/rules/service.js';
@@ -52,11 +52,11 @@ export function rulesRouter(deps: { auth: AuthOptions; rules: () => RulesService
     if (!s) throw new AppError(503, 'UNAVAILABLE', 'GreenFleet is starting. Try again in a moment.');
     return s;
   };
-  r.get('/rules', D, wrap(async () => svc().list()));
+  r.get('/rules', D, noInput(), wrap(async () => svc().list()));
   r.put(
     '/rules',
     D,
-    validate({ body: rulesBody }),
+    validate({ query: NO_FIELDS, body: rulesBody }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ rules: RuleInput[] }>;
       return svc().save(body.rules, await actorOf(res));
@@ -65,12 +65,12 @@ export function rulesRouter(deps: { auth: AuthOptions; rules: () => RulesService
   r.post(
     '/rules/backtest',
     D,
-    validate({ body: backtestBody }),
+    validate({ query: NO_FIELDS, body: backtestBody }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ z: Sensitivity; limitC: number; windowMin: number }>;
       return svc().backtest(body.z, body.limitC, body.windowMin);
     }),
   );
-  r.get('/integrations', D, wrap(async () => svc().integrations()));
+  r.get('/integrations', D, noInput(), wrap(async () => svc().integrations()));
   return r;
 }

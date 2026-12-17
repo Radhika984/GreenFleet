@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { VAN_CODE } from '@greenfleet/shared';
 import { requireRole, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
-import { validate, type Validated } from '../core/validate.js';
+import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import { User } from '../models/user.js';
 import type { MessageService } from '../modules/messages/service.js';
 import type { NotificationService } from '../modules/notifications/service.js';
@@ -55,7 +55,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
   r.post(
     '/messages',
     D,
-    validate({ body: z.strictObject({ vanCode: z.string().regex(VAN_CODE), text: z.string().trim().min(1).max(500) }) }),
+    validate({ query: NO_FIELDS, body: z.strictObject({ vanCode: z.string().regex(VAN_CODE), text: z.string().trim().min(1).max(500) }) }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ vanCode: string; text: string }>;
       const u = userOf(res);
@@ -66,7 +66,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
   r.post(
     '/driver/messages/:id/read',
     requireRole(deps.auth, 'driver', 'dispatcher'),
-    validate({ params: z.strictObject({ id: objectId }) }),
+    validate({ query: NO_FIELDS, body: NO_FIELDS, params: z.strictObject({ id: objectId }) }),
     wrap(async (_req, res) => {
       const u = userOf(res);
       if (u.role !== 'driver') throw new AppError(403, 'READ_ONLY', "This is a read-only view of the driver's app.");
@@ -91,7 +91,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
   r.post(
     '/notifications/read',
     D,
-    validate({ body: z.strictObject({ ids: z.union([z.literal('all'), z.array(objectId).min(1).max(50)]) }) }),
+    validate({ query: NO_FIELDS, body: z.strictObject({ ids: z.union([z.literal('all'), z.array(objectId).min(1).max(50)]) }) }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ ids: string[] | 'all' }>;
       return svc().notifications.markRead(userOf(res).userId, body.ids);
@@ -128,6 +128,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
     '/work-orders',
     D,
     validate({
+      query: NO_FIELDS,
       body: z.strictObject({
         vanCode: z.string().regex(VAN_CODE),
         task: z.string().trim().min(3).max(120),
@@ -147,19 +148,19 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
   r.get(
     '/vans/:code/work-orders',
     D,
-    validate({ params: z.strictObject({ code: z.string().regex(VAN_CODE) }) }),
+    validate({ query: NO_FIELDS, params: z.strictObject({ code: z.string().regex(VAN_CODE) }) }),
     wrap(async (_req, res) => {
       const { params } = res.locals.valid as Validated<unknown, unknown, { code: string }>;
       return svc().workOrders.listForVan(params.code);
     }),
   );
 
-  r.get('/workshops', D, wrap(async () => svc().workOrders.workshops()));
+  r.get('/workshops', D, noInput(), wrap(async () => svc().workOrders.workshops()));
 
   r.get(
     '/workshops/:id/queue',
     D,
-    validate({ params: z.strictObject({ id: objectId }) }),
+    validate({ query: NO_FIELDS, params: z.strictObject({ id: objectId }) }),
     wrap(async (_req, res) => {
       const { params } = res.locals.valid as Validated<unknown, unknown, { id: string }>;
       return svc().workOrders.queue(params.id);
@@ -170,7 +171,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
   r.post(
     '/vans',
     D,
-    validate({ body: z.strictObject({ plate: z.string().trim().min(1).max(20), model: z.literal('Tata Ace EV'), driverId: objectId.nullable() }) }),
+    validate({ query: NO_FIELDS, body: z.strictObject({ plate: z.string().trim().min(1).max(20), model: z.literal('Tata Ace EV'), driverId: objectId.nullable() }) }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ plate: string; model: 'Tata Ace EV'; driverId: string | null }>;
       res.status(201);

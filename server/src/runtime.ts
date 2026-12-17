@@ -28,6 +28,9 @@ import { VanService } from './modules/vans/service.js';
 import { WorkOrderService } from './modules/workorders/service.js';
 import { ChargingService } from './modules/charging/service.js';
 import { CarbonService } from './modules/carbon/service.js';
+import { FleetService } from './modules/fleet/service.js';
+import { MapService } from './modules/map/service.js';
+import { DriverService } from './modules/driver/service.js';
 
 /**
  * The live pipeline (architecture §4): road graph → bus → MQTT broker → ingest →
@@ -83,6 +86,10 @@ export interface Runtime {
   /** Module ⑨. */
   carbon: CarbonService;
   rulesService: RulesService;
+  /** Phase 7: organization, fleet, vans, map and the Driver app. */
+  fleet: FleetService;
+  map: MapService;
+  driver: DriverService;
   orgId: import('mongoose').Types.ObjectId;
   pipeline(): Pipeline;
   stop(): Promise<void>;
@@ -184,6 +191,27 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     orgId: org._id, clock: o.clock, log: o.log, notify, addToSimulation: (code) => ops.addVan(code),
     ...(o.revokeUser ? { revokeUser: o.revokeUser } : {}),
   });
+  const fleet = new FleetService({
+    orgId: org._id, clock: o.clock, log: o.log, ingest, graph,
+    band: (code) => detector.state(code)?.band ?? null,
+    targetPct: () => ops.chargeTargetPct,
+    placeOf: (x, y) => planner.placeOf(x, y),
+    co2TodayKg: () => carbon.today().netKg,
+    // Settings › Organization moved the depot (Q9): every part of the pipeline that knows it follows.
+    relocateDepot: async (nodeId, xy) => {
+      ingest.setDepot(xy);
+      optimizer.setDepotNode(nodeId);
+      charging.setDepot(xy);
+      const moved = await ops.relocateDepot(nodeId);
+      charging.requestReplan('depot moved');
+      return moved;
+    },
+  });
+  const map = new MapService({ graph });
+  const driver = new DriverService({
+    clock: o.clock, ingest, graph, messages, hubStatus: (id) => chargerStatus.hub(id), freeBays: () => chargerStatus.depot().freeBays,
+    nextService: (code) => fleet.nextServiceFor(code),
+  });
   await incidents.start();
   if (o.demo?.enabled) {
     demo = new DemoService({
@@ -261,7 +289,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
 
   return {
     bus, broker, ingest, ops, realtime, graph, planner, pipeline, rules, baselines, detector, chargerStatus, optimizer, faults, demo, incidents: incidents,
-    notifications, messages, workOrders, vanService, charging, carbon, rulesService, orgId: org._id,
+    notifications, messages, workOrders, vanService, charging, carbon, rulesService, fleet, map, driver, orgId: org._id,
     async stop() {
       demo?.stop();
       await incidents!.stop();

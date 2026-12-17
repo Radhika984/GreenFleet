@@ -492,6 +492,8 @@ describe('team and invites (EXT-SET-08, Q8)', () => {
     expect(acc.body.user).toMatchObject({ name: 'Neha Gupta', role: 'driver', vanId: 'EV-08' });
     expect(sessionCookie(acc)).toBeTruthy();
     expect((await User.findOne({ email: 'neha@test.local' }).lean())!.status).toBe('active');
+    const accepted = (await Audit.findOne({ action: 'user.invite_accepted' }).sort({ at: -1 }).lean())!;
+    expect(String(accepted.target?.id)).toBe(String((await User.findOne({ email: 'neha@test.local' }).lean())!._id));
     // The link works once.
     await request(app).get(`/api/invites/${token}`).expect(404);
     await request(app).post(`/api/invites/${token}/accept`).send({ password: 'another password' }).expect(404);
@@ -551,6 +553,7 @@ describe('owner admin account (ADMIN_EMAIL)', () => {
     const orgId = new Types.ObjectId(ids.orgId);
     const r1 = await seedAdmin({ email: 'Owner.Person@Example.com', orgId, clientOrigin: ORIGIN, clock: systemClock, log });
     expect(r1.status).toBe('link');
+    expect(await Audit.countDocuments({ action: 'user.admin_link', 'actor.type': 'system' })).toBe(1);
     const u = await User.findOne({ email: 'owner.person@example.com' }).lean();
     expect(u).toMatchObject({ role: 'dispatcher', status: 'active', passwordHash: null, name: 'Owner Person' });
     expect(nameFromEmail('a.b-c99@x.y')).toBe('A B C');

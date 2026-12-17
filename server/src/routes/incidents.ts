@@ -2,7 +2,7 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { requireRole, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
-import { validate, type Validated } from '../core/validate.js';
+import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import { User } from '../models/user.js';
 import { Incident } from '../modules/incidents/model.js';
 import type { Actor, IncidentService } from '../modules/incidents/service.js';
@@ -44,35 +44,35 @@ export function incidentsRouter(deps: { auth: AuthOptions; incidents: () => Inci
     return svc().list(query.state, query.limit);
   }));
 
-  r.get('/incidents/attention', D, wrap(async () => svc().attentionCards()));
+  r.get('/incidents/attention', D, noInput(), wrap(async () => svc().attentionCards()));
 
-  r.get('/incidents/:code', D, validate({ params: codeParams }), wrap(async (_req, res) => {
+  r.get('/incidents/:code', D, validate({ query: NO_FIELDS, params: codeParams }), wrap(async (_req, res) => {
     const { params } = res.locals.valid as Validated<unknown, unknown, { code: string }>;
     return svc().detail(params.code);
   }));
 
-  r.get('/incidents/:code/options', D, validate({ params: codeParams }), wrap(async (_req, res) => {
+  r.get('/incidents/:code/options', D, validate({ query: NO_FIELDS, params: codeParams }), wrap(async (_req, res) => {
     const { params } = res.locals.valid as Validated<unknown, unknown, { code: string }>;
     return svc().optionsFor(params.code);
   }));
 
-  r.post('/incidents/:code/approve', D, validate({ params: codeParams, body: z.strictObject({ optionId: optionId.optional() }) }), wrap(async (_req, res) => {
+  r.post('/incidents/:code/approve', D, validate({ query: NO_FIELDS, params: codeParams, body: z.strictObject({ optionId: optionId.optional() }) }), wrap(async (_req, res) => {
     const { params, body } = res.locals.valid as Validated<{ optionId?: string }, unknown, { code: string }>;
     return { incident: await svc().approve(params.code, body.optionId, await actorOf(res)) };
   }));
 
-  r.post('/incidents/:code/override', D, validate({ params: codeParams, body: z.strictObject({ optionId }) }), wrap(async (_req, res) => {
+  r.post('/incidents/:code/override', D, validate({ query: NO_FIELDS, params: codeParams, body: z.strictObject({ optionId }) }), wrap(async (_req, res) => {
     const { params, body } = res.locals.valid as Validated<{ optionId: string }, unknown, { code: string }>;
     return { incident: await svc().override(params.code, body.optionId, await actorOf(res)) };
   }));
 
-  r.put('/org/autopilot', D, validate({ body: z.strictObject({ enabled: z.boolean() }) }), wrap(async (_req, res) => {
+  r.put('/org/autopilot', D, validate({ query: NO_FIELDS, body: z.strictObject({ enabled: z.boolean() }) }), wrap(async (_req, res) => {
     const { body } = res.locals.valid as Validated<{ enabled: boolean }>;
     return svc().setAutopilot(body.enabled, await actorOf(res));
   }));
 
   // A driver reports a problem with their own van (EXT-DRV-08). A dispatcher's Driver view is read-only.
-  r.post('/driver/reports', requireRole(deps.auth, 'driver', 'dispatcher'), validate({ body: z.strictObject({ type: z.enum(REPORT_TYPES), note: z.string().trim().min(1).max(500) }) }), wrap(async (_req, res) => {
+  r.post('/driver/reports', requireRole(deps.auth, 'driver', 'dispatcher'), validate({ query: NO_FIELDS, body: z.strictObject({ type: z.enum(REPORT_TYPES), note: z.string().trim().min(1).max(500) }) }), wrap(async (_req, res) => {
     const u = userOf(res);
     if (u.role !== 'driver') throw new AppError(403, 'READ_ONLY', "This is a read-only view of the driver's app.");
     if (!u.vanId) throw new AppError(403, 'FORBIDDEN', 'No van is assigned to you.');
@@ -82,7 +82,7 @@ export function incidentsRouter(deps: { auth: AuthOptions; incidents: () => Inci
 
   // Login hero (EXT-AUTH-08): the latest real injected (demo) incident with a decision; until one
   // exists, the latest seeded incident, flagged seeded.
-  r.get('/public/login-hero', wrap(async () => {
+  r.get('/public/login-hero', noInput(), wrap(async () => {
     const pick = async (q: Record<string, unknown>) =>
       Incident.findOne({ ...q, type: 'battery_heat', 'facts.decisionMs': { $type: 'number' }, 'facts.marginC': { $type: 'number' } }, { code: 1, facts: 1 })
         .sort({ openedAt: -1 })

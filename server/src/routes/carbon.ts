@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { requireRole, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
-import { validate, type Validated } from '../core/validate.js';
+import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import type { CarbonService, Period } from '../modules/carbon/service.js';
 
 /** Module ⑨ (docs/data-api.md §6.6): Sustainability and the Command CO₂ tile. D = dispatcher. */
@@ -30,6 +30,6 @@ export function carbonRouter(deps: { auth: AuthOptions; carbon: () => CarbonServ
       return svc().period(query.period);
     }),
   );
-  r.get('/carbon/today', D, wrap(async () => svc().today()));
+  r.get('/carbon/today', D, noInput(), wrap(async () => svc().today()));
   return r;
 }

@@ -60,6 +60,7 @@ async function main(): Promise<void> {
     charging: () => runtime?.charging ?? null,
     carbon: () => runtime?.carbon ?? null,
     rules: () => runtime?.rulesService ?? null,
+    fleet: () => (runtime ? { fleet: runtime.fleet, map: runtime.map, driver: runtime.driver, charging: runtime.charging } : null),
     ...(env.DEMO_MODE ? { demo: () => runtime?.demo ?? null } : {}),
   });
   const server: Server = createServer(app);

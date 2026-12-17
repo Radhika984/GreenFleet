@@ -1,4 +1,4 @@
-import { HUB_POWER_WHEN_UNKNOWN_KW, localDay, localMidnight, tariffRateAt, type VanEventMsg } from '@greenfleet/shared';
+import { HUB_POWER_WHEN_UNKNOWN_KW, IST_OFFSET_MS, localDay, localMidnight, tariffRateAt, type VanEventMsg } from '@greenfleet/shared';
 import type { Types } from 'mongoose';
 import { recordAudit } from '../../core/audit.js';
 import type { Bus } from '../../core/bus.js';
@@ -618,6 +618,23 @@ export class ChargingService implements ChargingHooks {
     return { ...hubsCaption(hubs), assumptionsText: hubAssumptionsText(hubs), queueEstimated: true, hubs };
   }
 
+  /**
+   * GET /chargers (Command map markers, EXT-OCM-02): every real hub with its live, estimated
+   * state and the context line of the hub cards ('EV-07 arriving 14:38', '~18 min wait', 'EV-16 charging').
+   */
+  async chargers() {
+    const xy = new Map((await Charger.find({}, { x: 1, y: 1 }).lean()).map((c) => [String(c._id), { x: Math.round(c.x * 10) / 10, y: Math.round(c.y * 10) / 10 }]));
+    return (await this.hubRows()).map((h) => ({
+      id: h.id, name: h.name, connectors: h.connectors, location: h.location, ...(xy.get(h.id) ?? { x: 0, y: 0 }),
+      free: h.free, queue: h.queue, waitMin: h.waitMin, estimated: true as const, context: hubContext(h),
+    }));
+  }
+
+  /** The depot moved (Settings › Organization): hub distances are measured from the new position. */
+  setDepot(xy: { x: number; y: number }): void {
+    this.d.depot = xy;
+  }
+
   private async hubRows(): Promise<HubRow[]> {
     const docs = await Charger.find({}, { displayName: 1, name: 1, connectors: 1, powerKw: 1, placeLabel: 1, roadName: 1, address: 1, source: 1, sourceId: 1, licence: 1, x: 1, y: 1 }).lean();
     const now = this.d.clock.now();
@@ -808,6 +825,17 @@ export function chargerSource(source: string, sourceId: string, licence: string)
     return { source: 'osm', sourceName: 'OpenStreetMap', sourceUrl: `https://www.openstreetmap.org/${sourceId}`, licence };
   }
   return { source: 'ocm', sourceName: 'Open Charge Map', sourceUrl: `https://openchargemap.org/site/poi/details/${sourceId}`, licence };
+}
+
+const hhmmLocal = (t: Date) => new Date(t.getTime() + IST_OFFSET_MS).toISOString().slice(11, 16);
+
+/** The hub card's context after '{n} free' / 'Queue of {n}' (design: 'EV-07 arriving 14:38', '~18 min wait', 'EV-16 charging'). */
+export function hubContext(h: Pick<HubRow, 'arriving' | 'charging' | 'queue' | 'waitMin'>): string | null {
+  const a = [...h.arriving].sort((x, y) => x.at.localeCompare(y.at))[0];
+  if (a) return `${a.vanCode} arriving ${hhmmLocal(new Date(a.at))}`;
+  if (h.charging[0]) return `${h.charging[0]} charging`;
+  if (h.queue && h.waitMin !== null) return `~${h.waitMin} min wait`;
+  return null;
 }
 
 export interface HubRow {

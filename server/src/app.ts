@@ -21,6 +21,7 @@ import type { RulesService } from './modules/rules/service.js';
 import type { ChargingService } from './modules/charging/service.js';
 import { demoRouter } from './routes/demo.js';
 import type { DemoService } from './modules/demo/service.js';
+import { fleetRouter, type FleetServices } from './routes/fleet.js';
 
 export interface AppDeps {
   env: Pick<Env, 'NODE_ENV' | 'CLIENT_ORIGIN' | 'STORAGE_LIMIT_MB'>;
@@ -46,6 +47,8 @@ export interface AppDeps {
   rules?: () => RulesService | null;
   /** Module ⑪: demo injection. Given only when DEMO_MODE=true (otherwise /api/demo/* is 404). */
   demo?: () => DemoService | null;
+  /** Phase 7: organization, fleet, vans, map, chargers and the Driver app. */
+  fleet?: () => FleetServices | null;
   /** Overrides 'trust proxy' (tests use it to vary the client IP). */
   trustProxy?: boolean | number;
 }
@@ -122,6 +125,7 @@ export function createApp(deps: AppDeps): Express {
   if (deps.auth && deps.charging) app.use('/api', chargingRouter({ auth: deps.auth, charging: deps.charging }));
   if (deps.auth && deps.carbon) app.use('/api', carbonRouter({ auth: deps.auth, carbon: deps.carbon }));
   if (deps.auth && deps.demo) app.use('/api', demoRouter({ auth: deps.auth, demo: deps.demo }));
+  if (deps.auth && deps.fleet) app.use('/api', fleetRouter({ auth: deps.auth, services: deps.fleet }));
   if (deps.auth && deps.rules) app.use('/api', rulesRouter({ auth: deps.auth, rules: deps.rules }));
   if (deps.auth) app.use('/api', incidentsRouter({ auth: deps.auth, incidents: deps.incidents ?? (() => null) }));
 

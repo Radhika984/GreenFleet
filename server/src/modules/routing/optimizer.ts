@@ -85,10 +85,15 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export class RouteOptimizer {
   constructor(
     private readonly graph: RoadGraph,
-    private readonly depot: { nodeId: number; name?: string },
+    private depot: { nodeId: number; name?: string },
     private hubs: Hub[],
     private readonly status: ChargerStatusSource,
   ) {}
+
+  /** The depot moved (Settings › Organization): its option is scored at the new road node. */
+  setDepotNode(nodeId: number): void {
+    this.depot = { ...this.depot, nodeId };
+  }
 
   setHubs(hubs: Hub[]): void {
     this.hubs = hubs;

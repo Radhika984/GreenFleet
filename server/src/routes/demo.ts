@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { VAN_CODE } from '@greenfleet/shared';
 import { requireRole, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
-import { validate, type Validated } from '../core/validate.js';
+import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import { DEMO_TARGET, type DemoService } from '../modules/demo/service.js';
 
 /**
@@ -30,7 +30,7 @@ export function demoRouter(deps: { auth: AuthOptions; demo: () => DemoService | 
   r.post(
     '/demo/inject',
     D,
-    validate({ body: z.strictObject({ vanCode: z.string().regex(VAN_CODE).optional() }) }),
+    validate({ query: NO_FIELDS, body: z.strictObject({ vanCode: z.string().regex(VAN_CODE).optional() }) }),
     wrap(async (_req, res) => {
       const svc = deps.demo();
       if (!svc) throw new AppError(503, 'UNAVAILABLE', 'GreenFleet is starting. Try again in a moment.');

@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { requireRole, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
-import { validate, type Validated } from '../core/validate.js';
+import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import { User } from '../models/user.js';
 import type { ChargingService, Policy } from '../modules/charging/service.js';
 
@@ -40,23 +40,23 @@ export function chargingRouter(deps: { auth: AuthOptions; charging: () => Chargi
     return s;
   };
 
-  r.get('/charging/bays', D, wrap(async () => svc().bays()));
-  r.get('/charging/plan', D, wrap(async () => svc().plan()));
-  r.get('/charging/hubs', D, wrap(async () => svc().hubs()));
+  r.get('/charging/bays', D, noInput(), wrap(async () => svc().bays()));
+  r.get('/charging/plan', D, noInput(), wrap(async () => svc().plan()));
+  r.get('/charging/hubs', D, noInput(), wrap(async () => svc().hubs()));
   r.put(
     '/charging/smart',
     D,
-    validate({ body: z.strictObject({ enabled: z.boolean() }) }),
+    validate({ query: NO_FIELDS, body: z.strictObject({ enabled: z.boolean() }) }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ enabled: boolean }>;
       return svc().setSmart(body.enabled, await actorOf(res));
     }),
   );
-  r.get('/charging-policy', D, wrap(async () => svc().getPolicy()));
+  r.get('/charging-policy', D, noInput(), wrap(async () => svc().getPolicy()));
   r.put(
     '/charging-policy',
     D,
-    validate({ body: policySchema }),
+    validate({ query: NO_FIELDS, body: policySchema }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<Policy>;
       return svc().setPolicy(body, await actorOf(res));

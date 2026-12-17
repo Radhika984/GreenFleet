@@ -422,6 +422,11 @@ export class Ingest {
     return now - live.recvAt > this.staleMs();
   }
 
+  /** The depot moved (Settings › Organization). */
+  setDepot(xy: { x: number; y: number }): void {
+    this.o.depot = xy;
+  }
+
   atDepot(live: VanLive): boolean {
     return Math.hypot(live.x - this.o.depot.x, live.y - this.o.depot.y) <= DEPOT_RADIUS_M && live.last.spd < 1;
   }

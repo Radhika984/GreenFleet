@@ -6,7 +6,7 @@ import { VAN_CODE } from '@greenfleet/shared';
 import { readSession, requireRole, SESSION_COOKIE, userOf, type AuthOptions } from '../core/auth.js';
 import { AppError } from '../core/errors.js';
 import type { Logger } from '../core/log.js';
-import { validate, type Validated } from '../core/validate.js';
+import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import {
   authorizeUrl,
   fetchIdentity,
@@ -97,7 +97,7 @@ export function authRouter(d: AuthRouterDeps): Router {
   r.post(
     '/auth/login',
     ...loginLimiters(),
-    validate({ body: z.strictObject({ email, password: z.string().min(1).max(128), remember: z.boolean().default(false) }) }),
+    validate({ query: NO_FIELDS, body: z.strictObject({ email, password: z.string().min(1).max(128), remember: z.boolean().default(false) }) }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ email: string; password: string; remember: boolean }>;
       const s = await d.service.login(body.email, body.password, body.remember);
@@ -110,7 +110,7 @@ export function authRouter(d: AuthRouterDeps): Router {
     '/auth/demo',
     (_req, _res, next) => next(d.service.providers({ google: false, microsoft: false }).demo ? undefined : new AppError(404, 'NOT_FOUND', 'Not found.')),
     perIp(15 * 60_000, 20),
-    validate({ body: z.strictObject({ role: z.enum(['dispatcher', 'driver']) }) }),
+    validate({ query: NO_FIELDS, body: z.strictObject({ role: z.enum(['dispatcher', 'driver']) }) }),
     wrap(async (_req, res) => {
       const { body } = res.locals.valid as Validated<{ role: 'dispatcher' | 'driver' }>;
       const s = await d.service.demoLogin(body.role);
@@ -131,9 +131,9 @@ export function authRouter(d: AuthRouterDeps): Router {
       }, next);
   });
 
-  r.get('/me', requireRole(d.auth, 'dispatcher', 'driver'), wrap(async (_req, res) => d.service.me(userOf(res))));
+  r.get('/me', requireRole(d.auth, 'dispatcher', 'driver'), noInput(), wrap(async (_req, res) => d.service.me(userOf(res))));
 
-  r.get('/auth/providers', (_req, res) => {
+  r.get('/auth/providers', noInput(), (_req, res) => {
     res.json(d.service.providers({ google: !!d.oauth.google, microsoft: !!d.oauth.microsoft }));
   });
 
@@ -197,7 +197,7 @@ export function authRouter(d: AuthRouterDeps): Router {
   // ---- Invites (Q8) ----
   const tokenParam = z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 
-  r.get('/invites/:token', validate({ params: tokenParam }), wrap(async (_req, res) => {
+  r.get('/invites/:token', validate({ query: NO_FIELDS, params: tokenParam }), wrap(async (_req, res) => {
     const { params } = res.locals.valid as Validated<unknown, unknown, { token: string }>;
     return d.service.getInvite(params.token);
   }));
@@ -205,7 +205,7 @@ export function authRouter(d: AuthRouterDeps): Router {
   r.post(
     '/invites/:token/accept',
     perIp(15 * 60_000, 10),
-    validate({ params: tokenParam, body: z.strictObject({ password }) }),
+    validate({ query: NO_FIELDS, params: tokenParam, body: z.strictObject({ password }) }),
     wrap(async (_req, res) => {
       const { params, body } = res.locals.valid as Validated<{ password: string }, unknown, { token: string }>;
       const s = await d.service.acceptInvite(params.token, body.password, reqId(res));
@@ -216,11 +216,12 @@ export function authRouter(d: AuthRouterDeps): Router {
 
   // ---- Team and roles (EXT-SET-08) ----
   const D = requireRole(d.auth, 'dispatcher');
-  r.get('/users', D, wrap(async (_req, res) => d.service.listUsers(userOf(res))));
+  r.get('/users', D, noInput(), wrap(async (_req, res) => d.service.listUsers(userOf(res))));
   r.post(
     '/users/invites',
     D,
     validate({
+      query: NO_FIELDS,
       body: z.strictObject({
         email,
         name: z.string().trim().min(1).max(80),

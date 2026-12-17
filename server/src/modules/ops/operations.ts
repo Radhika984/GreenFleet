@@ -265,6 +265,40 @@ export class Operations {
     });
   }
 
+  /**
+   * Settings › Organization moved the depot (Q9: inside the area, snapped to a road; the bays move
+   * with it). Vans at the old depot (parked, waiting for a bay or on a bay) are placed at the new
+   * one with their charge and odometer and take their next job from there; a van on the road
+   * goes to the new depot at its next decision. Returns the vans moved.
+   */
+  async relocateDepot(nodeId: number): Promise<string[]> {
+    const old = this.depot;
+    this.depotNode = nodeId;
+    this.depot = this.d.graph.xyOf(nodeId);
+    const moved: string[] = [];
+    for (const ov of this.vans.values()) {
+      const live = this.live(ov.code);
+      if (!live || Math.hypot(live.x - old.x, live.y - old.y) > 150 || live.last.spd >= 1) continue;
+      moved.push(ov.code);
+      await this.serial(ov.code, async () => {
+        const now = this.d.clock.now();
+        await this.releaseBay(ov);
+        await Route.updateMany({ v: ov.code, active: true }, { $set: { active: false, endedAt: now }, $unset: { geom: '', nodeIds: '' } });
+        ov.phase = 'unknown';
+        ov.routeId = null;
+        ov.chargeTo = null;
+        ov.pending = null;
+        ov.initAt = now.getTime();
+        await this.cmd(ov.code, 'init', {
+          x: round1(this.depot.x), y: round1(this.depot.y), hdg: 0, soc: live.last.soc, odo: live.last.odo,
+          kwhPerKm: this.d.ingest.kwhPerKmOf(ov.code), capacityKwh: ov.capacityKwh, driver: ov.driver,
+        });
+      });
+    }
+    this.d.log.info('depot relocated', { nodeId, moved });
+    return moved;
+  }
+
   // ---- decisions ---------------------------------------------------------------------------
 
   private live(code: string) {
@@ -416,6 +450,13 @@ export class Operations {
     const live = this.live(ov.code)!;
     const now = this.d.clock.now();
     if (!r.keepBay) await this.releaseBay(ov);
+    // A route replaced mid-way (a reroute, a new trip) keeps its distance and energy (Trips today).
+    if (ov.routeId) {
+      await Route.updateOne(
+        { routeId: ov.routeId, active: true },
+        { $set: { endOdo: live.last.odo, kwh: Math.round((live.kwhCounter - ov.routeKwhStart) * 1000) / 1000 } },
+      );
+    }
     await Route.updateMany({ v: ov.code, active: true }, { $set: { active: false, endedAt: now }, $unset: { geom: '', nodeIds: '' } });
     const routeId = r.routeId ?? `R-${ov.code}-${now.getTime().toString(36)}`;
     await Route.create({

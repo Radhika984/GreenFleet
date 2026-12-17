@@ -313,6 +313,9 @@ describe('driver reports (EXT-DRV-08)', () => {
     const r = await request(app).post('/api/driver/reports').set('Cookie', cookie(driverId, 'driver', 'EV-07')).send({ type: 'Warning light', note: 'Amber light on the dash' }).expect(200);
     const inc = (await Incident.findOne({ code: r.body.incidentCode }).lean())!;
     expect(inc).toMatchObject({ type: 'driver_report', vanId: 'EV-07', state: 'open', note: 'Amber light on the dash' });
+    const audit = (await Audit.findOne({ action: 'incident.driver_report', 'target.id': inc.code }).lean())!;
+    expect(audit.actor).toMatchObject({ type: 'user' });
+    expect(String(audit.actor!.id)).toBe(driverId);
     const ro = await request(app).post('/api/driver/reports').set('Cookie', cookie(dispatcherId, 'dispatcher')).send({ type: 'Other', note: 'x' }).expect(403);
     expect(ro.body.error.code).toBe('READ_ONLY');
     await request(app).post('/api/driver/reports').set('Cookie', cookie(driverId, 'driver', 'EV-07')).send({ type: 'Engine', note: 'x' }).expect(400);
