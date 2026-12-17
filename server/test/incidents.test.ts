@@ -425,6 +425,9 @@ describe('DEMO_MODE off (module ⑪): no demo behaviour at all', () => {
     const inc = (await Incident.findOne({ injected: true }).lean())!;
     expect((inc.facts as { demoPace?: unknown }).demoPace).toBeUndefined();
     expect(inc.events.some((e) => e.kind === 'note' && /Demo time/.test(e.text))).toBe(false);
+    // Its estimated arrival stayed in real time: the route implies a road speed, not 30×.
+    const route = (await Route.findOne({ routeId: inc.reroute!.routeId! }).lean())!;
+    expect(route.lengthM / 1000 / ((route.etaAt.getTime() - route.startedAt.getTime()) / 3_600_000)).toBeLessThan(120);
     const d = await request(app).get(`/api/incidents/${inc.code}`).set('Cookie', cookie(dispatcherId, 'dispatcher')).expect(200);
     expect(d.body.policyText).toBe('Injected demo fault');
   }, 20_000);

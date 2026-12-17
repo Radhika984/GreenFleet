@@ -19,6 +19,9 @@ import { DEMO_MODULE } from '../src/modules/demo/service.js';
 import { Incident } from '../src/modules/incidents/model.js';
 import { PACE_NOTE } from '../src/modules/incidents/service.js';
 import { Van } from '../src/modules/vans/model.js';
+import { Push } from '../src/modules/incidents/model.js';
+import { Route } from '../src/modules/ops/model.js';
+import { ChargingSession } from '../src/modules/charging/model.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
 import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
@@ -166,6 +169,19 @@ describe('DEMO_MODE on, end to end', () => {
     expect(await until(() => ts('EV-07') === 30, 10_000)).toBe(true);
     for (const [v, l] of rt.ingest.vans) if (v !== 'EV-07') expect(l.last.ts).toBe(1);
     expect(seen).toContainEqual({ event: 'demo:pace', payload: { vanId: 'EV-07', scale: 30 } });
+    // The estimated arrival is rescaled to demo time everywhere: the push, the
+    // "planned" row, the route and the charging session agree, and imply a 30× speed.
+    const paced = (await Incident.findOne({ code }).lean())!;
+    const planned = paced.events.find((e) => e.kind === 'planned')!;
+    const push = (await Push.findOne({ pushId: paced.reroute!.pushId! }).lean())!;
+    expect((push.payload as { route: { arriveAt: string } }).route.arriveAt).toBe(new Date(planned.at).toISOString());
+    const route = (await Route.findOne({ routeId: paced.reroute!.routeId! }).lean())!;
+    const kmh = (r: { lengthM: number; startedAt: Date; etaAt: Date }) => r.lengthM / 1000 / ((r.etaAt.getTime() - r.startedAt.getTime()) / 3_600_000);
+    expect(kmh(route)).toBeGreaterThan(150); // 30× a city speed; at 1× it stays under 120 km/h
+    expect(Math.abs(new Date(planned.at).getTime() - route.etaAt.getTime())).toBeLessThan(60_000);
+    const session = (await ChargingSession.findOne({ incidentCode: code, source: 'urgent' }).lean())!;
+    expect(session.plannedStart!.getTime()).toBeGreaterThanOrEqual(new Date(planned.at).getTime());
+    expect(session.plannedStart!.getTime() - new Date(planned.at).getTime()).toBeLessThan(60 * 60_000);
     expect(await DemoVan.findOne({ v: 'EV-07' }).lean()).toMatchObject({ pace: 30 });
     const carbon = await request(app).get('/api/carbon').set('Cookie', cookie(dispatchers[0]!, 'dispatcher')).expect(200);
     // The design's four cards stay; demo time is one line inside the card.

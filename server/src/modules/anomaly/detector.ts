@@ -422,6 +422,25 @@ export class Detector {
     };
   }
 
+  /**
+   * Restores open alarms after a restart, from the open incidents that hold
+   * them, before the first sample is scored: the alarm continues (it clears by its usual rule)
+   * instead of being raised a second time. Returns how many were restored.
+   */
+  restore(alarms: { v: string; kind: DetectionKind; openedAt: number }[]): number {
+    let n = 0;
+    for (const a of alarms) {
+      const w = this.watch(a.v);
+      const ep = a.kind === 'battery_heat' ? w.heat : a.kind === 'pack_hot' ? w.packHot : a.kind === 'discharge_high' ? w.metric.discharge : a.kind === 'voltage_sag' ? w.metric.sagPerKw : null;
+      if (ep) Object.assign(ep, { open: true, openedAt: a.openedAt, run: DEBOUNCE_SAMPLES, clearRun: 0 });
+      else if (a.kind === 'low_charge' || a.kind === 'idle' || a.kind === 'telemetry_delay') w.rule[a.kind] = true;
+      else continue;
+      n++;
+    }
+    if (n) this.d.log.info('open alarms restored', { alarms: alarms.map((a) => `${a.v}:${a.kind}`) });
+    return n;
+  }
+
   /** Every detection currently open. */
   openDetections(): { v: string; kind: DetectionKind }[] {
     const out: { v: string; kind: DetectionKind }[] = [];

@@ -136,6 +136,9 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     bus, ingest, baselines, rules, log: o.log, clock: o.clock,
     simulatorGate: { onlineSince: () => (simState === 'online' ? simSince : null), graceMs: SIM_RECONNECT_GRACE_MS },
   });
+  // Open alarms continue across a restart: restored from the open incidents
+  // before the first sample is scored.
+  detector.restore(await IncidentService.openAlarms(org._id));
   detector.start();
   const stopRetention = startTelemetryRetention({ clock: o.clock, log: o.log });
   const realtime = startRealtime({

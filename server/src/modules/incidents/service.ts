@@ -195,6 +195,19 @@ export class IncidentService {
     return next;
   }
 
+  /**
+   * The detector alarms held by open incidents, restored into the detector at
+   * start-up so a restart neither raises them again nor loses their clearing. A heat incident
+   * holds its alarm while `resolve.detectionOpen`; the others resolve when theirs clears.
+   */
+  static async openAlarms(orgId: Types.ObjectId): Promise<{ v: string; kind: DetectionKind; openedAt: number }[]> {
+    const kindOf = new Map(Object.entries(KIND_TYPE).map(([k, m]) => [m!.type, k as DetectionKind]));
+    const docs = await Incident.find({ orgId, state: 'open', type: { $in: [...kindOf.keys()] } }, { vanId: 1, type: 1, detectedAt: 1, resolve: 1 }).lean();
+    return docs
+      .filter((d) => d.type !== 'battery_heat' || d.resolve?.detectionOpen !== false)
+      .map((d) => ({ v: d.vanId, kind: kindOf.get(d.type as IncidentType)!, openedAt: (d.detectedAt ?? new Date()).getTime() }));
+  }
+
   private findOpen(van: string, type: IncidentType): OpenRef | null {
     for (const r of this.open.values()) if (r.vanId === van && r.type === type) return r;
     return null;
@@ -215,10 +228,10 @@ export class IncidentService {
     const at = new Date(det.at);
     const existing = this.findOpen(det.v, map.type);
     if (existing) {
-      await Incident.updateOne({ _id: existing.id }, {
-        $set: { 'resolve.detectionOpen': true },
-        $push: { events: { at, kind: 'detected', text: 'Detected again', sub: this.detectedSub(det) } },
-      });
+      // One "detected" row per incident: the alarm is open again on the same
+      // open incident, with no second row. A new alarm after the incident closed is a new incident.
+      await Incident.updateOne({ _id: existing.id }, { $set: { 'resolve.detectionOpen': true } });
+      this.d.log.info('detection on an open incident', { code: existing.code, van: det.v, kind: det.kind });
       return this.publish(existing.code);
     }
 
@@ -417,6 +430,15 @@ export class IncidentService {
     );
     const decisionMs = performance.now() - t0;
     const now = this.d.clock.now();
+    // Demo time: when this reroute runs at 30× (an injected heat incident in demo
+    // mode, or a van already on demo time), the estimated arrival is rescaled everywhere it is shown:
+    // the push, the "planned" timeline row, the route and the charging session.
+    const pace = this.paceFor(ref);
+    const arriveAt = pace > 1 ? now.getTime() + Math.max(0, stop.arriveAt - now.getTime()) / pace : stop.arriveAt;
+    if (pace > 1) {
+      const r = await Route.findOne({ routeId }, { etaAt: 1 }).lean();
+      if (r) await Route.updateOne({ routeId }, { $set: { etaAt: new Date(now.getTime() + Math.max(0, r.etaAt.getTime() - now.getTime()) / pace) } });
+    }
 
     // Detour cost (EXT-INC-09): new ETA chain of the remaining drops − old.
     const chargeMin = stop.chargeMin;
@@ -426,7 +448,7 @@ export class IncidentService {
     const push = await this.push(ref, {
       kind: 'reroute',
       alert: { title: `Go to ${opt.name}`, body: ref.type === 'battery_heat' ? 'Battery running hot. Drive to the charger now.' : `Charge is low. Top up at the charger${after}.` },
-      route: { routeId, to: opt.name, km: r1(opt.distanceKm), arriveAt: new Date(stop.arriveAt).toISOString(), afterDrop: stop.afterDrop?.n ?? null },
+      route: { routeId, to: opt.name, km: r1(opt.distanceKm), arriveAt: new Date(arriveAt).toISOString(), afterDrop: stop.afterDrop?.n ?? null },
     });
 
     const actorText = actor.type === 'autopilot' ? 'Autopilot' : actor.name;
@@ -450,7 +472,7 @@ export class IncidentService {
               text: actor.type === 'autopilot' ? `Reroute chosen, ${scored.options.length} chargers scored` : `Rerouted by ${actorText}`,
               sub: actor.type === 'autopilot' ? whyChosen(opt, scored.options) : `To ${opt.name}, ${r1(opt.distanceKm)} km`,
             },
-            { at: new Date(stop.arriveAt), kind: 'planned', text: 'Arrive and start charging', sub: opt.kind === 'depot' ? 'At a depot bay' : `${opt.name}, queue is estimated`, estimate: true },
+            { at: new Date(arriveAt), kind: 'planned', text: 'Arrive and start charging', sub: opt.kind === 'depot' ? 'At a depot bay' : `${opt.name}, queue is estimated`, estimate: true },
           ],
         },
       },
@@ -464,11 +486,17 @@ export class IncidentService {
     // The charging plan: an urgent session that never moves (module ⑧).
     await this.d.charging?.urgent({
       vanCode: ref.vanId, kind: opt.kind, chargerId: opt.chargerId, bayN, reason: ref.type === 'battery_heat' ? 'heat' : 'low',
-      arriveAt: stop.arriveAt, chargeMin, waitMin: opt.waitMin, powerKw, incidentCode: ref.code,
+      arriveAt, chargeMin, waitMin: opt.waitMin, powerKw, incidentCode: ref.code,
     }).catch((err: unknown) => this.d.log.error('urgent charging session not stored', { code: ref.code, err }));
     this.d.log.info('incident reroute', { code: ref.code, van: ref.vanId, to: opt.name, by: createdBy, decisionMs: r1(decisionMs) });
     await this.paceOn(ref, now);
     await this.publish(ref.code);
+  }
+
+  /** The time scale a reroute of this incident runs at: 30 for an injected heat incident in demo mode (or a van already on demo time), else 1. */
+  private paceFor(ref: OpenRef): number {
+    if (!this.d.demoPacing || ref.type !== 'battery_heat') return 1;
+    return this.d.faults.pace(ref.vanId) > 1 || this.d.faults.isInjected(ref.vanId) ? DEMO_PACE : 1;
   }
 
   /** Demo pacing on (EXT-DEMO-04): an injected heat incident's van, from its (first) reroute. */
