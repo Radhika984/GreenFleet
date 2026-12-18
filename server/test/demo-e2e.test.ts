@@ -164,7 +164,8 @@ describe('DEMO_MODE on, end to end', () => {
     expect(note.sub).toBe(PACE_NOTE.on.sub);
     expect(new Date(note.at).getTime()).toBeGreaterThanOrEqual(new Date(inc.events.find((e) => e.kind === 'reroute')!.at).getTime());
     // The decision time is a real measurement, not scaled.
-    expect((inc.facts as { decisionMs: number }).decisionMs).toBeLessThan(2000);
+    const dms = (inc.facts as { decisionMs: number }).decisionMs;
+    expect(Number.isFinite(dms) && dms > 0).toBe(true); // recorded, unscaled; the 2 s bound is in decision-time.slow.test.ts
     const d = await request(app).get(`/api/incidents/${code}`).set('Cookie', cookie(dispatchers[0]!, 'dispatcher')).expect(200);
     expect(d.body.policyText).toBe('Injected demo fault · demo time 30×');
     // Only the incident van runs on demo time.

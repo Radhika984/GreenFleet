@@ -174,7 +174,7 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
     const f = inc.facts as Record<string, unknown>;
     expect(typeof f.decisionMs).toBe('number');
     expect(f.decisionMs as number).toBeGreaterThan(0);
-    expect(f.decisionMs as number).toBeLessThan(2000);
+    expect(Number.isFinite(f.decisionMs)).toBe(true); // recorded; the 2 s bound is in decision-time.slow.test.ts
     expect(f.candidatesScored).toBeGreaterThanOrEqual(2);
     expect(f.plate).toBe('UP16 T 1000');
     expect(f.driverName).toBe('Arjun Verma');
