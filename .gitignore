@@ -13,3 +13,9 @@ playwright-report/
 
 # VS Code "GitHub Copilot app modernization" extension runtime (local only, never committed)
 .github/modernize/
+
+# Client build and Playwright output (regenerated on every run)
+client/dist/
+client/test-results/
+client/playwright-report/
+client/screens/

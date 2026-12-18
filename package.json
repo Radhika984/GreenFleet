@@ -10,11 +10,12 @@
   "workspaces": [
     "shared",
     "simulator",
-    "server"
+    "server",
+    "client"
   ],
   "scripts": {
     "build": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run build -w @greenfleet/server",
-    "typecheck": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run typecheck -w @greenfleet/server && npm run typecheck -w @greenfleet/simulator",
+    "typecheck": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run typecheck -w @greenfleet/server && npm run typecheck -w @greenfleet/simulator && npm run typecheck -w @greenfleet/client",
     "dev": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run dev -w @greenfleet/server",
     "start": "npm run start -w @greenfleet/server",
     "migrate": "npm run build -w @greenfleet/shared && npm run migrate -w @greenfleet/server",
@@ -23,7 +24,8 @@
     "seed": "npm run build -w @greenfleet/shared && npm run seed -w @greenfleet/server",
     "admin-link": "npm run admin-link -w @greenfleet/server",
     "dev:sim": "npm run build -w @greenfleet/shared && npm run dev -w @greenfleet/simulator",
-    "sweep": "npm run sweep -w @greenfleet/server --"
+    "sweep": "npm run sweep -w @greenfleet/server --",
+    "e2e": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run e2e -w @greenfleet/client"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

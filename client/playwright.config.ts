@@ -1,0 +1,49 @@
+import { defineConfig } from '@playwright/test';
+
+/**
+ * Phase 8 e2e: the real server on an in-memory MongoDB seeded from the cached OSM / OCM downloads
+ * (server/test/e2e/stack.ts, port 4100), and Vite on 5174 proxying to it. Widths 390, 768 and
+ * 1440 px are covered inside the specs (design-lock §1.8). Runs one worker: every spec shares one
+ * live simulation, as the hosted demo does.
+ */
+const API_PORT = 4100;
+const WEB_PORT = 5174;
+
+export default defineConfig({
+  testDir: './e2e',
+  globalSetup: './e2e/global-setup.ts',
+  outputDir: './test-results',
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  reporter: [['list'], ['html', { open: 'never', outputFolder: './playwright-report' }]],
+  use: {
+    baseURL: `http://localhost:${WEB_PORT}`,
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+    timezoneId: 'Asia/Kolkata',
+    locale: 'en-IN',
+    trace: 'retain-on-failure',
+  },
+  webServer: [
+    {
+      command: 'npx tsx test/e2e/stack.ts',
+      cwd: '../server',
+      env: { GF_E2E_PORT: String(API_PORT), GF_E2E_ORIGIN: `http://localhost:${WEB_PORT}` },
+      url: `http://127.0.0.1:${API_PORT}/api/health`,
+      timeout: 240_000,
+      reuseExistingServer: !!process.env.GF_E2E_REUSE,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+    {
+      command: `npx vite --port ${WEB_PORT} --strictPort`,
+      env: { GF_API: `http://127.0.0.1:${API_PORT}` },
+      url: `http://localhost:${WEB_PORT}/login`,
+      timeout: 60_000,
+      reuseExistingServer: !!process.env.GF_E2E_REUSE,
+    },
+  ],
+});

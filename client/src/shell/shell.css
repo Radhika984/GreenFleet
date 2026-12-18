@@ -1,0 +1,39 @@
+/* Shell layout: values from the sources' <nav> and <main> (design-lock §1.8, §2). */
+.gf-root { min-height: 100vh; display: flex; flex-wrap: wrap; background: #F5F4EF; color: #14161A; font-family: var(--sans); font-size: 14px; }
+.gf-side { flex: 1 1 232px; max-width: 100%; box-sizing: border-box; padding: 16px 12px; background: #111317; color: #FFFFFF; display: flex; flex-direction: column; gap: 6px; }
+.gf-side-top { display: flex; align-items: center; gap: 8px; }
+.gf-items { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.gf-spacer { flex: 1; min-height: 24px; }
+.gf-main { flex: 999 1 560px; min-width: 0; padding: 18px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
+.gf-main.cmd { padding-bottom: 24px; }
+.gf-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The sidebar's Search button (#1A1D21, border #2A2D33). */
+.gf-dark-btn { display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 10px; border-radius: 9px; border: 1px solid #2A2D33; background: #1A1D21; color: #9AA0A8; font-size: 13px; box-sizing: border-box; }
+.gf-search { margin-bottom: 10px; }
+.gf-signout { font-size: 12px; color: #8FA3FF; }
+.gf-signout:hover { color: #8FA3FF; }
+.gf-menu-only { display: none; }
+
+/*
+ * Phone and tablet: where the design's flex-wrap stacks the sidebar on top
+ * (below 232 + 560 px), the sidebar becomes a menu. Same components; only rearranged.
+ */
+@media (max-width: 791px) {
+  .gf-root { align-content: flex-start; }
+  .gf-side { flex-basis: 100%; padding: 12px; }
+  .gf-side-top > div:first-child { padding: 0 4px !important; }
+  .gf-side-only { display: none; }
+  .gf-menu-only { display: flex; }
+  .gf-items { display: none; }
+  .gf-side.open .gf-items { display: flex; padding-top: 6px; }
+  .gf-spacer { display: none; }
+  .gf-main { padding: 16px 16px 24px; }
+}
+
+/* Touch targets of at least 44 px on phones and tablets. */
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .gf-dark-btn, .ni, .btn { min-height: 44px; }
+  .gf-menu-only[aria-label='Search'] { width: 44px; padding: 0; }
+  .gf-signout { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
+}

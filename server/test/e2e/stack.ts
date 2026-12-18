@@ -1,0 +1,128 @@
+/**
+ * The Playwright back end (Phase 8): the real server on an in-memory MongoDB replica set, seeded by
+ * the real seed from the cached OpenStreetMap and Open Charge Map downloads in server/data/ (git-
+ * ignored; run `npm run seed` once to create them), with DEMO_MODE on, the simulator in process
+ * and a fixed clock, so every run starts from the same state. Not a test file; started by
+ * client/playwright.config.ts. Never touches the developer's MongoDB.
+ *
+ * The clock is in the future (as in the server tests) because MongoDB's TTL indexes expire by real
+ * time: a past clock would let them delete fresh telemetry and invites at once.
+ *
+ *   GF_E2E_PORT (default 4100)  GF_E2E_AT (default 2030-03-13T14:30:00+05:30)
+ */
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../../src/app.js';
+import { parseEnv } from '../../src/config/env.js';
+import { runningClock } from '../../src/core/clock.js';
+import { createLogger } from '../../src/core/log.js';
+import { runMigrations } from '../../src/db/migrations.js';
+import { syncAllIndexes } from '../../src/db/mongo.js';
+import { migrations } from '../../src/migrations/index.js';
+import { AuthService } from '../../src/modules/auth/service.js';
+import { startRuntime, type Runtime } from '../../src/runtime.js';
+import { runSeed } from '../../src/seed/run.js';
+import { seedAdmin } from '../../src/seed/admin.js';
+import { Org } from '../../src/models/org.js';
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startTestDb } from '../mongo.js';
+
+export const E2E_DEMO = {
+  dispatcherEmail: 'dispatcher@demo.greenfleet.test',
+  dispatcherPassword: 'demo-dispatcher-pass',
+  driverEmail: 'driver@demo.greenfleet.test',
+  driverPassword: 'demo-driver-pass',
+};
+
+const port = Number(process.env.GF_E2E_PORT ?? 4100);
+const at = process.env.GF_E2E_AT ?? '2030-03-13T14:30:00+05:30';
+const clientOrigin = process.env.GF_E2E_ORIGIN ?? 'http://localhost:5174';
+const dataDir = fileURLToPath(new URL('../../data', import.meta.url));
+const ocmFile = `${dataDir}/ocm.json`;
+if (!existsSync(`${dataDir}/osm`) || !existsSync(ocmFile)) {
+  console.error('[e2e] server/data/ has no cached OSM / OCM downloads. Run `npm run seed` once (it downloads and caches them).');
+  process.exit(1);
+}
+
+// The seed writes sources.json into its data directory; seed from a temporary copy so the committed
+// server/data/sources.json is never touched by a test run.
+// Windows ends the process without running the stop handler, so earlier copies are removed here.
+for (const d of readdirSync(tmpdir())) if (d.startsWith('greenfleet-e2e-data-')) rmSync(join(tmpdir(), d), { recursive: true, force: true });
+const seedDir = mkdtempSync(join(tmpdir(), 'greenfleet-e2e-data-'));
+cpSync(`${dataDir}/osm`, `${seedDir}/osm`, { recursive: true });
+cpSync(ocmFile, `${seedDir}/ocm.json`);
+const log = createLogger(undefined, (process.env.GF_E2E_LOG as 'info' | 'warn' | undefined) ?? 'warn');
+const db = await startTestDb();
+const secret = 'e2e-jwt-secret-'.padEnd(48, 'x');
+const env = parseEnv({
+  NODE_ENV: 'test', PORT: String(port), MONGODB_URI: db.uri, JWT_SECRET: secret, CLIENT_ORIGIN: clientOrigin,
+  MQTT_SIM_PASS: 'e2e-mqtt-pass-'.padEnd(20, 'p'), SIM_DEVICE_TOKEN: 'e2e-device-'.padEnd(32, 'd'), SIMULATOR_MODE: 'inprocess',
+  DEMO_MODE: 'true', DEMO_DISPATCHER_EMAIL: E2E_DEMO.dispatcherEmail, DEMO_DISPATCHER_PASSWORD: E2E_DEMO.dispatcherPassword,
+  DEMO_DRIVER_EMAIL: E2E_DEMO.driverEmail, DEMO_DRIVER_PASSWORD: E2E_DEMO.driverPassword, MQTT_PORT: '1883', MQTT_BIND: '127.0.0.1', // env check only; the broker below binds port 0 (any free port)
+});
+
+await runMigrations(migrations, log);
+await syncAllIndexes(log);
+const clock = runningClock(at);
+const t0 = Date.now();
+await runSeed({
+  log, dataDir: seedDir, overpassUrl: 'http://offline.invalid', refresh: false, today: clock.now(), dispatchPhone: '+911200000000',
+  ocmPois: (JSON.parse(readFileSync(ocmFile, 'utf8')) as { pois: never[] }).pois,
+  demo: E2E_DEMO,
+});
+// A test-only set-password link (a made-up address, never the owner's ADMIN_EMAIL) for the Set password page tests.
+const org = (await Org.findOne({}, { _id: 1 }).lean())!;
+// Several, so the test can run again against a back end that is kept running (GF_E2E_REUSE).
+const adminInviteUrls: string[] = [];
+for (let i = 1; i <= 8; i++) {
+  const a = await seedAdmin({ email: `admin${i}@e2e.greenfleet.test`, orgId: org._id, clientOrigin, clock, log });
+  if (a.status === 'link') adminInviteUrls.push(a.url);
+}
+export const E2E_STATE = process.env.GF_E2E_STATE ?? join(tmpdir(), 'greenfleet-e2e-state.json');
+writeFileSync(E2E_STATE, JSON.stringify({ adminInviteUrls }));
+console.info(`[e2e] seeded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+
+
+let runtime: Runtime | null = null;
+const authService = new AuthService({
+  jwtSecret: secret, clock, log,
+  demo: { enabled: true, dispatcherEmail: E2E_DEMO.dispatcherEmail, driverEmail: E2E_DEMO.driverEmail },
+  dispatchPhone: env.DISPATCH_PHONE, clientOrigin,
+});
+const sessionValid = (s: { userId: string; role: string; jti: string | null }) => authService.sessionValid(s);
+const app = createApp({
+  env, log, version: 'e2e', health: { pipeline: () => runtime?.pipeline() ?? null },
+  auth: { jwtSecret: secret, sessionValid },
+  authRoutes: { service: authService, oauth: {}, oauthRedirectBase: env.OAUTH_REDIRECT_BASE },
+  incidents: () => runtime?.incidents ?? null,
+  work: () => runtime,
+  charging: () => runtime?.charging ?? null,
+  carbon: () => runtime?.carbon ?? null,
+  rules: () => runtime?.rulesService ?? null,
+  fleet: () => (runtime ? { fleet: runtime.fleet, map: runtime.map, driver: runtime.driver, charging: runtime.charging } : null),
+  demo: () => runtime?.demo ?? null,
+  apiLimitPerMin: 10_000,
+});
+const http = createServer(app);
+await new Promise<void>((r) => http.listen(port, '127.0.0.1', () => r()));
+runtime = await startRuntime({
+  http, log, clock,
+  mqtt: { bind: '127.0.0.1', port: 0, user: env.MQTT_SIM_USER, pass: env.MQTT_SIM_PASS },
+  jwtSecret: secret, sessionValid, revokeUser: (id) => authService.revokeUser(id),
+  deviceToken: env.SIM_DEVICE_TOKEN, clientOrigin, aroundTheClock: true, demo: { enabled: true },
+  integrations: { env, sourcesPath: `${dataDir}/sources.json` },
+  simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'e2e' },
+});
+authService.setEndSockets((jti) => runtime?.realtime.endSession(jti));
+console.info(`[e2e] READY on http://127.0.0.1:${port} (clock ${at})`);
+
+const stop = () => {
+  rmSync(seedDir, { recursive: true, force: true });
+  void (runtime?.stop() ?? Promise.resolve()).finally(() => void db.stop().finally(() => process.exit(0)));
+  setTimeout(() => process.exit(0), 10_000).unref();
+};
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

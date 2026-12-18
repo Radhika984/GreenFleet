@@ -1,0 +1,85 @@
+/*
+ * Foundations: tokens and the shared classes, copied from the <helmet><style> blocks of
+ * design/source/*.dc.html (design-lock §1). Values are exact; nothing here is new styling.
+ */
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+
+:root {
+  --ground: #F5F4EF;
+  --card: #FFFFFF;
+  --line: #E6E3DB;
+  --thead: #FAFAF7;
+  --divider: #EFEDE7;
+  --ink: #14161A;
+  --ink-2: #4A505A;
+  --ink-3: #646A75;
+  --muted: #9AA0A8;
+  --strong: #D5D1C6;
+  --accent: #2347E6;
+  --accent-hover: #1B39C2;
+  --accent-tint: #EEF1FE;
+  --accent-border: #C9D3FA;
+  --accent-soft: #DCE3FB;
+  --accent-row: #F5F7FF;
+  --ok: #13795B;
+  --ok-bg: #E6F4EE;
+  --watch: #D98A0B;
+  --watch-text: #8A4D00;
+  --watch-bg: #FDF3E2;
+  --crit: #E8492F;
+  --crit-text: #B4301A;
+  --crit-bg: #FDECE8;
+  --crit-border: #F1B8AB;
+  --chg: #0B7C8C;
+  --chg-text: #0B6874;
+  --chg-bg: #E3F4F6;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+body { margin: 0; background: var(--ground); }
+a { color: #2347E6; }
+a:hover { color: #1B39C2; }
+button, input, select, textarea { font-family: inherit; }
+button { cursor: pointer; }
+
+.mono { font-family: var(--mono); }
+.card { background: #FFFFFF; border: 1px solid #E6E3DB; border-radius: 14px; }
+.cap { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #7D838E; font-weight: 600; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 9px; border: 1px solid #D5D1C6; background: #FFFFFF; color: #14161A; font-size: 13px; font-weight: 500; text-decoration: none; box-sizing: border-box; }
+.btn:hover { background: #F5F4EF; color: #14161A; }
+.btn.pri { background: #14161A; border-color: #14161A; color: #FFFFFF; }
+.btn.pri:hover { background: #2A2D33; color: #FFFFFF; }
+/* Disabled .btn (design-lock §1.4, as Fleet "Previous"). */
+.btn:disabled, .btn[aria-disabled='true'] { color: #9AA0A8; background: #FFFFFF; border-color: #D5D1C6; cursor: default; }
+.btn.pri:disabled { color: #9AA0A8; background: #FFFFFF; border-color: #D5D1C6; }
+
+/* Sidebar item. */
+.ni { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 9px; color: #B9BEC6; text-decoration: none; font-size: 14px; font-weight: 500; }
+.ni:hover { background: #1E2126; color: #FFFFFF; }
+.ni.on { background: #25282E; color: #FFFFFF; box-shadow: inset 0 0 0 1px #33373E; }
+
+/* Error box (01b). */
+.errbox { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #FDECE8; border: 1px solid #F1B8AB; color: #B4301A; font-size: 13px; line-height: 1.45; }
+.errbox svg { flex: none; margin-top: 1px; }
+
+/* Success strip (03, 15). */
+.okstrip { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 9px; background: #E6F4EE; color: #13795B; font-size: 13px; font-weight: 500; box-sizing: border-box; }
+
+/* Login (Login.dc.html helmet). */
+.login .fld { height: 44px; border-radius: 10px; border: 1px solid #D5D1C6; background: #FFFFFF; color: #14161A; padding: 0 12px; font-size: 14px; box-sizing: border-box; width: 100%; }
+.login .fld:focus { outline: none; border-color: #2347E6; box-shadow: 0 0 0 3px #DCE3FB; }
+.login .btn { display: flex; gap: 10px; height: 44px; padding: 0; border-radius: 10px; font-size: 14px; }
+
+@keyframes gf-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* Touch targets of at least 44 px on phones and tablets: only sizes change. */
+@media (max-width: 1023px) {
+  .gf-check { min-height: 44px; }
+  .gf-field { height: 44px !important; }
+}
