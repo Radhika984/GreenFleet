@@ -37,6 +37,33 @@ export const OPS = {
   stateFreshMs: 60 * 60_000,
 } as const;
 
+/**
+ * DEMO_MODE only: the demo van (EV-07) stays on delivery trips, so the
+ * sign-in auto-inject finds it driving within seconds, as in the design. Demo assumptions, in
+ * docs/decisions.md:
+ * - always on shift (shift hours do not park it);
+ * - a short hand-over at each drop (`dwellS`) and no random idle there;
+ * - it heads back to charge earlier (`reservePct`), so when a dispatcher signs in while it charges
+ *   it has enough for a trip, and `demoDispatch` sends it on its next trip at once (the charge stops
+ *   where it is; the trip check then uses the normal 10 % reserve).
+ */
+export const DEMO_KEEP = { dwellS: 20, reservePct: 35 } as const;
+
+/**
+ * The demo dispatch (DEMO_KEEP): how many of a trip's drops, taken in order, the charge covers with
+ * the way back to the depot from the last one. `steps`: each drop's leg length and its way back.
+ * The largest such count; 1 when none fits (the caller's energy check then keeps the van in).
+ */
+export function dropsThatFit(steps: { lenM: number; backM: number }[], kwhOf: (m: number) => number, haveKwh: number): number {
+  let best = 1;
+  let sum = 0;
+  steps.forEach((s, i) => {
+    sum += s.lenM;
+    if (kwhOf(sum + s.backM) <= haveKwh) best = i + 1;
+  });
+  return best;
+}
+
 /** Start-of-demo charge levels from the design (Command and Fleet screens). Others: 35–90 %. */
 export const DESIGN_START: Record<string, { soc: number; at: 'road' | 'bay' | 'depot' }> = {
   'EV-07': { soc: 31, at: 'road' },
@@ -124,6 +151,8 @@ export interface OperationsDeps {
   clock: Clock;
   rand: () => number;
   aroundTheClock: boolean;
+  /** DEMO_MODE: the demo van kept on delivery trips (DEMO_KEEP); absent otherwise. */
+  demoVan?: string | null;
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -184,8 +213,13 @@ export class Operations {
     return this.d.sink.publishCmd(code, { v: 1, cmdId: randomUUID().slice(0, 18), type, data } as Cmd);
   }
 
-  private shiftAllowed(): boolean {
-    if (this.d.aroundTheClock) return true;
+  /** The demo van, while it has a driver (DEMO_MODE only). */
+  private isDemo(ov: OpsVan): boolean {
+    return !!this.d.demoVan && ov.code === this.d.demoVan && ov.driver;
+  }
+
+  private shiftAllowed(ov: OpsVan): boolean {
+    if (this.d.aroundTheClock || this.isDemo(ov)) return true;
     const h = localHourOf(this.d.clock.now());
     return h >= OPS.shiftStartHour && h < OPS.shiftEndHour;
   }
@@ -385,7 +419,7 @@ export class Operations {
 
   /** Not on a delivery shift now: no driver, or (OPS_AROUND_THE_CLOCK=false) outside shift hours. */
   private offDuty(ov: OpsVan): boolean {
-    return !ov.driver || !this.shiftAllowed();
+    return !ov.driver || !this.shiftAllowed(ov);
   }
 
   /**
@@ -418,7 +452,7 @@ export class Operations {
       plan.set('shift.end', this.d.clock.now());
       await plan.save();
     }
-    if (!this.shiftAllowed()) return null;
+    if (!this.shiftAllowed(ov)) return null;
     const now = this.d.clock.now();
     const anchor = anchorNear ? this.d.planner.pickAnchor(anchorNear) : undefined;
     const drops = this.d.planner.plan({ startNodeId, startAt: now, ...(anchor ? { anchor } : {}) });
@@ -435,49 +469,121 @@ export class Operations {
   }
 
   private async startNextTrip(ov: OpsVan): Promise<void> {
+    await this.tryTrip(ov, {});
+  }
+
+  /**
+   * Sends the van on the next trip of its plan. `leaveNow` (the demo dispatch): only the trip, no
+   * fallback (park, charge, a planned top-up) and nothing changed when it cannot go; returns
+   * whether the trip was sent.
+   */
+  private async tryTrip(ov: OpsVan, o: { leaveNow?: boolean; reservePct?: number }): Promise<boolean> {
     const live = this.live(ov.code)!;
     const start = this.d.graph.nearest(live.x, live.y);
-    if (!start) return this.d.log.warn('van off the road graph', { van: ov.code });
+    if (!start) {
+      this.d.log.warn('van off the road graph', { van: ov.code });
+      return false;
+    }
     const atDepot = this.atDepot(ov.code);
     const plan = await this.activePlan(ov, start.osmId, atDepot ? undefined : live);
-    if (!plan) return atDepot ? this.park(ov) : this.sendToDepot(ov, 'depot');
+    if (!plan) {
+      if (!o.leaveNow) await (atDepot ? this.park(ov) : this.sendToDepot(ov, 'depot'));
+      return false;
+    }
     const pending = plan.drops.filter((dr) => dr.status === 'pending');
     const trip = pending[0]!.trip;
     const drops = pending.filter((dr) => dr.trip === trip);
 
+    const demo = this.isDemo(ov);
+    const dwellOf = (parcels: number) => (demo ? Math.min(DEMO_KEEP.dwellS, this.d.planner.dwellS(parcels)) : this.d.planner.dwellS(parcels));
     const legs: Leg[] = [];
+    const kept: { dr: (typeof drops)[number]; lenM: number; durS: number }[] = [];
     let prev = start.osmId;
     let lengthM = 0;
     let durationS = 0;
     for (const dr of drops) {
       const p = this.d.graph.shortestPath(prev, dr.nodeId);
       if (!p) continue;
-      legs.push({ kind: 'drop', dropN: dr.n, points: p.points.map(([x, y]) => [round1(x), round1(y)]), speeds: p.speeds, dwellS: this.d.planner.dwellS(dr.parcels) });
+      legs.push({
+        kind: 'drop', dropN: dr.n, points: p.points.map(([x, y]) => [round1(x), round1(y)]), speeds: p.speeds, dwellS: dwellOf(dr.parcels),
+        ...(demo ? { noIdle: true } : {}),
+      });
       lengthM += p.lengthM;
-      durationS += p.durationS / TRAVEL_TIME_FACTOR + this.d.planner.dwellS(dr.parcels);
+      durationS += p.durationS / TRAVEL_TIME_FACTOR + dwellOf(dr.parcels);
+      kept.push({ dr, lenM: p.lengthM, durS: p.durationS / TRAVEL_TIME_FACTOR + dwellOf(dr.parcels) });
       prev = dr.nodeId;
     }
     // Smart scheduling (module ⑧): a top-up planned before this trip would end comes first.
-    if (this.charging?.smart() && legs.length > 0) {
+    if (!o.leaveNow && this.charging?.smart() && legs.length > 0) {
       const due = await this.charging.takeDue(ov.code, this.d.clock.now().getTime(), durationS * 1000);
       if (due) {
-        if (atDepot) return this.requestBay(ov, due.toPct);
-        ov.chargeTo = due.toPct;
-        return this.sendToDepot(ov, 'charge');
+        if (atDepot) await this.requestBay(ov, due.toPct);
+        else {
+          ov.chargeTo = due.toPct;
+          await this.sendToDepot(ov, 'charge');
+        }
+        return false;
       }
     }
     // Enough charge for this trip and the way back, with the reserve? (M5 replaces this with the low-charge rule.)
-    const back = this.d.graph.shortestPath(prev, this.depotNode);
-    const needKwh = this.kwhFor(ov.code, lengthM + (back?.lengthM ?? 0));
-    const haveKwh = ((live.last.soc - OPS.reservePct) / 100) * ov.capacityKwh;
+    let back = this.d.graph.shortestPath(prev, this.depotNode);
+    let needKwh = this.kwhFor(ov.code, lengthM + (back?.lengthM ?? 0));
+    const reservePct = o.reservePct ?? (demo ? DEMO_KEEP.reservePct : OPS.reservePct);
+    const haveKwh = ((live.last.soc - reservePct) / 100) * ov.capacityKwh;
+    // The demo dispatch leaves now: a trip its charge does not cover is shortened to the drops it
+    // does (at least one), each with the way back; the rest stay in the plan for the next trip.
+    if (o.leaveNow && needKwh > haveKwh && kept.length > 1) {
+      const n = dropsThatFit(
+        kept.map((k) => ({ lenM: k.lenM, backM: this.d.graph.shortestPath(k.dr.nodeId, this.depotNode)?.lengthM ?? 0 })),
+        (m) => this.kwhFor(ov.code, m),
+        haveKwh,
+      );
+      kept.splice(n);
+      legs.splice(n);
+      lengthM = kept.reduce((a, k) => a + k.lenM, 0);
+      durationS = kept.reduce((a, k) => a + k.durS, 0);
+      prev = kept[kept.length - 1]!.dr.nodeId;
+      back = this.d.graph.shortestPath(prev, this.depotNode);
+      needKwh = this.kwhFor(ov.code, lengthM + (back?.lengthM ?? 0));
+    }
+    const sent = o.leaveNow ? kept.map((k) => k.dr) : drops;
     if (needKwh > haveKwh || legs.length === 0) {
-      if (atDepot) return this.requestBay(ov);
-      return this.sendToDepot(ov, 'charge');
+      if (!o.leaveNow) await (atDepot ? this.requestBay(ov) : this.sendToDepot(ov, 'charge'));
+      return false;
     }
     const fromPlace = atDepot ? 'Depot' : (this.d.planner.placeOf(live.x, live.y) ?? 'On the road');
-    const toPlace = drops[drops.length - 1]!.place ?? 'Drops';
-    await this.sendRoute(ov, { purpose: 'drops', legs, lengthM, durationS, from: fromPlace, to: toPlace, drops: drops.map((dr) => dr.n), trip, planId: plan._id });
+    const toPlace = sent[sent.length - 1]!.place ?? 'Drops';
+    await this.sendRoute(ov, { purpose: 'drops', legs, lengthM, durationS, from: fromPlace, to: toPlace, drops: sent.map((dr) => dr.n), trip, planId: plan._id });
     ov.phase = 'trip';
+    return true;
+  }
+
+  /**
+   * DEMO_MODE: a dispatcher signed in and the demo van is not on a route
+   * (charging, reloading, parked, waiting for a bay): it leaves on its next delivery trip now, its
+   * charge stopping where it is, if that charge covers the trip and the way back with the normal
+   * reserve. 'driving': already on a route; 'sent': a trip was sent; 'unable': it stays.
+   */
+  async demoDispatch(code: string): Promise<'driving' | 'sent' | 'unable'> {
+    const ov = this.vans.get(code);
+    if (!ov || !this.isDemo(ov) || !this.simOnline) return 'unable';
+    await this.whenInitialised();
+    let out: 'driving' | 'sent' | 'unable' = 'unable';
+    await this.serial(code, async () => {
+      if (MOVING_PHASES.has(ov.phase)) {
+        out = 'driving';
+        return;
+      }
+      const live = this.live(code);
+      if (!live || live.last.t < ov.initAt) return;
+      const was = ov.phase;
+      if (await this.tryTrip(ov, { leaveNow: true, reservePct: OPS.reservePct })) {
+        ov.chargeTo = null;
+        out = 'sent';
+        this.d.log.info('demo van dispatched', { van: code, was, soc: Math.round(live.last.soc) });
+      } else this.d.log.info('demo van cannot leave now', { van: code, phase: ov.phase, soc: Math.round(live.last.soc) });
+    });
+    return out;
   }
 
   private async sendToDepot(ov: OpsVan, purpose: 'depot' | 'charge'): Promise<void> {
@@ -605,7 +711,7 @@ export class Operations {
   works(code: string, t: number): boolean {
     const ov = this.vans.get(code);
     if (!ov?.driver) return false;
-    if (this.d.aroundTheClock) return true;
+    if (this.d.aroundTheClock || this.isDemo(ov)) return true;
     const h = localHourOf(new Date(t));
     return h >= OPS.shiftStartHour && h < OPS.shiftEndHour;
   }
@@ -746,7 +852,7 @@ export class Operations {
       }
       case 'charge_complete': {
         if (ov.bayN !== null) await Bay.updateOne({ orgId: this.orgId, n: ov.bayN, vanId: ov.id }, { $set: { state: 'complete' } });
-        if (!ov.driver || !this.shiftAllowed()) {
+        if (!ov.driver || !this.shiftAllowed(ov)) {
           ov.phase = 'parked';
           return;
         }

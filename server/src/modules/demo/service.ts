@@ -17,7 +17,9 @@ import { DEMO_STATE_ID, DemoState } from './model.js';
  *    Battery overheating incident is open and the last injection (any source) was at least
  *    10 minutes ago. Shift + O follows the same rules with a 2-minute cooldown.
  * 2. Only while the target van is driving: an idle van is waited for up to 2 minutes, then the
- *    request is given up quietly (logged).
+ *    request is given up quietly (logged). EV-07 itself is kept on delivery trips:
+ *    when a dispatcher opens Command, or a request finds it stopped, operations sends it on
+ *    its next trip at once (`dispatch`), so it is driving within seconds.
  * 3. A daily reset at 03:00 in the org's time zone closes injected incidents still open ("Demo
  *    reset"), clears the demo faults and returns paced vans to normal time; audited.
  * 4. Two requests at the same moment inject once: the claim (`demoState.pending`) is one atomic
@@ -34,6 +36,8 @@ export const AUTO_DELAY_MS = 6_000;
 export const AUTO_COOLDOWN_MS = 10 * 60_000;
 export const KEY_COOLDOWN_MS = 2 * 60_000;
 export const WAIT_DRIVING_MS = 2 * 60_000;
+/** While waiting for EV-07 to drive, operations is asked again to send it out this often. */
+export const REDISPATCH_MS = 10_000;
 /** A claim older than this belongs to a request that died with its process (a restart). */
 export const STALE_CLAIM_MS = WAIT_DRIVING_MS + 60_000;
 export const RESET_HOUR = 3;
@@ -59,6 +63,13 @@ export interface DemoServiceDeps {
   knownVan: (code: string) => boolean;
   /** The van is driving now (fresh telemetry, moving, not plugged, queued or idle). */
   isDriving: (code: string) => boolean;
+  /** Sends the demo van on its next delivery trip now if it is not on a route (operations). */
+  dispatch?: (code: string) => Promise<unknown>;
+  /**
+   * The fault is in: a heat alarm the detector still holds for this van from an earlier episode
+   * (its incident already closed, the pack still cooling) ends now, so this fault is a new incident.
+   */
+  newEpisode?: (code: string) => void;
   /** The daily reset restores the settings a demo session may change and removes the vans it added. */
   restore?: () => Promise<{ restored: string[]; vansRemoved: string[] }>;
   /** Test hooks. */
@@ -126,6 +137,8 @@ export class DemoService {
     if (this.stopped || !s.jti) return false;
     const first = await Login.findOneAndUpdate({ jti: s.jti, autoInjectDone: false }, { $set: { autoInjectDone: true } }, { projection: { _id: 1 } }).lean();
     if (!first) return false;
+    // EV-07 leaves now (it is driving by the time the injection is requested 6 s later).
+    if (!this.d.heatIncidentOpen() && !this.d.faults.isInjected(DEMO_TARGET)) void this.wake(DEMO_TARGET);
     const t = setTimeout(() => {
       this.timers.delete(t);
       void this.request(DEMO_TARGET, 'auto', s.userId)
@@ -169,14 +182,27 @@ export class DemoService {
       });
       return ok ? { status: 'injected', vanId: code } : { status: 'refused', code: 'INCIDENT_OPEN' };
     }
+    if (code === DEMO_TARGET) await this.wake(code);
     this.d.log.info('demo inject waiting for the van to drive', { van: code, source, maxWaitS: WAIT_DRIVING_MS / 1000 });
     const done = this.waitThenInject(code, source, userId, now);
     return { status: 'waiting', vanId: code, maxWaitS: WAIT_DRIVING_MS / 1000, done };
   }
 
+  /** Asks operations to send the demo van on its next trip (errors are logged, never thrown). */
+  private async wake(code: string): Promise<void> {
+    if (!this.d.dispatch || this.d.isDriving(code)) return;
+    try {
+      const r = await this.d.dispatch(code);
+      this.d.log.info('demo van dispatch', { van: code, result: r });
+    } catch (err) {
+      this.d.log.error('demo van dispatch failed', { van: code, err });
+    }
+  }
+
   private async waitThenInject(code: string, source: InjectSource, userId: string | null, since: Date): Promise<'injected' | 'skipped'> {
     const gen = this.generation;
     const pollMs = this.d.timing?.pollMs ?? 1000;
+    let lastWake = since.getTime();
     try {
       for (;;) {
         await this.sleep(pollMs);
@@ -184,6 +210,12 @@ export class DemoService {
         const now = this.d.clock.now();
         if (this.d.isDriving(code)) {
           return (await this.inject(code, source, userId, now)) ? 'injected' : 'skipped';
+        }
+        // EV-07 still stopped (it may have just reached the depot when first asked): ask again
+        // every 10 s while waiting.
+        if (code === DEMO_TARGET && now.getTime() - lastWake >= REDISPATCH_MS) {
+          lastWake = now.getTime();
+          await this.wake(code);
         }
         if (now.getTime() - since.getTime() >= WAIT_DRIVING_MS) return await this.giveUp(code, source, 'van did not start driving within 2 minutes');
       }
@@ -211,6 +243,8 @@ export class DemoService {
       return false;
     }
     await this.d.faults.inject(code, DEMO_MODULE);
+    // No overheating incident is open (checked above), so a heat alarm still held is an old one.
+    this.d.newEpisode?.(code);
     await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { lastInjectAt: at, lastInjectSource: source, pending: null } });
     await Audit.create({
       orgId: this.d.orgId,

@@ -1,0 +1,16 @@
+/* Command (Main.dc.html): only rearrangements for narrow screens and touch sizes (CLAUDE.md §4
+   responsive rule; ). No new visual styles. */
+
+.gf-map { container-type: inline-size; }
+
+/* A narrow map: the legend sits above the attribution instead of under it. */
+@container (max-width: 700px) {
+  .gf-map-legend { bottom: 44px !important; right: 14px; }
+}
+
+/* Touch targets of at least 44 × 44 px on phones and tablets (the shell's breakpoints). */
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .gf-touch { min-height: 44px; min-width: 44px; }
+  a.gf-touch, button.gf-link.gf-touch { display: inline-flex; align-items: center; }
+  .gf-map-filters button { min-height: 44px; }
+}

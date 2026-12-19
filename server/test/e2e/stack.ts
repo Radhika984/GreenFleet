@@ -9,6 +9,13 @@
  * time: a past clock would let them delete fresh telemetry and invites at once.
  *
  *   GF_E2E_PORT (default 4100)  GF_E2E_AT (default 2030-03-13T14:30:00+05:30)
+ *   GF_E2E_CONTROL_PORT (default 4101): test-only control on 127.0.0.1, never part of the product.
+ *   POST /demo-reset runs the real daily demo reset and forgets the last injection time, so each
+ *   browser project's interview-demo test starts from a clean demo state (one stack serves them all).
+ *   A Command page opened just before may still have its auto-inject timer (6 s) running: the reset
+ *   runs again after 7 s, so nothing injected by an earlier test is left behind.
+ *   POST /sim-idle?on=1 (on=0 to undo) makes every simulated driver idle at their next drop (the
+ *   simulator's idle chance 4 % → 100 %), so the Idle card test does not wait on a random event.
  */
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -25,6 +32,8 @@ import { startRuntime, type Runtime } from '../../src/runtime.js';
 import { runSeed } from '../../src/seed/run.js';
 import { seedAdmin } from '../../src/seed/admin.js';
 import { Org } from '../../src/models/org.js';
+import { DEMO_STATE_ID, DemoState } from '../../src/modules/demo/model.js';
+import { SIM } from '@greenfleet/simulator';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,7 +48,7 @@ export const E2E_DEMO = {
 
 const port = Number(process.env.GF_E2E_PORT ?? 4100);
 const at = process.env.GF_E2E_AT ?? '2030-03-13T14:30:00+05:30';
-const clientOrigin = process.env.GF_E2E_ORIGIN ?? 'http://localhost:5174';
+const clientOrigin = process.env.GF_E2E_ORIGIN ?? 'http://127.0.0.1:5174';
 const dataDir = fileURLToPath(new URL('../../data', import.meta.url));
 const ocmFile = `${dataDir}/ocm.json`;
 if (!existsSync(`${dataDir}/osm`) || !existsSync(ocmFile)) {
@@ -82,7 +91,9 @@ for (let i = 1; i <= 8; i++) {
   if (a.status === 'link') adminInviteUrls.push(a.url);
 }
 export const E2E_STATE = process.env.GF_E2E_STATE ?? join(tmpdir(), 'greenfleet-e2e-state.json');
-writeFileSync(E2E_STATE, JSON.stringify({ adminInviteUrls }));
+// The server clock (fixed start, running): the browser tests set their own clock to it, so ages and the
+// live clock agree with the server's times. offsetMs = server now − real now.
+writeFileSync(E2E_STATE, JSON.stringify({ adminInviteUrls, clockOffsetMs: clock.now().getTime() - Date.now() }));
 console.info(`[e2e] seeded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
 
@@ -117,6 +128,31 @@ runtime = await startRuntime({
   simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'e2e' },
 });
 authService.setEndSockets((jti) => runtime?.realtime.endSession(jti));
+const controlPort = Number(process.env.GF_E2E_CONTROL_PORT ?? port + 1);
+const IDLE_CHANCE = SIM.idleChance;
+const demoReset = async () => {
+  const out = await runtime!.demo!.reset();
+  await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { lastInjectAt: null } });
+  return out;
+};
+const control = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', 'http://control');
+  if (req.method === 'POST' && url.pathname === '/sim-idle') {
+    (SIM as { idleChance: number }).idleChance = url.searchParams.get('on') === '1' ? 1 : IDLE_CHANCE;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ idleChance: SIM.idleChance }));
+    return;
+  }
+  if (req.method !== 'POST' || url.pathname !== '/demo-reset' || !runtime?.demo) {
+    res.writeHead(404).end();
+    return;
+  }
+  void demoReset()
+    .then(() => new Promise((r) => setTimeout(r, 7_000)))
+    .then(demoReset)
+    .then((out) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out)))
+    .catch((err: unknown) => res.writeHead(500).end(String(err)));
+});
+await new Promise<void>((r) => control.listen(controlPort, '127.0.0.1', () => r()));
 console.info(`[e2e] READY on http://127.0.0.1:${port} (clock ${at})`);
 
 const stop = () => {

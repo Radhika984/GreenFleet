@@ -4,6 +4,7 @@ import { useSession } from './lib/session';
 import { Shell } from './shell/Shell';
 import Login from './pages/Login';
 import Invite from './pages/Invite';
+import { Command } from './pages/Command';
 
 /** Routes (CLAUDE.md §7). Screens are added group by group in Phase 8; until then a route shows its title only. */
 
@@ -42,7 +43,7 @@ export default function App() {
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<SignedOut><Login /></SignedOut>} />
         <Route path="/invite/:token" element={<Invite />} />
-        <Route path="/command" element={D('Command')} />
+        <Route path="/command" element={<Dispatcher><Command /></Dispatcher>} />
         <Route path="/incidents" element={D('Incidents')} />
         <Route path="/incidents/:id" element={D('Incidents')} />
         <Route path="/fleet" element={D('Fleet')} />

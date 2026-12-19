@@ -238,7 +238,7 @@ export class SimVan {
     this.spd = 0;
     emit('arrived', { routeId: this.route!.routeId, leg: this.legIdx, kind: leg.kind, dropN: leg.dropN ?? null });
     this.dwellLeftS = leg.kind === 'drop' ? leg.dwellS : 0;
-    if (leg.kind === 'drop' && this.rand() < SIM.idleChance) {
+    if (leg.kind === 'drop' && !leg.noIdle && this.rand() < SIM.idleChance) {
       const [lo, hi] = SIM.idleMin;
       this.idleLeftS = (lo + (hi - lo) * this.rand()) * 60;
       emit('idle_start', { dropN: leg.dropN ?? null });

@@ -154,6 +154,20 @@ describe('van', () => {
     expect(van.telemetry(Date.now()).amb).toBe(20); // the air temperature it drove in
   });
 
+  it('a drop leg with noIdle never idles there (DEMO_MODE demo van); without it the driver may', () => {
+    const always = () => 0; // every roll is below SIM.idleChance: an idle wherever it is allowed
+    const drop = (noIdle: boolean) => ({ routeId: 'r', purpose: 'drops' as const, legs: [{ kind: 'drop' as const, dropN: 1, points: [[0, 0], [100, 0]] as [number, number][], speeds: [25], dwellS: 20, ...(noIdle ? { noIdle } : {}) }] });
+    for (const noIdle of [false, true]) {
+      const van = new SimVan(init, 20, always);
+      const { events, emit } = recorder();
+      van.setRoute(drop(noIdle), emit, noHubs());
+      for (let i = 0; i < 60 && van.state !== 'idle'; i++) van.tick(1, 20, emit, noHubs());
+      expect(events.some((e) => e.type === 'idle_start')).toBe(!noIdle);
+      // With noIdle the hand-over is the leg's 20 s and the route is done within the minute.
+      if (noIdle) expect(events.map((e) => e.type)).toEqual(['arrived', 'drop_delivered', 'plan_complete']);
+    }
+  });
+
   it('energy per km is all-in: a delivery round uses the kWh/km of the van', () => {
     // Mean of the traffic multiplier over the simulator's uniform traffic range is exactly 1.
     let sum = 0;

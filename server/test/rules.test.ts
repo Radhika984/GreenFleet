@@ -65,6 +65,9 @@ afterAll(async () => {
   await db?.stop();
 });
 
+/** A replay takes about 2 min on its own; 3× that, so a busy machine never fails it. */
+const BACKTEST_TEST_MS = 360_000;
+
 describe('backtest on the seeded 31 days (EXT-SET-02, A5)', () => {
   // The scored window: the last 30 days; the day before only teaches the baselines.
   const scoredFrom = clock.now().getTime() - BACKTEST_DAYS * 86_400_000;
@@ -86,7 +89,7 @@ describe('backtest on the seeded 31 days (EXT-SET-02, A5)', () => {
     expect(b.hotDay).not.toBeNull();
     expect(b.hotDay.realEvents).toBe(b.realEvents);
     writeFileSync('data/backtest-seeded.json', JSON.stringify(b, null, 2));
-  }, 180_000);
+  }, BACKTEST_TEST_MS);
 
   it('the sensitivity matters: z 2.5 flags normal variation, z 3.5 misses mild early warnings (one replay)', async () => {
     const at = async (z: number) => (await request(app).post('/api/rules/backtest').set('Cookie', cookie('dispatcher')).send({ z, limitC: 50, windowMin: 15 }).expect(200)).body;
@@ -100,7 +103,7 @@ describe('backtest on the seeded 31 days (EXT-SET-02, A5)', () => {
     expect(a.realEvents).toBe(c.realEvents);
     for (const r of [a, b, c]) expect(r.missed).toBe(0);
     writeFileSync('data/backtest-seeded-all.json', JSON.stringify([a, b, c], null, 2));
-  }, 180_000);
+  }, BACKTEST_TEST_MS);
 
   it('the start-up priming is reused by the first request: one replay, not two', async () => {
     // Saving drops the cache (new thresholds); priming then starts the replay at once.
@@ -112,7 +115,7 @@ describe('backtest on the seeded 31 days (EXT-SET-02, A5)', () => {
     const r = await svc.backtest(h.z as 2.5 | 3 | 3.5, h.limitC!, h.windowMin!);
     expect(r.days).toBe(30);
     expect(replays()).toBe(before + 1);
-  }, 180_000);
+  }, BACKTEST_TEST_MS);
 
   it('validates the request and requires a dispatcher', async () => {
     await request(app).post('/api/rules/backtest').set('Cookie', cookie('dispatcher')).send({ z: 2.7, limitC: 50, windowMin: 15 }).expect(400);

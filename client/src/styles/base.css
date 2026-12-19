@@ -83,3 +83,30 @@ button { cursor: pointer; }
   .gf-check { min-height: 44px; }
   .gf-field { height: 44px !important; }
 }
+
+/* Login / Set password hero map (LoginHero). Side by side (>= 960 px) it fills the hero, as in
+   Login.dc.html. Stacked (< 960 px; ) the headline spans the hero, so the map is
+   anchored below the headline (.gf-hero-anchor, the paragraph's box) and scaled (--w, the map's width)
+   so the charger, the dashed route and the van markers (viewBox y 222-494) sit between the headline
+   and the stats while the map still covers the hero (its drawing spans viewBox x -20..720, y -20..920).
+   Left, from the hero's content box (100cqw = hero width - 2 x 48 px padding): the charger (x 452)
+   just right of the 432 px text column where there is room, else as far right as keeps the last
+   marker (x 526) 16 px inside the hero; clamped so the map's left and right edges never show. */
+.gf-hero { container-type: inline-size; }
+.gf-hero-map { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; z-index: -1; }
+@media (max-width: 959px) {
+  .gf-hero-anchor { --w: max(100cqw + 96px, 840px); position: relative; box-sizing: border-box; min-height: calc(36px + var(--w) * 272 / 700); }
+  .gf-hero-map {
+    inset: auto;
+    top: calc(24px - var(--w) * 222 / 700);
+    left: clamp(100cqw + 48px - var(--w) * 720 / 700, min(448px - var(--w) * 452 / 700, 100cqw + 32px - var(--w) * 526 / 700), var(--w) * -20 / 700 - 48px);
+    width: var(--w);
+    height: calc(var(--w) * 9 / 7);
+  }
+}
+
+/* A text button in the design's link style ("Message driver" on the Command idle card, which acts in place). */
+.gf-link { padding: 0; border: 0; background: none; color: #2347E6; text-decoration: underline; font: inherit; cursor: pointer; }
+.gf-link:hover { color: #1B39C2; }
+/* Neutral note box (the Incident "Cost of the detour" box style): message panel with no driver (design-lock §5.4). */
+.notebox { padding: 10px 12px; border-radius: 10px; background: #F5F4EF; color: #4A505A; font-size: 13px; line-height: 1.45; }

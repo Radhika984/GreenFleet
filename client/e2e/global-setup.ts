@@ -23,5 +23,5 @@ export default async function globalSetup(): Promise<void> {
     await new Promise((ok2) => setTimeout(ok2, 1000));
   }
   // The first page load makes Vite pre-bundle the dependencies; do it before the first test.
-  await fetch('http://localhost:5174/src/main.tsx').catch(() => undefined);
+  await fetch('http://127.0.0.1:5174/src/main.tsx').catch(() => undefined);
 }

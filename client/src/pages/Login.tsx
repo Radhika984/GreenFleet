@@ -47,9 +47,26 @@ export default function Login() {
   const [error, setError] = useState<string | null>(() => oauthMessage(params.get('error'), params.get('provider')));
   const [busy, setBusy] = useState(false);
 
+  // A server that is waking up (a free host asleep, or busy starting) may not answer the first
+  // time: both are retried after 1, 2, 4, 8, 15, 15… s until they answer, so the demo card and the
+  // hero figures appear without a reload.
   useEffect(() => {
-    api<Providers>('/auth/providers').then(setProviders, () => setProviders(null));
-    api<Hero>('/public/login-hero').then(setHero, () => setHero(null));
+    let stopped = false;
+    const timers: number[] = [];
+    const load = <T,>(path: string, set: (v: T) => void, attempt = 0) => {
+      api<T>(path).then(
+        (v) => !stopped && set(v),
+        () => {
+          if (!stopped) timers.push(window.setTimeout(() => load(path, set, attempt + 1), Math.min(15_000, 1000 * 2 ** attempt)));
+        },
+      );
+    };
+    load<Providers>('/auth/providers', setProviders);
+    load<Hero>('/public/login-hero', setHero);
+    return () => {
+      stopped = true;
+      timers.forEach((t) => window.clearTimeout(t));
+    };
   }, []);
 
   const done = async (u: { role: string }) => {

@@ -180,8 +180,12 @@ describe('Notifications bell (EXT-CMD-06)', () => {
 
     await request(app).post('/api/driver/reports').set('Cookie', Dr()).send({ type: 'Damage', note: 'Mirror cracked' }).expect(200);
     const after = await request(app).get('/api/notifications').set('Cookie', D()).expect(200);
-    expect(after.body.unread).toBe(1);
-    expect(after.body.items[0]).toMatchObject({ kind: 'incident_opened', read: false });
+    // The new report brings the dot back. The live pipeline may open other incidents meanwhile (a
+    // real simulator runs), so the count is every event since Mark all read, not exactly 1.
+    const items = after.body.items as { kind: string; title: string; read: boolean }[];
+    expect(items.find((i) => i.kind === 'incident_opened' && i.title === 'Driver report · EV-07' && !i.read)).toBeTruthy();
+    expect(after.body.unread).toBeGreaterThanOrEqual(1);
+    expect(after.body.unread).toBe(items.filter((i) => !i.read).length);
     await request(app).post('/api/notifications/read').set('Cookie', D()).send({ ids: ['zzz'] }).expect(400);
   });
 });

@@ -19,7 +19,7 @@ import { Detector, SIM_RECONNECT_GRACE_MS } from './modules/anomaly/detector.js'
 import { RuleStore } from './modules/rules/store.js';
 import { RulesService, type RulesServiceEnv } from './modules/rules/service.js';
 import { DEMO_PACE, DemoFaults } from './modules/demo/faults.js';
-import { DemoService, type DemoServiceDeps } from './modules/demo/service.js';
+import { DEMO_TARGET, DemoService, type DemoServiceDeps } from './modules/demo/service.js';
 import { demoLabels } from './modules/rules/labels.js';
 import { IncidentService } from './modules/incidents/service.js';
 import { MessageService } from './modules/messages/service.js';
@@ -159,7 +159,10 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     ...(o.sessionValid ? { sessionValid: o.sessionValid } : {}),
     onCommandOpened: (s) => demo?.onCommandOpened(s) ?? Promise.resolve(false),
   });
-  const ops = new Operations({ bus, sink: broker, ingest, graph, planner, log: o.log, clock: o.clock, rand, aroundTheClock: o.aroundTheClock });
+  const ops = new Operations({
+    bus, sink: broker, ingest, graph, planner, log: o.log, clock: o.clock, rand, aroundTheClock: o.aroundTheClock,
+    demoVan: o.demo?.enabled ? DEMO_TARGET : null,
+  });
   await ops.start();
   const chargerStatus = new ChargerStatus({
     bus, ingest, log: o.log, orgId: org._id, codeOf: (id) => ops.codeOf(id), targetPct: () => ops.chargeTargetPct, waitingForBay: () => ops.waitingForBay(),
@@ -225,12 +228,15 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
       orgId: org._id, clock: o.clock, log: o.log, faults,
       heatIncidentOpen: () => inc.heatIncidentOpen(),
       closeInjected: (reason) => inc.closeInjected(reason),
+      // An injection is a new episode: an old heat alarm still held for the van ends (decisions D-002).
+      newEpisode: (code) => void detector.release(code, 'battery_heat'),
       knownVan: (code) => ingest.vans.has(code),
       restore: async () => (demoHooks.restore ? demoHooks.restore() : { restored: [], vansRemoved: [] }),
       isDriving: (code) => {
         const l = ingest.vans.get(code);
         return !!l && !ingest.isStale(l) && ingest.activity(l) === 'driving';
       },
+      dispatch: (code) => ops.demoDispatch(code),
       ...(o.demo.timing ? { timing: o.demo.timing } : {}),
     });
     await demo.start();

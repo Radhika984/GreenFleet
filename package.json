@@ -17,6 +17,8 @@
     "build": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run build -w @greenfleet/server",
     "typecheck": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run typecheck -w @greenfleet/server && npm run typecheck -w @greenfleet/simulator && npm run typecheck -w @greenfleet/client",
     "dev": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run dev -w @greenfleet/server",
+    "db:up": "node scripts/start-db.mjs",
+    "dev:all": "npm run db:up && npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && concurrently --names server,sim,web --prefix-colors blue.bold,yellow.bold,green.bold --prefix \"[{name}]\" --kill-others-on-fail \"npm run dev -w @greenfleet/server\" \"node scripts/wait-for-server.mjs && npm run dev -w @greenfleet/simulator\" \"npm run dev -w @greenfleet/client\"",
     "start": "npm run start -w @greenfleet/server",
     "migrate": "npm run build -w @greenfleet/shared && npm run migrate -w @greenfleet/server",
     "test": "npm run build -w @greenfleet/shared && npm run build -w @greenfleet/simulator && npm run test --workspaces --if-present",
@@ -29,6 +31,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "concurrently": "^9.2.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

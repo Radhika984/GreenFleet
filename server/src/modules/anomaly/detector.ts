@@ -441,6 +441,27 @@ export class Detector {
     return n;
   }
 
+  /**
+   * A demo injection starts a new episode on this van (decisions D-002): an alarm still held from an
+   * earlier one (its incident already closed, e.g. by the daily demo reset, the pack still cooling)
+   * ends silently, so the injected fault opens a new incident. Without this an injection while the
+   * old alarm was still clearing opened no incident. Returns whether an alarm was open.
+   */
+  release(v: string, kind: DetectionKind): boolean {
+    const w = this.watches.get(v);
+    if (!w) return false;
+    const ep = kind === 'battery_heat' ? w.heat : kind === 'pack_hot' ? w.packHot : kind === 'discharge_high' ? w.metric.discharge : kind === 'voltage_sag' ? w.metric.sagPerKw : null;
+    if (ep) {
+      if (!ep.open) return false;
+      Object.assign(ep, { open: false, run: 0, clearRun: 0 });
+    } else if (kind === 'low_charge' || kind === 'idle' || kind === 'telemetry_delay') {
+      if (!w.rule[kind]) return false;
+      w.rule[kind] = false;
+    } else return false;
+    this.d.log.info('alarm released', { van: v, kind });
+    return true;
+  }
+
   /** Every detection currently open. */
   openDetections(): { v: string; kind: DetectionKind }[] {
     const out: { v: string; kind: DetectionKind }[] = [];

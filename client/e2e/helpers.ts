@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
@@ -74,7 +75,20 @@ export async function expectTextLaidOut(page: Page): Promise<void> {
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || el.closest('svg')) continue;
       const hidesX = cs.overflowX === 'hidden' || cs.overflowX === 'clip';
-      if (hidesX && el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis' && el.innerText.trim() && !el.dataset.clipOk) {
+      // Clipped means the box's own text runs past its edge (a decorative drawing it crops, such as
+      // the Login hero map, is not text).
+      const textPastEdge = () => {
+        const box = el.getBoundingClientRect();
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!n.textContent?.trim() || n.parentElement?.closest('svg')) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          for (const r of Array.from(range.getClientRects())) if (r.width >= 1 && (r.left < box.left - 1 || r.right > box.right + 1)) return true;
+        }
+        return false;
+      };
+      if (hidesX && el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis' && el.innerText.trim() && !el.dataset.clipOk && textPastEdge()) {
         out.push(`clipped: ${el.tagName.toLowerCase()} “${el.innerText.trim().slice(0, 40)}”`);
       }
     }
@@ -96,7 +110,7 @@ export async function expectTouchTargets(page: Page): Promise<void> {
       // An input inside a label counts with its label, which is the target.
       const label = el instanceof HTMLInputElement ? el.closest('label') : null;
       const box = label ? label.getBoundingClientRect() : r;
-      if (label && (el as HTMLInputElement).type !== 'checkbox' && label.querySelector('input,select,textarea') === el && label.innerText.trim() && box.height > r.height + 20) {
+      if (label && !['checkbox', 'radio'].includes((el as HTMLInputElement).type) && label.querySelector('input,select,textarea') === el && label.innerText.trim() && box.height > r.height + 20) {
         // A field with a text label above it ("Work email"): the field itself is the target.
         if (r.height < 44 - 0.5) out.push(`input “${label.innerText.trim().slice(0, 30)}” ${Math.round(r.width)}×${Math.round(r.height)}`);
         continue;
@@ -127,8 +141,15 @@ export async function shot(page: Page, group: string, name: string, fullPage = t
  * so no image library is needed. A pixel differs when any channel differs by more than `tol`.
  * Writes the diff image next to the test's output.
  */
+/**
+ * A part of the page compared with the design at an offset: page pixel (x, y) against design pixel
+ * (x + dx, y + dy). Live screens use regions where real data moves things the design fixes (Command:
+ * the queue's real cards set the map's height, so the legend and the KPI row sit lower or higher).
+ */
+export interface Region { x: number; y: number; width: number; height: number; dx?: number; dy?: number; name?: string }
+
 export async function compareWithDesign(
-  page: Page, info: TestInfo, design: string, opts: { masks?: Locator[]; maxRatio?: number; tol?: number; maskText?: boolean; shift?: number } = {},
+  page: Page, info: TestInfo, design: string, opts: { masks?: Locator[]; maxRatio?: number; tol?: number; maskText?: boolean; shift?: number; regions?: Region[] } = {},
 ): Promise<{ ratio: number; diffPixels: number }> {
   const expected = readFileSync(join(DESIGN, design)).toString('base64');
   const rects = [];
@@ -160,15 +181,23 @@ export async function compareWithDesign(
       return out;
     })));
   }
-  const actual = (await page.screenshot({ fullPage: false })).toString('base64');
-  const res = await page.evaluate(async ({ a, e, rects, tol, shift }) => {
+  // With regions (live screens), the whole page: a long live queue can make it taller than the
+  // window, and each region is compared where it really is (its dx/dy map it onto the design).
+  const actual = (await page.screenshot({ fullPage: !!opts.regions })).toString('base64');
+  // Boxes are measured in the window; a full-page image is in page coordinates: add the scroll.
+  const scroll = opts.regions ? await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY })) : { x: 0, y: 0 };
+  const shiftBox = <T extends { x: number; y: number }>(b: T): T => ({ ...b, x: b.x + scroll.x, y: b.y + scroll.y });
+  const res = await page.evaluate(async ({ a, e, rects, tol, shift, regions }) => {
     const load = (src: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = `data:image/png;base64,${src}`; });
     const [ia, ie] = await Promise.all([load(a), load(e)]);
-    const w = Math.min(ia.width, ie.width);
-    const h = Math.min(ia.height, ie.height);
-    const ctx = (img: HTMLImageElement) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d')!; x.drawImage(img, 0, 0); return x.getImageData(0, 0, w, h); };
-    const da = ctx(ia).data;
-    const de = ctx(ie).data;
+    // Page pixels are indexed in the page image (w × h), design pixels in the design image (we × he).
+    const w = regions ? ia.width : Math.min(ia.width, ie.width);
+    const h = regions ? ia.height : Math.min(ia.height, ie.height);
+    const we = regions ? ie.width : w;
+    const he = regions ? ie.height : h;
+    const ctx = (img: HTMLImageElement, cw: number, ch: number) => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; const x = c.getContext('2d')!; x.drawImage(img, 0, 0); return x.getImageData(0, 0, cw, ch); };
+    const da = ctx(ia, w, h).data;
+    const de = ctx(ie, we, he).data;
     const out = document.createElement('canvas'); out.width = w; out.height = h;
     const ox = out.getContext('2d')!;
     const diff = ox.createImageData(w, h);
@@ -178,16 +207,21 @@ export async function compareWithDesign(
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4;
-        if (masked(x, y)) { diff.data[i] = 200; diff.data[i + 1] = 200; diff.data[i + 2] = 255; diff.data[i + 3] = 255; continue; }
+        const reg = regions ? regions.find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) : null;
+        if (masked(x, y) || (regions && !reg)) { diff.data[i] = 200; diff.data[i + 1] = 200; diff.data[i + 2] = 255; diff.data[i + 3] = 255; continue; }
+        const ox0 = reg?.dx ?? 0, oy0 = reg?.dy ?? 0;
         counted++;
-        const d = Math.max(Math.abs(da[i]! - de[i]!), Math.abs(da[i + 1]! - de[i + 1]!), Math.abs(da[i + 2]! - de[i + 2]!));
+        const ex = x + ox0, ey = y + oy0;
+        if (ex < 0 || ey < 0 || ex >= we || ey >= he) { counted--; continue; }
+        const k = (ey * we + ex) * 4;
+        const d = Math.max(Math.abs(da[i]! - de[k]!), Math.abs(da[i + 1]! - de[k + 1]!), Math.abs(da[i + 2]! - de[k + 2]!));
         let off = d > tol;
         // Spatial tolerance: font metrics move boxes by a few px; a pixel matches if the design has it within `shift` px.
         for (let dy = -shift; off && dy <= shift; dy++) {
           for (let dx = -shift; off && dx <= shift; dx++) {
-            const xx = x + dx, yy = y + dy;
-            if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
-            const j = (yy * w + xx) * 4;
+            const xx = ex + dx, yy = ey + dy;
+            if (xx < 0 || yy < 0 || xx >= we || yy >= he) continue;
+            const j = (yy * we + xx) * 4;
             if (Math.max(Math.abs(da[i]! - de[j]!), Math.abs(da[i + 1]! - de[j + 1]!), Math.abs(da[i + 2]! - de[j + 2]!)) <= tol) off = false;
           }
         }
@@ -198,13 +232,24 @@ export async function compareWithDesign(
     }
     ox.putImageData(diff, 0, 0);
     return { diffPixels: n, ratio: n / Math.max(1, counted), png: out.toDataURL('image/png').split(',')[1]!, size: [ia.width, ia.height, ie.width, ie.height] };
-  }, { a: actual, e: expected, rects, tol: opts.tol ?? 48, shift: opts.shift ?? 3 });
+  }, {
+    a: actual, e: expected, rects: rects.map(shiftBox), tol: opts.tol ?? 48, shift: opts.shift ?? 3,
+    // A region's dx/dy were measured from its window position; keep its design target where it was.
+    regions: opts.regions ? opts.regions.map((r) => ({ ...shiftBox(r), dx: (r.dx ?? 0) - scroll.x, dy: (r.dy ?? 0) - scroll.y })) : null,
+  });
   const out = info.outputPath(`diff-${design}`);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, Buffer.from(res.png, 'base64'));
   await info.attach(`diff-${design}`, { path: out, contentType: 'image/png' });
   console.info(`[design] ${design}: ${(res.ratio * 100).toFixed(2)} % of compared pixels differ (${res.diffPixels})`);
-  expect(res.size.slice(0, 2), 'screenshot size').toEqual(res.size.slice(2, 4));
+  if (!opts.regions) expect(res.size.slice(0, 2), 'screenshot size').toEqual(res.size.slice(2, 4));
+  else expect(res.size[0], 'screenshot width').toBe(res.size[2]);
   expect(res.ratio, `differs from ${design}; see ${out}`).toBeLessThanOrEqual(opts.maxRatio ?? 0.005);
   return res;
+}
+
+/** The e2e server runs on its own clock (2030); the browser is set to it so ages and the live clock agree. */
+export async function useServerClock(page: Page): Promise<void> {
+  const { clockOffsetMs } = JSON.parse(readFileSync(join(tmpdir(), 'greenfleet-e2e-state.json'), 'utf8')) as { clockOffsetMs?: number };
+  await page.clock.install({ time: Date.now() + (clockOffsetMs ?? 0) });
 }

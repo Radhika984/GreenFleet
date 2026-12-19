@@ -886,6 +886,21 @@ describe('default rules and migration', () => {
   });
 });
 
+describe('a demo injection is a new episode (decisions D-002, 19 Dec 2026)', () => {
+  it('release ends a held heat alarm silently, once; an unknown van or a closed alarm is a no-op', async () => {
+    const s = setup();
+    s.feed();
+    expect(s.detector.restore([{ v: 'EV-07', kind: 'battery_heat', openedAt: s.now() }])).toBe(1);
+    expect(s.detector.state('EV-07')!.open.battery_heat).toBe(true);
+    expect(s.detector.release('EV-07', 'battery_heat')).toBe(true);
+    expect(s.detector.state('EV-07')!.open.battery_heat).toBe(false);
+    expect(s.cleared).toEqual([]); // silent: no clear event (the incident was already closed)
+    expect(s.detector.release('EV-07', 'battery_heat')).toBe(false);
+    expect(s.detector.release('EV-99', 'battery_heat')).toBe(false);
+    expect(s.detector.openDetections()).toEqual([]);
+  });
+});
+
 describe('baseline persistence (EXT-ANM-04)', () => {
   it('migration 002 removes baselines of the old absolute kind, so the next start rebuilds them', async () => {
     await Baseline.collection.insertOne({ v: V, mode: 'drive', packTemp: { mean: 30, variance: 4, n: 500 }, updatedAt: new Date() });

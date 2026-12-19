@@ -117,7 +117,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </nav>
-      <div className="gf-main">{children}</div>
+      <main className={loc.pathname === '/command' ? 'gf-main cmd' : 'gf-main'}>{children}</main>
       {searchOpen && <SearchPalette onClose={() => setSearchOpen(false)} />}
     </div>
   );

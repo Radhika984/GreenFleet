@@ -10,7 +10,7 @@ import { Login } from '../src/modules/auth/model.js';
 import { DemoFaults } from '../src/modules/demo/faults.js';
 import { DEMO_STATE_ID, DemoState, DemoVan } from '../src/modules/demo/model.js';
 import {
-  AUTO_COOLDOWN_MS, AUTO_DELAY_MS, DEMO_MODULE, DEMO_TARGET, DemoService, KEY_COOLDOWN_MS, RESET_REASON, STALE_CLAIM_MS, WAIT_DRIVING_MS,
+  AUTO_COOLDOWN_MS, AUTO_DELAY_MS, DEMO_MODULE, DEMO_TARGET, DemoService, KEY_COOLDOWN_MS, RESET_REASON, STALE_CLAIM_MS, WAIT_DRIVING_MS, REDISPATCH_MS,
 } from '../src/modules/demo/service.js';
 import { startTestDb } from './mongo.js';
 
@@ -74,14 +74,20 @@ afterEach(async () => {
 });
 
 /** A service on a fixed clock; the day's reset already ran unless `lastResetDay` says otherwise. */
-async function make(o: { at?: Date; driving?: () => boolean; heat?: () => boolean; lastResetDay?: string | null; closeInjected?: (r: string) => Promise<string[]>; autoDelayMs?: number; resetCheckMs?: number; resetRetryMs?: number[] } = {}) {
+async function make(o: { at?: Date; driving?: () => boolean; dispatch?: (code: string) => Promise<unknown>; newEpisode?: (code: string) => void; gate?: { open: boolean }; heat?: () => boolean; lastResetDay?: string | null; closeInjected?: (r: string) => Promise<string[]>; autoDelayMs?: number; resetCheckMs?: number; resetRetryMs?: number[] } = {}) {
   const clock = fixedClock(o.at ?? T0);
   const faults = fakeFaults();
   const log = createMemoryLogger();
   const closed: string[] = [];
   await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { lastResetDay: o.lastResetDay === undefined ? '2030-03-13' : o.lastResetDay } }, { upsert: true });
   // Each poll of the 2-minute wait moves the fake clock by a second.
+  // A closed `gate` holds the clock (the test is still asserting on the wait), so a slow database
+  // round trip can never let the 2-minute wait run out underneath it.
   const sleep = async () => {
+    if (o.gate && !o.gate.open) {
+      await wait(5);
+      return;
+    }
     clock.set(new Date(clock.now().getTime() + 1000));
     await new Promise((r) => setImmediate(r));
   };
@@ -94,6 +100,8 @@ async function make(o: { at?: Date; driving?: () => boolean; heat?: () => boolea
     }),
     knownVan: (c) => /^EV-\d{2}$/.test(c),
     isDriving: o.driving ?? (() => true),
+    ...(o.dispatch ? { dispatch: o.dispatch } : {}),
+    ...(o.newEpisode ? { newEpisode: o.newEpisode } : {}),
     timing: { autoDelayMs: o.autoDelayMs ?? 20, resetCheckMs: o.resetCheckMs ?? 60_000, ...(o.resetRetryMs ? { resetRetryMs: o.resetRetryMs } : {}) },
     sleep,
   });
@@ -186,14 +194,14 @@ describe('one global cooldown', () => {
 
 describe('only while the van is driving (EXT-DEMO-05)', () => {
   it('an idle van is waited for; it is injected as soon as it drives; a second request meanwhile is refused', async () => {
-    let released = false;
+    const gate = { open: false };
     let polls = 0;
-    // Drives from the 30th check (about 30 s), and only once the second request below has been answered.
-    const t = await make({ driving: () => ++polls >= 30 && released });
+    // Drives from the 30th check after the second request below has been answered (about 30 s).
+    const t = await make({ gate, driving: () => gate.open && ++polls >= 30 });
     const r = await t.svc.request('EV-07', 'auto', 'u');
     expect(r).toMatchObject({ status: 'waiting', vanId: 'EV-07', maxWaitS: 120 });
     expect(await t.svc.request('EV-07', 'key', 'u2')).toEqual({ status: 'refused', code: 'INJECT_PENDING' });
-    released = true;
+    gate.open = true;
     expect(await (r as Extract<typeof r, { status: 'waiting' }>).done).toBe('injected');
     expect(t.faults.injected).toEqual([{ code: 'EV-07', module: DEMO_MODULE }]);
     const st = (await DemoState.findById(DEMO_STATE_ID).lean())!;
@@ -230,6 +238,77 @@ describe('only while the van is driving (EXT-DEMO-05)', () => {
     expect(await (r as Extract<typeof r, { status: 'waiting' }>).done).toBe('skipped');
     expect(t.faults.injected).toEqual([]);
     expect((await DemoState.findById(DEMO_STATE_ID).lean())!.pending).toBe(null);
+  });
+});
+
+describe('EV-07 kept on delivery trips', () => {
+  it('a dispatcher opening Command sends a stopped EV-07 on its trip at once, before the injection request', async () => {
+    const calls: string[] = [];
+    let driving = false;
+    const t = await make({ driving: () => driving, dispatch: async (c) => { calls.push(c); driving = true; return 'sent'; }, autoDelayMs: 50 });
+    await login('j-dispatch');
+    expect(await t.svc.onCommandOpened({ userId: 'u', jti: 'j-dispatch' })).toBe(true);
+    expect(await until(() => calls.length === 1, 1_000)).toBe(true);
+    expect(calls).toEqual(['EV-07']);
+    expect(t.faults.injected).toHaveLength(0); // the injection itself still waits the 6 s (here 50 ms)
+    expect(await until(() => t.faults.injected.length === 1)).toBe(true);
+    expect(t.faults.injected[0]!.code).toBe('EV-07');
+    expect(calls).toHaveLength(1); // driving by then: no second dispatch
+  });
+
+  it('a request that finds EV-07 stopped dispatches it and injects once it drives; other vans are never dispatched', async () => {
+    const calls: string[] = [];
+    let polls = 0;
+    const t = await make({ driving: () => calls.length > 0 && ++polls >= 3, dispatch: async (c) => { calls.push(c); return 'sent'; } });
+    const r = await t.svc.request('EV-07', 'key', 'u');
+    expect(r.status).toBe('waiting');
+    expect(await (r as Extract<typeof r, { status: 'waiting' }>).done).toBe('injected');
+    expect(calls).toEqual(['EV-07']);
+    await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { lastInjectAt: null } });
+    t.faults.cool();
+    const r2 = await t.svc.request('EV-03', 'key', 'u');
+    expect(r2.status).toBe('injected');
+    expect(calls).toEqual(['EV-07']);
+  });
+
+  it('while waiting, EV-07 is asked again every 10 s (it may have just reached the depot when first asked)', async () => {
+    const calls: number[] = [];
+    // Each poll moves the fake clock 1 s; it drives from 35 s.
+    const t = await make({ driving: () => t.clock.now().getTime() - T0.getTime() >= 35_000, dispatch: async () => { calls.push(t.clock.now().getTime() - T0.getTime()); return 'driving'; } });
+    const r = await t.svc.request('EV-07', 'auto', 'u');
+    expect(await (r as Extract<typeof r, { status: 'waiting' }>).done).toBe('injected');
+    expect(calls.length).toBeGreaterThanOrEqual(4); // at the request, then about every 10 s
+    for (let i = 1; i < calls.length; i++) expect(calls[i]! - calls[i - 1]!).toBeGreaterThanOrEqual(REDISPATCH_MS);
+  });
+
+  it('no dispatch while an overheating incident is open; a failing dispatch is logged and never breaks the request', async () => {
+    const calls: string[] = [];
+    const heat = await make({ heat: () => true, driving: () => false, dispatch: async (c) => { calls.push(c); return 'sent'; }, autoDelayMs: 10 });
+    await login('j-heat');
+    await heat.svc.onCommandOpened({ userId: 'u', jti: 'j-heat' });
+    await wait(60);
+    expect(calls).toHaveLength(0);
+    heat.svc.stop();
+    let polls = 0;
+    const t = await make({ driving: () => ++polls >= 3, dispatch: async () => { throw new Error('boom'); } });
+    const r = await t.svc.request('EV-07', 'key', 'u');
+    expect(await (r as Extract<typeof r, { status: 'waiting' }>).done).toBe('injected');
+    expect(t.log.lines.some((l) => l.msg === 'demo van dispatch failed')).toBe(true);
+  });
+});
+
+describe('an injection is a new episode (decisions D-002)', () => {
+  it('after the fault is in, the van\'s old heat alarm is released; a refused request releases nothing', async () => {
+    const order: string[] = [];
+    let heat = false;
+    const t = await make({ heat: () => heat, newEpisode: (c) => void order.push(`release ${c} (fault in: ${t.faults.isInjected(c)})`) });
+    expect((await t.svc.request('EV-07', 'key', 'u')).status).toBe('injected');
+    expect(order).toEqual(['release EV-07 (fault in: true)']);
+    t.faults.cool();
+    await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { lastInjectAt: null } });
+    heat = true;
+    expect(await t.svc.request('EV-07', 'key', 'u')).toEqual({ status: 'refused', code: 'INCIDENT_OPEN' });
+    expect(order).toHaveLength(1);
   });
 });
 

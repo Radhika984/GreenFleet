@@ -74,6 +74,8 @@ export const legSchema = z.strictObject({
   points: z.array(xy).min(2), // projected metres
   speeds: z.array(z.number().positive().max(130)), // km/h, one per segment (points.length − 1)
   dwellS: z.number().min(0).max(3600).default(0),
+  /** DEMO_MODE's demo van: no random idle at this drop. */
+  noIdle: z.boolean().optional(),
 });
 export type Leg = z.infer<typeof legSchema>;
 

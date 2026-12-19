@@ -13,7 +13,7 @@ import { syncAllIndexes } from '../src/db/mongo.js';
 import { Audit } from '../src/models/audit.js';
 import { User } from '../src/models/user.js';
 import { Login } from '../src/modules/auth/model.js';
-import { Charger } from '../src/modules/chargers/model.js';
+import { Bay, Charger } from '../src/modules/chargers/model.js';
 import { DEMO_STATE_ID, DemoState, DemoVan } from '../src/modules/demo/model.js';
 import { DEMO_MODULE } from '../src/modules/demo/service.js';
 import { Incident } from '../src/modules/incidents/model.js';
@@ -23,6 +23,7 @@ import { ChargingService } from '../src/modules/charging/service.js';
 import { DEFAULT_RULES } from '../src/modules/rules/model.js';
 import { Push } from '../src/modules/incidents/model.js';
 import { Route } from '../src/modules/ops/model.js';
+import { DEMO_KEEP } from '../src/modules/ops/operations.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
 import { startRuntime, type Runtime } from '../src/runtime.js';
 import { gid, seedWorld, type World } from './fixtures/world.js';
@@ -258,4 +259,49 @@ describe('DEMO_MODE on, end to end', () => {
     // A second run has nothing left to restore.
     expect(await rt.demo!.reset()).toMatchObject({ restored: [], vansRemoved: [] });
   }, 40_000);
+  it('EV-07 kept on delivery trips: charging at a bay when a dispatcher signs in, it drives within seconds and the overheat is injected at once', async () => {
+    // EV-07 plugged in at a depot bay (operations' own charge step), the last injection long ago.
+    const opsAny = rt.ops as unknown as { serial(c: string, f: () => Promise<void>): Promise<void>; requestBay(ov: unknown): Promise<void>; vans: Map<string, unknown> };
+    await opsAny.serial('EV-07', () => opsAny.requestBay(opsAny.vans.get('EV-07')));
+    expect(await until(() => !!rt.ingest.vans.get('EV-07')?.plugged && (rt.ingest.vans.get('EV-07')?.last.spd ?? 1) < 1, 15_000)).toBe(true);
+    expect(rt.ops.phases()['EV-07']).toBe('charging');
+    const bay = (await Bay.findOne({ state: 'charging', vanId: (await Van.findOne({ code: 'EV-07' }).lean())!._id }).lean())!;
+    expect(bay).toBeTruthy();
+    await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { lastInjectAt: null } });
+    // The demo only injects when no overheating incident is open anywhere. EV-07's
+    // pack is still hot from the first injection, and a busy machine can see its alarm re-open as a
+    // real (non-injected) incident: wait until none is open, as a visitor would find it.
+    expect(await until(() => !rt.incidents.heatIncidentOpen(), 180_000, 500)).toBe(true);
+    const before = await Audit.countDocuments({ action: 'demo.inject' });
+
+    const jti = 'jti-keep-driving';
+    await Login.create({ jti, userId: new Types.ObjectId(dispatchers[0]), method: 'demo', remember: false, createdAt: clock.now(), expiresAt: new Date(clock.now().getTime() + 3_600_000) });
+    const s = ioClient(`http://127.0.0.1:${port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: `${SESSION_COOKIE}=${token(dispatchers[0]!, 'dispatcher', jti)}` } });
+    sockets.push(s);
+    expect(await until(() => s.connected, 5_000, 50)).toBe(true);
+    const t0 = Date.now();
+    s.emit('command:opened', {});
+    // Driving within seconds: on a delivery trip, unplugged, its bay freed.
+    // At most one hand-over first: a van standing at its next drop delivers it (DEMO_KEEP.dwellS, 20 s), then drives.
+    const drove = await until(() => (rt.ingest.vans.get('EV-07')?.last.spd ?? 0) > 1 && !rt.ingest.vans.get('EV-07')?.plugged, (DEMO_KEEP.dwellS + 10) * 1000, 100);
+    if (!drove) console.info('[keep-driving] NOT DRIVING', JSON.stringify({ phase: rt.ops.phases()['EV-07'], live: rt.ingest.vans.get('EV-07')?.last, logs: log.lines.filter((l) => l.van === 'EV-07' || String(l.msg).startsWith('demo')).slice(-12) }));
+    expect(drove).toBe(true);
+    const drivingAfterS = (Date.now() - t0) / 1000;
+    expect(rt.ops.phases()['EV-07']).toBe('trip');
+    // EV-07 no longer holds the bay (another van waiting may take it at once).
+    const ev07 = (await Van.findOne({ code: 'EV-07' }).lean())!._id;
+    expect(String((await Bay.findOne({ n: bay.n }).lean())!.vanId ?? '')).not.toBe(String(ev07));
+    expect(await Bay.countDocuments({ vanId: ev07 })).toBe(0);
+    expect(log.lines.some((l) => l.msg === 'demo van dispatched' && l.van === 'EV-07' && l.was === 'charging')).toBe(true);
+    // The injection follows at once (auto delay here 300 ms). The incident then opens as the
+    // detector sees it: this fixture has no seeded baselines, so by the
+    // absolute guard (about 2.5 min from a cool pack), with room for one simulator reconnect, which
+    // re-initialises the van and restarts the heating (the 60 s card on the seeded data is Playwright's).
+    expect(await until(async () => (await Audit.countDocuments({ action: 'demo.inject' })) === before + 1, (DEMO_KEEP.dwellS + 15) * 1000, 200)).toBe(true);
+    const injectedAfterS = (Date.now() - t0) / 1000;
+    const opened = await until(() => rt.incidents.heatIncidentOpen(), 240_000, 200);
+    if (!opened) console.info('[keep-driving] DIAG', JSON.stringify({ det: rt.detector.state('EV-07'), live: rt.ingest.vans.get('EV-07')?.last, phase: rt.ops.phases()['EV-07'], plans: log.lines.filter((l) => l.msg === 'charging plan' || l.msg?.toString().startsWith('simulator fell')).map((l) => `${l.t} ${l.reason ?? ''} ${l.ms ?? l.skipped}`), logs: log.lines.slice(-25).map((l) => `${l.t} ${l.msg} ${l.van ?? ''}`) }));
+    expect(opened).toBe(true);
+    console.info(`[keep-driving] EV-07 driving ${drivingAfterS.toFixed(1)} s after Command opened; injected at ${injectedAfterS.toFixed(1)} s; incident at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  }, 520_000);
 });
