@@ -123,7 +123,8 @@ describe('battery anomaly (FR-02, EXT-ANM-01)', () => {
     expect(d.facts).toMatchObject({ trigger: 'z', z: 3, ruleZ: 3, guardC: 45, caughtC: 31.5, marginC: 18.5, limitC: 50, baseline: 'van', mode: 'drive', hottestModule: 7, hottestC: 33.2, fleetMedianC: 30, excessC: 1.5, medianScope: 'mode', medianVans: 6 });
     expect(d.chart!.band!.lo).toBeCloseTo(29, 6);
     expect(d.chart!.band!.hi).toBeCloseTo(31, 6);
-    expect(d.chart!.points.length).toBeGreaterThan(0);
+    // Its last point is the detection's own reading (the chart otherwise keeps one every 10 s).
+    expect(d.chart!.points[d.chart!.points.length - 1]).toEqual([tenth.t, 31.5]);
 
     // A still-hot van does not raise again.
     for (let i = 0; i < 30; i++) s.feed({ tp: 32 });

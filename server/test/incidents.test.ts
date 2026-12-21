@@ -16,6 +16,7 @@ import { User } from '../src/models/user.js';
 import { Charger } from '../src/modules/chargers/model.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
+import { CHART_AFTER_MS, mergeSeries } from '../src/modules/incidents/service.js';
 import { Route } from '../src/modules/ops/model.js';
 import { VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
@@ -148,6 +149,15 @@ describe('REST rules (module ⑤)', () => {
   });
 });
 
+describe('the incident chart goes on after the detection (Phase 8)', () => {
+  it('appends only live points after the saved ones, up to the limit', () => {
+    const saved: [number, number][] = [[10, 30], [20, 31]];
+    expect(mergeSeries(saved, [[10, 99], [20, 99], [30, 32], [40, 33], [50, 34]], 40)).toEqual([[10, 30], [20, 31], [30, 32], [40, 33]]);
+    expect(mergeSeries([], [[30, 32]], 40)).toEqual([[30, 32]]);
+    expect(mergeSeries(saved, [], 40)).toEqual(saved);
+  });
+});
+
 describe('Autopilot: an injected overheat on EV-07, end to end', () => {
   let code = '';
 
@@ -221,6 +231,20 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
     const inc = (await Incident.findOne({ code }).lean())!;
     expect(inc.resolve?.faultCleared).toBe(true);
     expect(inc.resolve?.hottestC as number).toBeLessThan(50);
+    // The van's driver now, for a message; the one at the time stays in the facts.
+    const view = await request(app).get(`/api/incidents/${code}`).set('Cookie', cookie(dispatcherId, 'dispatcher')).expect(200);
+    expect(view.body.driverNow).toBe('Arjun Verma');
+    // The chart: the measured line goes on past the detection, in time order, each time once; the fault
+    // was forecast to cross the limit, by the detector's own forecast made after an early alarm.
+    const chart = inc.chart as { points: [number, number][]; limitC: number; forecastAt: number | null; forecastMadeAt?: number };
+    const times = chart.points.map(([t]) => t);
+    const detectedMs = inc.detectedAt!.getTime();
+    expect(chart.points.find(([t]) => t === detectedMs)?.[1]).toBeCloseTo(inc.facts!.caughtC as number, 1);
+    expect(times.filter((t) => t > detectedMs).length).toBeGreaterThan(2);
+    expect([...new Set(times)].sort((a, b) => a - b)).toEqual(times);
+    expect(Math.max(...times)).toBeLessThanOrEqual(detectedMs + CHART_AFTER_MS);
+    expect(chart.forecastAt).not.toBeNull();
+    expect(chart.forecastAt!).toBeGreaterThan(detectedMs);
     const kinds = inc.events.map((e) => e.kind);
     expect(kinds).toContain('arrived');
     expect(kinds).toContain('fault_cleared');

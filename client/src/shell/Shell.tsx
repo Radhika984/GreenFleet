@@ -117,7 +117,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </nav>
-      <main className={loc.pathname === '/command' ? 'gf-main cmd' : 'gf-main'}>{children}</main>
+      <main className={loc.pathname === '/command' ? 'gf-main cmd' : loc.pathname.startsWith('/incidents') ? 'gf-main flush' : 'gf-main'}>{children}</main>
       {searchOpen && <SearchPalette onClose={() => setSearchOpen(false)} />}
     </div>
   );

@@ -6,6 +6,8 @@
 .gf-spacer { flex: 1; min-height: 24px; }
 .gf-main { flex: 999 1 560px; min-width: 0; padding: 18px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
 .gf-main.cmd { padding-bottom: 24px; }
+/* Incidents: its two columns carry their own padding (Incident.dc.html). */
+.gf-main.flush { padding: 0; }
 .gf-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The sidebar's Search button (#1A1D21, border #2A2D33). */
@@ -29,11 +31,14 @@
   .gf-side.open .gf-items { display: flex; padding-top: 6px; }
   .gf-spacer { display: none; }
   .gf-main { padding: 16px 16px 24px; }
+  .gf-main.flush { padding: 0; }
 }
 
 /* Touch targets of at least 44 px on phones and tablets. */
 @media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
   .gf-dark-btn, .ni, .btn { min-height: 44px; }
+  .gf-touch { min-height: 44px; min-width: 44px; }
+  a.gf-touch, button.gf-link.gf-touch { display: inline-flex; align-items: center; }
   .gf-menu-only[aria-label='Search'] { width: 44px; padding: 0; }
   .gf-signout { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
 }

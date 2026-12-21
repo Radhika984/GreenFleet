@@ -185,6 +185,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
   incidents = new IncidentService({
     bus, log: o.log, clock: o.clock, rules, ingest, ops, optimizer, graph, planner, faults, hubs, orgId: org._id, emit, notify, charging,
     demoPacing: !!o.demo?.enabled,
+    series: (code) => detector.series(code),
   });
   const inc = incidents;
   const messages = new MessageService({

@@ -88,6 +88,8 @@ export interface IncidentServiceDeps {
   emit: (room: string, event: string, payload: unknown) => void;
   /** Interval of the resolution check, ms (default 1000). */
   checkMs?: number;
+  /** The detector's live series of a van: an open heat incident's chart goes on after the detection (Phase 8). */
+  series?: (code: string) => { points: [number, number][]; forecastAt: number | null; trendCPerMin: number | null } | null;
   /** The bell (module ⑦): a row when an incident opens and when it resolves. Must not throw. */
   notify?: (n: NotifyInput) => Promise<void>;
   /** The charging plan (module ⑧): each reroute is an urgent session that never moves. */
@@ -125,6 +127,19 @@ interface OpenRef {
   vanId: string;
   type: IncidentType;
   severity: 'critical' | 'warning';
+  /** When the chart was last saved (clock ms), and whether its forecast is saved. */
+  chartSavedAt?: number;
+  forecastSaved?: boolean;
+}
+
+/** An incident's chart goes on for this long after the detection. */
+export const CHART_AFTER_MS = 30 * 60_000;
+const CHART_SAVE_MS = 60_000;
+
+/** The chart's saved points followed by the live ones after them, up to `untilMs`. */
+export function mergeSeries(saved: [number, number][], live: [number, number][], untilMs: number): [number, number][] {
+  const last = saved.length ? saved[saved.length - 1]![0] : -Infinity;
+  return [...saved, ...live.filter(([t]) => t > last && t <= untilMs)];
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -800,6 +815,7 @@ export class IncidentService {
   async checkResolution(): Promise<void> {
     for (const ref of [...this.open.values()]) {
       if (ref.type !== 'battery_heat') continue;
+      await this.saveChart(ref);
       const live = this.d.ingest.vans.get(ref.vanId);
       if (!live) continue;
       const hottest = Math.max(...live.last.mt);
@@ -812,9 +828,34 @@ export class IncidentService {
     }
   }
 
+  /**
+   * Keeps an open heat incident's chart going (once a minute, and at the close): the measured points
+   * after the detection, and the first real forecast of the crossing when the alarm (z) came too
+   * early in the rise to make one. The facts at the detection never change.
+   */
+  private async saveChart(ref: OpenRef, force = false): Promise<void> {
+    const s = this.d.series?.(ref.vanId);
+    if (!s) return;
+    const now = this.d.clock.now().getTime();
+    const newForecast = !ref.forecastSaved && s.forecastAt !== null && s.forecastAt > now;
+    if (!force && !newForecast && now - (ref.chartSavedAt ?? 0) < CHART_SAVE_MS) return;
+    const inc = await Incident.findOne({ _id: ref.id }, { chart: 1, detectedAt: 1, 'resolve.faultCleared': 1 }).lean();
+    const chart = inc?.chart as { points: [number, number][]; forecastAt: number | null } | null | undefined;
+    ref.chartSavedAt = now;
+    if (!chart) return;
+    const set: Record<string, unknown> = { 'chart.points': mergeSeries(chart.points, s.points, new Date(inc!.detectedAt ?? now).getTime() + CHART_AFTER_MS) };
+    if (chart.forecastAt !== null) ref.forecastSaved = true;
+    else if (newForecast && !inc!.resolve?.faultCleared) {
+      Object.assign(set, { 'chart.forecastAt': s.forecastAt, 'chart.forecastMadeAt': now, 'chart.trendCPerMin': s.trendCPerMin });
+      ref.forecastSaved = true;
+    }
+    await Incident.updateOne({ _id: ref.id }, { $set: set });
+  }
+
   private async resolve(ref: OpenRef, at: Date, text: string, extra: Record<string, unknown> = {}): Promise<void> {
     // Demo time ends first, so the timeline reads "Demo time back to normal", then "Resolved".
     await this.paceOff(ref, at);
+    if (ref.type === 'battery_heat') await this.saveChart(ref, true);
     const done = await Incident.updateOne(
       { _id: ref.id, state: 'open' },
       {
@@ -903,7 +944,7 @@ export class IncidentService {
       const best = i.candidates[0] ?? null;
       return {
         ...listItem(i), severity: i.severity, vanId: i.vanId, managedBy: i.managedBy, injected: i.injected, openedAt: i.openedAt, facts: i.facts,
-        live: live ? { soc: live.last.soc, tp: live.last.tp, hottestC: Math.max(...live.last.mt) } : null,
+        live: live ? { soc: live.last.soc, tp: live.last.tp, hottestC: Math.max(...live.last.mt), forecastAt: this.d.series?.(i.vanId)?.forecastAt ?? null } : null,
         reroute: chosen ? { name: chosen.name, km: chosen.distanceKm, free: chosen.free, arrivedAt: i.reroute?.arrivedAt ?? null } : null,
         best: best
           ? {
@@ -919,8 +960,15 @@ export class IncidentService {
     const i = await Incident.findOne({ code }).lean();
     if (!i) throw new AppError(404, 'NOT_FOUND', 'Incident not found.');
     const { actionLock: _lock, orgId: _org, ...rest } = i;
+    const chart = i.chart as { points: [number, number][] } | null;
+    const van = await Van.findOne({ orgId: this.d.orgId, code: i.vanId }, { driverId: 1 }).lean();
+    const driverNow = van?.driverId ? ((await User.findById(van.driverId, { name: 1 }).lean())?.name ?? null) : null;
+    const live = chart && i.state === 'open' && i.type === 'battery_heat' ? this.d.series?.(i.vanId) : null;
     return {
       ...rest,
+      /** Who drives the van now (for a message); the driver at the time is facts.driverName. */
+      driverNow,
+      chart: chart && live ? { ...chart, points: mergeSeries(chart.points, live.points, new Date(i.detectedAt ?? i.openedAt).getTime() + CHART_AFTER_MS) } : chart,
       title: INCIDENT_TITLE[i.type as IncidentType],
       // Demo pacing is declared on the policy line (an existing component), .
       policyText: i.injected ? ((i.facts as { demoPace?: unknown } | null)?.demoPace ? `Injected demo fault · demo time ${DEMO_PACE}×` : 'Injected demo fault') : i.ruleKey ? (RULE_TITLE[i.ruleKey] ?? i.ruleKey) : 'Driver report',

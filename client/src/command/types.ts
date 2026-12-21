@@ -35,7 +35,7 @@ export interface AttentionCard {
   severity: 'critical' | 'warning' | string; vanId: string; managedBy: 'autopilot' | 'approval' | 'dispatcher' | 'alert' | string;
   injected: boolean; openedAt: string;
   facts: Record<string, unknown> | null;
-  live: { soc: number; tp: number; hottestC: number } | null;
+  live: { soc: number; tp: number; hottestC: number; forecastAt: number | null } | null;
   reroute: { name: string; km: number; free: number; arrivedAt: string | null } | null;
   best: { optionId: string; name: string; km: number; waitMin: number; kind: 'hub' | 'depot' | string; afterDrop: number | null; addsMin: number | null; bayN: number | null } | null;
 }

@@ -267,6 +267,8 @@ export class Detector {
       h.clearRun = 0;
       if (w.warm.since !== null) w.warm.escalated = true;
       const f = facts();
+      // The chart holds the detection's own reading, so its marker shows the temperature in the facts.
+      if (w.chart[w.chart.length - 1]?.[0] !== t.t) w.chart.push([t.t, t.tp]);
       // A "High pack temperature" alarm already open becomes this heat alarm.
       if (w.packHot.open) {
         w.packHot.open = false;
@@ -420,6 +422,14 @@ export class Detector {
         low_charge: w.rule.low_charge, idle: w.rule.idle, telemetry_delay: w.rule.telemetry_delay,
       },
     };
+  }
+
+  /** The live chart series of a van: 10 s points over the last 30 min and the current forecast (Incident chart). */
+  series(v: string): { points: [number, number][]; forecastAt: number | null; trendCPerMin: number | null } | null {
+    const w = this.watches.get(v);
+    if (!w?.last) return null;
+    const { forecastAt, slopeCPerMin } = w.last;
+    return { points: [...w.chart], forecastAt: forecastAt === null ? null : Math.round(forecastAt), trendCPerMin: slopeCPerMin === null ? null : r2(slopeCPerMin) };
   }
 
   /**

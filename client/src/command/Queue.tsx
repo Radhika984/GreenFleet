@@ -190,7 +190,8 @@ function CriticalCard({ card, now, onChanged }: { card: AttentionCard; now: numb
   const packC = num(card.live?.tp) ?? num(f.caughtC);
   const z = num(f.z);
   const limitC = num(f.limitC) ?? 50;
-  const forecastAt = num(f.forecastAt);
+  // An early alarm comes before a crossing can be forecast: then the live forecast.
+  const forecastAt = num(f.forecastAt) ?? num(card.live?.forecastAt);
   const hitsMin = forecastAt !== null ? Math.max(0, Math.round((forecastAt - now) / 60_000)) : null;
   const place = [str(f.street), str(f.place)].filter(Boolean).join(', ');
   const driver = str(f.driverName);

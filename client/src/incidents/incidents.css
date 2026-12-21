@@ -1,0 +1,29 @@
+/* Incidents (Incident.dc.html): the two columns and the "Why" table's cells, values from the source. */
+.gf-inc { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; }
+.gf-inc-list { flex: 1 1 280px; max-width: 100%; box-sizing: border-box; border-right: 1px solid #E6E3DB; padding: 18px 14px; display: flex; flex-direction: column; gap: 10px; }
+.gf-inc-detail { flex: 999 1 560px; min-width: 0; padding: 18px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
+
+.gf-why { width: 100%; border-collapse: collapse; }
+.gf-why td, .gf-why th { padding: 10px 9px; text-align: left; border-bottom: 1px solid #EFEDE7; font-size: 13px; }
+.gf-why th { font-weight: 500; color: #646A75; font-size: 12px; background: #FAFAF7; white-space: nowrap; }
+.gf-why td.mono { white-space: nowrap; }
+.gf-why tbody tr:last-child td { border-bottom: 0; }
+
+/*
+ * Where the design's flex-wrap would stack the list above the incident, they become two views (owner,
+ * 14 Dec 2026: only rearranged): /incidents is the list, /incidents/:id the incident; its
+ * "Incidents" breadcrumb leads back.
+ */
+@media (max-width: 1071px) {
+  .gf-inc-list { border-right: 0; }
+  .gf-inc.one .gf-inc-list, .gf-inc:not(.one) .gf-inc-detail { display: none; }
+  .gf-inc-detail { padding: 16px 16px 24px; }
+}
+
+/* The chart keeps readable labels on a phone: it scrolls inside its card instead of shrinking. */
+.gf-inc-chart { overflow-x: auto; }
+@media (max-width: 600px) { .gf-inc-chart svg { min-width: 560px; } }
+
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .gf-inc-list [role='tab'] { min-height: 44px; }
+}
