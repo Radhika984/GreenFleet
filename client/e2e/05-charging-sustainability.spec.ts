@@ -154,7 +154,7 @@ test.describe('Sustainability (18, 19)', () => {
     }
   });
 
-  test('Download report opens the print page of the same period and prints it once', async ({ page, context }) => {
+  test('Download report opens the print page of the same period and prints it once', async ({ page, context, browserName }) => {
     await openSustainability(page, 1440, 1000, '?period=last');
     const net = await page.locator('.gf-dark-hero .mono').first().textContent();
     await context.addInitScript(() => { (window as unknown as { prints: number }).prints = 0; window.print = () => { (window as unknown as { prints: number }).prints++; }; });
@@ -167,6 +167,7 @@ test.describe('Sustainability (18, 19)', () => {
     await report.emulateMedia({ media: 'print' });
     await expect(report.getByRole('button', { name: 'Save as PDF' })).toBeHidden();
     await shot(report, G, 'report-print');
+    if (browserName !== 'chromium') return; // Playwright makes PDFs in Chromium only; everything above runs in every browser
     const pdf = await report.pdf({ preferCSSPageSize: true, printBackground: true });
     expect((pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length, 'pages of A4').toBeLessThanOrEqual(2);
   });

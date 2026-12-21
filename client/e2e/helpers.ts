@@ -332,3 +332,14 @@ export function expectCleanStart(d: IncidentDetail): void {
   expect(Math.max(...before), 'hottest reading before the detection').toBeLessThan(d.chart!.limitC);
   expect(Math.max(...before), 'hottest reading before the detection').toBeLessThanOrEqual(Number(d.facts.caughtC) + 0.1);
 }
+
+/**
+ * These requests fail until "Try again" is clicked. The pages also reload by themselves on live events, so
+ * lifting the failure before the click would let a page recover on its own and take the button away.
+ */
+export async function failUntilTryAgain(page: Page, url: string): Promise<void> {
+  await page.addInitScript(() => {
+    document.addEventListener('click', (e) => { if ((e.target as Element).closest?.('button')?.textContent === 'Try again') (window as unknown as { tried: boolean }).tried = true; }, { capture: true });
+  });
+  await page.route(url, async (r) => ((await page.evaluate(() => (window as unknown as { tried?: boolean }).tried === true).catch(() => false)) ? r.continue() : r.fulfill({ status: 500, body: '{}' })));
+}

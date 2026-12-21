@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
-import { compareWithDesign, demoReset, HEIGHT, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
+import { compareWithDesign, demoReset, failUntilTryAgain, HEIGHT, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
  * Fleet and Vehicle (Fleet.dc.html, Vehicle.dc.html; screenshots 09–15) on the live simulated fleet:
@@ -155,10 +155,9 @@ test.describe('Fleet (09–11)', () => {
 
   test('a failed load offers Try again and recovers; a roster tile opens its van', async ({ page }) => {
     await signIn(page, 1440);
-    await page.route('**/api/vans', (r) => r.fulfill({ status: 500, body: '{}' }));
+    await failUntilTryAgain(page, '**/api/vans');
     await page.goto('/fleet');
     await expect(page.getByText("Couldn't load the vehicles.")).toBeVisible();
-    await page.unroute('**/api/vans');
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(page.locator('.gf-table tbody tr')).toHaveCount(12);
     await page.getByTestId('roster').getByRole('link', { name: 'EV-05' }).click();

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { compareWithDesign, HEIGHT, incidentDetail as detail, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
+import { compareWithDesign, failUntilTryAgain, HEIGHT, incidentDetail as detail, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
  * Incidents (Incident.dc.html; screenshots 06, 07, 08): a real injected overheat, rerouted by
@@ -147,10 +147,9 @@ test.describe('Incidents (06–08)', () => {
     await signIn(page);
     await page.goto('/incidents/INC-9999');
     await expect(page.getByRole('alert')).toHaveText('This incident was not found.');
-    await page.route('**/api/incidents?**', (r) => r.fulfill({ status: 500, body: '{}' }));
+    await failUntilTryAgain(page, '**/api/incidents?**');
     await page.goto('/incidents');
     await expect(page.getByText("Couldn't load the incidents.")).toBeVisible();
-    await page.unroute('**/api/incidents?**');
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(page.getByText("Couldn't load the incidents.")).toBeHidden();
   });
