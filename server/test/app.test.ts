@@ -71,6 +71,15 @@ describe('HTTP foundation', () => {
     expect(JSON.stringify(big.body)).not.toMatch(/stack|at .*\.js/);
   });
 
+  it('a body in an unknown charset is the caller\'s mistake (400), not a server error', async () => {
+    const log = createMemoryLogger();
+    const a = createApp({ env, log, version: '0.1.0' });
+    const charset = await request(a).post('/api/health').set('Content-Type', 'application/json; charset=nope').send('{}');
+    expect(charset.status).toBe(400);
+    expect(charset.body.error.code).toBe('VALIDATION');
+    expect(log.lines.filter((l) => JSON.stringify(l).includes('unhandled error'))).toEqual([]);
+  });
+
   it('CORS allows only the client origin, with credentials', async () => {
     const ok = await request(app()).get('/api/health').set('Origin', 'http://localhost:5173');
     expect(ok.headers['access-control-allow-origin']).toBe('http://localhost:5173');

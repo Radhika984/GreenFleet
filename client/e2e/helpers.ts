@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test as base, type APIRequestContext, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const DESIGN = join(here, '../../design/screenshots');
@@ -257,21 +257,52 @@ export async function useServerClock(page: Page): Promise<void> {
 
 /** The e2e stack's control port (server/test/e2e/stack.ts). */
 export const CONTROL = 'http://127.0.0.1:4101';
-export async function demoReset(page: Page): Promise<void> {
-  const r = await page.request.post(`${CONTROL}/demo-reset`);
+/** The vans that still held an earlier fault's heat, and were cooled. */
+export type Cooled = { van: string; hottestC: number; overC: number }[];
+/** Clean demo and van state. The stack answers 500, naming the vans, if any fault, demo pace or leftover heat remains. */
+export async function cleanState(request: APIRequestContext): Promise<Cooled> {
+  const r = await request.post(`${CONTROL}/demo-reset`);
   expect(r.status(), await r.text()).toBe(200);
+  return ((await r.json()) as { cooled: Cooled }).cooled;
 }
+export const demoReset = (page: Page): Promise<Cooled> => cleanState(page.request);
+
+/**
+ * Every spec uses this `test`: each test starts from a clean, checked van state,
+ * so no fault or heat of an earlier test, in any browser project, reaches it.
+ */
+export const test = base.extend<{ cleanVans: void }>({
+  cleanVans: [async ({ request }, use) => { await cleanState(request); await use(); }, { auto: true, timeout: 45_000 }],
+});
 
 export interface IncidentDetail {
-  code: string; vanId: string; state: string; managedBy: string; type: string; injected: boolean;
+  code: string; vanId: string; state: string; detectedAt: string | null; managedBy: string; type: string; injected: boolean;
   facts: Record<string, number | string | null>; reroute: { optionId: string | null; routeId: string | null; arrivedAt: string | null } | null;
   chart: { points: [number, number][]; limitC: number; forecastAt: number | null } | null;
   candidates: { name: string; chosen: boolean; score: number }[]; events: { kind: string; text: string }[];
 }
 export const incidentDetail = async (page: Page, code: string) => (await (await page.request.get(`/api/incidents/${code}`)).json()) as IncidentDetail;
 
+/**
+ * Injects the overheat on the first of these vans that is driving now, and returns it. A van standing at
+ * a drop answers 202 and would get its fault only when it leaves (at most 2 min later, or never), so that
+ * request is dropped and the next van is asked.
+ */
+export async function injectDriving(page: Page, vans: string[]): Promise<string> {
+  for (const end = Date.now() + 180_000; Date.now() < end; ) {
+    for (const van of vans) {
+      const r = await page.request.post('/api/demo/inject', { data: { vanCode: van } });
+      expect([200, 202], await r.text()).toContain(r.status());
+      if (r.status() === 200) return van;
+      await demoReset(page);
+    }
+    await page.waitForTimeout(2_000);
+  }
+  throw new Error(`none of ${vans.join(', ')} drove within 3 minutes`);
+}
+
 /** A clean demo state, then a real overheat on the driving van farthest from the depot (as Command's 02 test). */
-export async function overheat(page: Page): Promise<IncidentDetail> {
+export async function overheat(page: Page, van?: string): Promise<IncidentDetail> {
   await demoReset(page);
   const meta = await (await page.request.get('/api/map/meta')).json() as { depot: { x: number; y: number } };
   const vans = await (await page.request.get('/api/vans')).json() as { code: string; status: string }[];
@@ -280,16 +311,24 @@ export async function overheat(page: Page): Promise<IncidentDetail> {
     const p = st.route?.paths[0]?.[0];
     return { code: v.code, m: p ? Math.hypot(p[0] - meta.depot.x, p[1] - meta.depot.y) : 0 };
   }));
-  const far = states.sort((a, b) => b.m - a.m)[0]!;
-  const r = await page.request.post('/api/demo/inject', { data: { vanCode: far.code } });
-  expect([200, 202], await r.text()).toContain(r.status());
+  const code = await injectDriving(page, van ? [van] : states.sort((a, b) => b.m - a.m).map((s) => s.code));
   let found: IncidentDetail | null = null;
   await expect.poll(async () => {
     for (const it of ((await (await page.request.get('/api/incidents?state=open')).json()) as { items: { code: string; kind: string }[] }).items.filter((x) => x.kind === 'battery_heat')) {
       const d = await incidentDetail(page, it.code);
-      if (d.vanId === far.code && d.injected && d.reroute?.routeId) found = d;
+      if (d.vanId === code && d.injected && d.reroute?.routeId) found = d;
     }
     return found !== null;
   }, { timeout: 150_000, intervals: [500] }).toBe(true);
+  expectCleanStart(found!);
   return found!;
+}
+
+/** The chart before the detection shows this fault only: nothing at the limit, no old heat. */
+export function expectCleanStart(d: IncidentDetail): void {
+  const at = new Date(d.detectedAt!).getTime();
+  const before = d.chart!.points.filter(([t]) => t < at).map(([, c]) => c);
+  expect(before.length, 'readings before the detection').toBeGreaterThan(0);
+  expect(Math.max(...before), 'hottest reading before the detection').toBeLessThan(d.chart!.limitC);
+  expect(Math.max(...before), 'hottest reading before the detection').toBeLessThanOrEqual(Number(d.facts.caughtC) + 0.1);
 }

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { compareWithDesign, DEMO, HEIGHT, layoutChecks, shot, signInDemo, WIDTHS } from './helpers';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { compareWithDesign, DEMO, HEIGHT, layoutChecks, shot, signInDemo, WIDTHS, test } from './helpers';
 
 /** Screen group 1: Login (01, 01b), Set password, the shell (sidebar, menu form, search). */
 

@@ -10,10 +10,13 @@
  *
  *   GF_E2E_PORT (default 4100)  GF_E2E_AT (default 2030-03-13T14:30:00+05:30)
  *   GF_E2E_CONTROL_PORT (default 4101): test-only control on 127.0.0.1, never part of the product.
- *   POST /demo-reset runs the real daily demo reset and forgets the last injection time, so each
- *   browser project's interview-demo test starts from a clean demo state (one stack serves them all).
- *   A Command page opened just before may still have its auto-inject timer (6 s) running: the reset
- *   runs again after 7 s, so nothing injected by an earlier test is left behind.
+ *   POST /demo-reset gives every test a clean van state (one stack serves them all; client/e2e/helpers.ts
+ *   calls it before each test). It drops the auto-inject timers of earlier pages, runs the real daily
+ *   demo reset, forgets the last injection time, and removes the heat an earlier fault left. The product
+ *   lets a pack cool by itself (about 16 min); a test cannot wait for that, so here a van that had a
+ *   fault, or is hotter than its own load explains, goes to its normal temperature, and its recent readings leave
+ *   the detector's chart and forecast. It then checks every van on fresh telemetry and answers 500,
+ *   naming the vans, if one still holds a fault, a demo pace, leftover heat or an overheating incident.
  *   POST /pace?on=0 (on=1 to undo) keeps an injected incident's van in real time instead of 30×, so
  *   the Driver app's Start navigation test has minutes, not seconds, before the van arrives. The 30×
  *   drive itself is tested on Command and in the server suite.
@@ -35,8 +38,9 @@ import { startRuntime, type Runtime } from '../../src/runtime.js';
 import { runSeed } from '../../src/seed/run.js';
 import { seedAdmin } from '../../src/seed/admin.js';
 import { Org } from '../../src/models/org.js';
+import { Incident } from '../../src/modules/incidents/model.js';
 import { DEMO_STATE_ID, DemoState } from '../../src/modules/demo/model.js';
-import { SIM } from '@greenfleet/simulator';
+import { airTempC, SIM, startSimulator, type Simulator } from '@greenfleet/simulator';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,7 +93,7 @@ await runSeed({
 const org = (await Org.findOne({}, { _id: 1 }).lean())!;
 // Several, so the test can run again against a back end that is kept running (GF_E2E_REUSE).
 const adminInviteUrls: string[] = [];
-for (let i = 1; i <= 8; i++) {
+for (let i = 1; i <= 16; i++) {
   const a = await seedAdmin({ email: `admin${i}@e2e.greenfleet.test`, orgId: org._id, clientOrigin, clock, log });
   if (a.status === 'link') adminInviteUrls.push(a.url);
 }
@@ -101,6 +105,7 @@ console.info(`[e2e] seeded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
 
 let runtime: Runtime | null = null;
+let sim: Simulator | null = null;
 const authService = new AuthService({
   jwtSecret: secret, clock, log,
   demo: { enabled: true, dispatcherEmail: E2E_DEMO.dispatcherEmail, driverEmail: E2E_DEMO.driverEmail },
@@ -128,15 +133,89 @@ runtime = await startRuntime({
   jwtSecret: secret, sessionValid, revokeUser: (id) => authService.revokeUser(id),
   deviceToken: env.SIM_DEVICE_TOKEN, clientOrigin, aroundTheClock: true, demo: { enabled: true },
   integrations: { env, sourcesPath: `${dataDir}/sources.json` },
-  simulator: { mongoUri: db.uri, serverUrl: `http://127.0.0.1:${port}`, seed: 'e2e' },
+});
+// The same in-process simulator the runtime would start, started here so /demo-reset can reach its vans.
+sim = await startSimulator({
+  mqttUrl: `mqtt://127.0.0.1:${runtime.broker.port}`, mqttUser: env.MQTT_SIM_USER, mqttPass: env.MQTT_SIM_PASS,
+  serverUrl: `http://127.0.0.1:${port}`, deviceToken: env.SIM_DEVICE_TOKEN, mongoUri: db.uri, log,
+  now: () => clock.now().getTime(), seed: 'e2e',
 });
 authService.setEndSockets((jti) => runtime?.realtime.endSession(jti));
 const controlPort = Number(process.env.GF_E2E_CONTROL_PORT ?? port + 1);
 const IDLE_CHANCE = SIM.idleChance;
+/** A module this far above what the van's 8-minute load explains is leftover fault heat. */
+const HEAT_MARGIN_C = 3;
+interface WatchView { ewD: number | null; ewC: number | null; cur: { t: number } | null; temps: unknown[]; chart: unknown[] }
+const watches = () => (runtime!.detector as unknown as { watches: Map<string, WatchView> }).watches;
+/** What each module settles at under the van's 8-minute average load (the simulator's own model). */
+const settledC = (code: string): number[] => {
+  const van = sim!.vans.get(code)!;
+  const w = watches().get(code);
+  const load = w?.ewD != null && w.ewC != null ? w.ewD + 0.5 * w.ewC : Math.abs(van.telemetry(clock.now().getTime()).kw);
+  const b = van.battery as unknown as { target(i: number, kw: number, airC: number): number };
+  return van.battery.modules.map((_, i) => b.target(i, load, airTempC(clock.now())));
+};
+const overC = (code: string): number => {
+  const s = settledC(code);
+  return Math.max(...sim!.vans.get(code)!.battery.modules.map((c, i) => c - s[i]!));
+};
+/** Vans that had a fault since the last reset: even 1 °C left over can raise a late alarm (z ≥ 3), so they are always cooled. */
+const faulted = new Set<string>();
+const until = async (what: string, ok: () => boolean, ms = 10_000) => {
+  for (const end = Date.now() + ms; !ok(); ) {
+    if (Date.now() > end) throw new Error(`clean van state: ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
 const demoReset = async () => {
+  const timers = (runtime!.demo as unknown as { timers: Set<NodeJS.Timeout> }).timers;
+  for (const t of timers) clearTimeout(t);
+  timers.clear();
+  for (const v of sim!.vans.values()) if (v.battery.faultModule !== null) faulted.add(v.code);
   const out = await runtime!.demo!.reset();
+  for (const v of out.faults) faulted.add(v);
   await DemoState.updateOne({ _id: DEMO_STATE_ID }, { $set: { lastInjectAt: null } });
-  return out;
+  const vans = () => [...sim!.vans.values()];
+  await until('the simulated vans are not ready', () => vans().length >= 30);
+  await until('a fault or a demo pace is still active', () => vans().every((v) => v.battery.faultModule === null && v.ts === 1));
+  const cooled: { van: string; hottestC: number; overC: number }[] = [];
+  for (const v of vans()) {
+    const over = overC(v.code);
+    if (over <= HEAT_MARGIN_C && !faulted.has(v.code)) continue;
+    cooled.push({ van: v.code, hottestC: v.battery.hottestC, overC: over });
+    // To the middle of the normal range the detector has for this van now, so nothing of it scores as abnormal.
+    const s = settledC(v.code);
+    const last = (watches().get(v.code) as unknown as { last: { mode: 'drive' | 'charge' | 'idle'; medianC: number; loadAdjC: number } | null } | undefined)?.last;
+    const band = last ? runtime!.baselines.band(v.code, last.mode, last.medianC, last.loadAdjC) : null;
+    const by = band ? (band.lo + band.hi) / 2 - s.reduce((a, c) => a + c, 0) / s.length : 0;
+    s.forEach((c, i) => (v.battery.modules[i] = c + by));
+  }
+  // Two ticks, so a reading sent before the cooling is not the one checked; then the old readings go.
+  const wait = async () => {
+    const from = clock.now().getTime() + 1000;
+    await until('no fresh telemetry', () => vans().every((v) => (watches().get(v.code)?.cur?.t ?? 0) >= from));
+  };
+  if (cooled.length > 0) await wait();
+  for (const c of cooled) {
+    const w = watches().get(c.van)!;
+    w.temps.length = 0;
+    w.chart.length = 0;
+    // An alarm raised between the reset and the cooling belongs to the old fault: it ends with it.
+    runtime!.detector.release(c.van, 'battery_heat');
+    const inc = runtime!.incidents as unknown as { findOpen(v: string, t: string): object | null; resolve(r: object, at: Date, why: string): Promise<void>; serial(v: string, f: () => Promise<void>): Promise<void> };
+    await inc.serial(c.van, async () => {
+      const late = inc.findOpen(c.van, 'battery_heat');
+      if (late) await inc.resolve(late, clock.now(), 'Demo reset');
+    });
+  }
+  faulted.clear();
+  if (runtime!.incidents.heatIncidentOpen()) {
+    const open = await Incident.find({ state: 'open', type: 'battery_heat' }, { code: 1, vanId: 1, injected: 1, detectedAt: 1, facts: 1 }).lean();
+    throw new Error(`clean van state: an overheating incident is still open: ${JSON.stringify(open)}`);
+  }
+  const hot = vans().map((v) => ({ van: v.code, over: overC(v.code) })).filter((v) => v.over > HEAT_MARGIN_C);
+  if (hot.length > 0) throw new Error(`clean van state: heat left in ${JSON.stringify(hot)}`);
+  return { ...out, cooled };
 };
 const control = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://control');
@@ -156,8 +235,6 @@ const control = createServer((req, res) => {
     return;
   }
   void demoReset()
-    .then(() => new Promise((r) => setTimeout(r, 7_000)))
-    .then(demoReset)
     .then((out) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out)))
     .catch((err: unknown) => res.writeHead(500).end(String(err)));
 });
@@ -166,7 +243,7 @@ console.info(`[e2e] READY on http://127.0.0.1:${port} (clock ${at})`);
 
 const stop = () => {
   rmSync(seedDir, { recursive: true, force: true });
-  void (runtime?.stop() ?? Promise.resolve()).finally(() => void db.stop().finally(() => process.exit(0)));
+  void (sim?.stop() ?? Promise.resolve()).then(() => runtime?.stop()).finally(() => void db.stop().finally(() => process.exit(0)));
   setTimeout(() => process.exit(0), 10_000).unref();
 };
 process.on('SIGINT', stop);

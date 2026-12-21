@@ -41,6 +41,8 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
     if (err instanceof AppError) appErr = err;
     else if (bp?.type === 'entity.too.large') appErr = new AppError(400, 'VALIDATION', 'Request body is too large.');
     else if (bp?.type === 'entity.parse.failed') appErr = new AppError(400, 'VALIDATION', 'Request body is not valid JSON.');
+    // A request Express or its body parser could not read (a broken URL, an unknown charset): the caller's mistake.
+    else if ((bp?.status ?? 0) >= 400 && (bp?.status ?? 0) < 500) appErr = new AppError(400, 'VALIDATION', 'The request could not be read.');
     else {
       log.error('unhandled error', { reqId: res.locals.reqId, err });
       appErr = new AppError(500, 'INTERNAL', 'Something went wrong.');

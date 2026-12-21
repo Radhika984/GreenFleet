@@ -1,5 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { compareWithDesign, demoReset, HEIGHT, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, type Region } from './helpers';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { compareWithDesign, demoReset, HEIGHT, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /** Settings (screenshots 20, 21) and its other sections, on the real rules, backtest, policy and users. */
 

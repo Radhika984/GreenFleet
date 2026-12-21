@@ -5,8 +5,8 @@ export default async function globalSetup(): Promise<void> {
   for (;;) {
     try {
       const r = await fetch(api);
-      const b = (await r.json()) as { pipeline?: unknown };
-      if (r.ok && b.pipeline) break;
+      const b = (await r.json()) as { pipeline?: { simulator?: string } | null };
+      if (r.ok && b.pipeline?.simulator === 'online') break;
     } catch {
       // not up yet
     }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
-import { compareWithDesign, demoReset, HEIGHT, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, type Region } from './helpers';
+import { expect, type Page } from '@playwright/test';
+import { compareWithDesign, demoReset, HEIGHT, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
  * Fleet and Vehicle (Fleet.dc.html, Vehicle.dc.html; screenshots 09–15) on the live simulated fleet:

@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { compareWithDesign, HEIGHT, incidentDetail as detail, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, type Region } from './helpers';
+import { expect, type Page } from '@playwright/test';
+import { compareWithDesign, HEIGHT, incidentDetail as detail, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
  * Incidents (Incident.dc.html; screenshots 06, 07, 08): a real injected overheat, rerouted by

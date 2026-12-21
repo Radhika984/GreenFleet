@@ -1,5 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { compareWithDesign, demoReset, HEIGHT, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, type Region } from './helpers';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { compareWithDesign, demoReset, HEIGHT, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
  * Charging and Sustainability (screenshots 16–19) on the live simulated fleet: the 8 bays, the real
@@ -40,7 +40,9 @@ async function chargingRegions(page: Page): Promise<Region[]> {
     { name: 'hero top', x: 233, y: 0, width: 1207, height: 100 },
     { name: 'hero bottom', x: 233, y: hero.y + hero.height - 12, width: 1207, height: 14, dy: 319 - hero.y - hero.height },
     { name: 'plan head', x: 233, y: plan.y - 4, width: 1207, height: 76, dy: 335 - plan.y },
-    { name: 'plan axis and window', x: 233, y: band.y + 6, width: 1207, height: 28 * 4, dy: 443 - band.y },
+    // The strips between the bars (rows are 35 px, bars 22 px): the lines, the solar window and its edges. The
+    // bars are live here and samples in the design, so the rows themselves can't be compared.
+    ...[1, 2, 3].map((n) => ({ name: `plan row line ${n}`, x: 233, y: band.y + 35 * n - 5, width: 1207, height: 10, dy: 443 - band.y })),
     { name: 'stats', x: 260, y: stat.y - 4, width: 1150, height: 88, dy: 727 - stat.y },
     { name: 'hubs head', x: 233, y: hubs.y - 4, width: 1207, height: 60, dy: 840 - hubs.y },
   ];

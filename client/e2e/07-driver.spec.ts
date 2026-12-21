@@ -1,5 +1,5 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { CONTROL, compareWithDesign, demoReset, incidentDetail, layoutChecks, shot, signInDemo, useServerClock, type Region } from './helpers';
+import { expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { CONTROL, compareWithDesign, demoReset, incidentDetail, layoutChecks, shot, signInDemo, useServerClock, test, type Region } from './helpers';
 
 /**
  * Driver app (Driver.dc.html; screenshots 22–25) for the demo driver (EV-07) on the live fleet: a real

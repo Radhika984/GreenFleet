@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import { api } from './api';
 
 /** One socket.io connection per signed-in tab; the session cookie authenticates it (same origin). */
 let socket: Socket | null = null;
@@ -10,7 +11,15 @@ export function connectSocket(): Socket {
   if (socket) return socket;
   socket = io({ path: '/socket.io', transports: ['websocket'], withCredentials: true });
   socket.on('connect', notify);
-  socket.on('disconnect', notify);
+  const s = socket;
+  s.on('disconnect', (reason) => {
+    notify();
+    // The server ended this connection (signed out elsewhere, van reassigned, session expired), and
+    // socket.io does not reconnect by itself then. An ended session answers 401, which leads to the
+    // sign-in page; a session that is still good, or a server that can't be reached now, reconnects.
+    const again = () => setTimeout(() => { if (socket === s) s.connect(); }, 1000);
+    if (reason === 'io server disconnect') void api('/me').then(again, (e: { status?: number }) => { if (e.status !== 401) again(); });
+  });
   socket.io.on('reconnect_attempt', notify);
   return socket;
 }

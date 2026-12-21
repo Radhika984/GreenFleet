@@ -271,6 +271,39 @@ describe('roles (EXT-AUTH-03, EXT-DRV-10)', () => {
   });
 });
 
+describe('a broken URL (Phase 10)', () => {
+  it('is the caller\'s mistake (400), not a logged server error (500)', async () => {
+    const { app, log } = build();
+    const res = await request(app).get('/api/invites/%E0%A4%A');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toEqual({ code: 'VALIDATION', message: 'The request could not be read.' });
+    expect(JSON.stringify(log.lines)).not.toContain('unhandled error');
+  });
+});
+
+describe('live connection and session expiry (Phase 10)', () => {
+  it('a socket is closed when its session expires, not left open', async () => {
+    const http = createServer();
+    const ingest = { positions: () => [], vanUpdate: () => null, counts: () => ({}) } as unknown as Ingest;
+    const rt = startRealtime({ http, bus: new Bus(), ingest, log: createMemoryLogger(), clock: { now: () => new Date('2030-03-13T09:00:00Z') }, jwtSecret: SECRET, deviceToken: 'd'.repeat(32), clientOrigin: ORIGIN });
+    await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
+    const token = (s: number) => jwt.sign({ sub: ids.disp, role: 'dispatcher', jti: `j${s}` }, SECRET, { expiresIn: s });
+    const connect = (s: number) =>
+      new Promise<ClientSocket>((resolve, reject) => {
+        const c = ioClient(`http://127.0.0.1:${(http.address() as AddressInfo).port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: `${SESSION_COOKIE}=${token(s)}` } });
+        c.once('connect', () => resolve(c));
+        c.once('connect_error', reject);
+      });
+    const long = await connect(7 * 86_400);
+    const short = await connect(3);
+    const reason = await new Promise<string>((r) => short.once('disconnect', (x) => r(x)));
+    expect(reason).toBe('io server disconnect');
+    expect(long.connected).toBe(true);
+    long.close();
+    await rt.stop();
+  });
+});
+
 describe('sign out (EXT-AUTH-11)', () => {
   let http: Server;
   afterAll(() => new Promise<void>((r) => (http ? http.close(() => r()) : r())));

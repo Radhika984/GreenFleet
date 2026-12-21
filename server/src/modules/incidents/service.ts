@@ -93,7 +93,7 @@ export interface IncidentServiceDeps {
   /** The bell (module ⑦): a row when an incident opens and when it resolves. Must not throw. */
   notify?: (n: NotifyInput) => Promise<void>;
   /** The charging plan (module ⑧): each reroute is an urgent session that never moves. */
-  charging?: { urgent(u: UrgentStop): Promise<void> };
+  charging?: { urgent(u: UrgentStop): Promise<void>; urgentMoved?(incidentCode: string, byMs: number): Promise<void> };
   /**
    * Demo pacing (EXT-DEMO-04, DEMO_MODE only): an injected heat incident's van runs at 30× from
    * the reroute to the close. Off: injected incidents run in real time (tests, DEMO_MODE=false).
@@ -130,6 +130,17 @@ interface OpenRef {
   /** When the chart was last saved (clock ms), and whether its forecast is saved. */
   chartSavedAt?: number;
   forecastSaved?: boolean;
+  /** Where the slow drive to the charger is measured from (telemetry ms, odometer km), and the last check. */
+  slow?: { t: number; odo: number; checkedAt: number };
+}
+
+/** The arrival estimate of a slowed van is measured over at least this long, and moved by at least this much. */
+const ETA_CHECK_MS = 5_000;
+
+/** The arrival at the speed the van really makes, or null while it has covered no ground. */
+export function measuredArrival(remainingKm: number, coveredKm: number, overMs: number, now: number): number | null {
+  if (coveredKm <= 0 || overMs <= 0) return null;
+  return now + (Math.max(0, remainingKm) / coveredKm) * overMs;
 }
 
 /** An incident's chart goes on for this long after the detection. */
@@ -818,6 +829,7 @@ export class IncidentService {
       await this.saveChart(ref);
       const live = this.d.ingest.vans.get(ref.vanId);
       if (!live) continue;
+      await this.serial(ref.vanId, () => this.refreshArrival(ref));
       const hottest = Math.max(...live.last.mt);
       if (live.derating || hottest >= RESOLVE_HOTTEST_BELOW_C) continue;
       const inc = await Incident.findOne({ _id: ref.id, state: 'open' }, { injected: 1, resolve: 1, reroute: 1 }).lean();
@@ -826,6 +838,45 @@ export class IncidentService {
       if (!cleared) continue;
       await this.serial(ref.vanId, () => this.resolve(ref, this.d.clock.now(), inc.injected ? 'Cooling restored, pack back to normal' : 'Temperature back to normal', { hottestC: r1(hottest) }));
     }
+  }
+
+  /**
+   * The estimated arrival assumes normal speed. When the BMS limits the power the van is slower (30 % at
+   * 65 °C), so the estimate would pass with the van still far away. While it is limited, or once the
+   * estimate has passed, the arrival follows the speed the van really makes, everywhere it is shown:
+   * the "planned" row, the push, the route and the charging session.
+   */
+  private async refreshArrival(ref: OpenRef): Promise<void> {
+    const live = this.d.ingest.vans.get(ref.vanId);
+    if (!live || !this.open.has(ref.code)) return;
+    const now = this.d.clock.now().getTime();
+    if (ref.slow && now - ref.slow.checkedAt < ETA_CHECK_MS) return;
+    const inc = await Incident.findOne({ _id: ref.id, state: 'open', 'reroute.routeId': { $ne: null }, 'reroute.arrivedAt': null }, { reroute: 1 }).lean();
+    const route = inc ? await Route.findOne({ routeId: inc.reroute!.routeId, active: true }, { routeId: 1, etaAt: 1, lengthM: 1, startOdo: 1 }).lean() : null;
+    if (!inc || !route || route.startOdo == null || (!live.derating && route.etaAt.getTime() > now)) {
+      ref.slow = undefined;
+      return;
+    }
+    if (!ref.slow) {
+      ref.slow = { t: live.last.t, odo: live.last.odo, checkedAt: now };
+      return;
+    }
+    ref.slow.checkedAt = now;
+    const remainingKm = route.lengthM / 1000 - (live.last.odo - route.startOdo);
+    const at = measuredArrival(remainingKm, live.last.odo - ref.slow.odo, live.last.t - ref.slow.t, now);
+    const shown = route.etaAt.getTime();
+    // Small corrections are left alone, so the time on the screens does not flicker.
+    if (at === null || Math.abs(at - shown) < Math.max(ETA_CHECK_MS, 0.2 * (at - now))) return;
+    const arriveAt = new Date(Math.round(at));
+    await Route.updateOne({ routeId: route.routeId }, { $set: { etaAt: arriveAt } });
+    if (inc.reroute!.pushId) await Push.updateOne({ pushId: inc.reroute!.pushId }, { $set: { 'payload.route.arriveAt': arriveAt.toISOString() } });
+    // The latest planned row (an override leaves the earlier one as it was).
+    const doc = await Incident.findOne({ _id: ref.id }, { events: 1 }).lean();
+    const i = doc ? doc.events.map((e) => e.kind).lastIndexOf('planned') : -1;
+    if (i >= 0) await Incident.updateOne({ _id: ref.id, [`events.${i}.kind`]: 'planned' }, { $set: { [`events.${i}.at`]: arriveAt } });
+    await this.d.charging?.urgentMoved?.(ref.code, arriveAt.getTime() - shown).catch((err: unknown) => this.d.log.error('urgent charging session not moved', { code: ref.code, err }));
+    this.d.log.info('incident arrival re-estimated', { code: ref.code, van: ref.vanId, byS: Math.round((at - shown) / 1000) });
+    await this.publish(ref.code);
   }
 
   /**

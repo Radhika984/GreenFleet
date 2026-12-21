@@ -235,4 +235,4 @@ export { SimVan } from './van.js';
 export { Battery } from './battery.js';
 export { ChargePoints } from './chargers.js';
 export { confirmDelayMs } from './phones.js';
-export { SIM } from './config.js';
+export { airTempC, SIM } from './config.js';

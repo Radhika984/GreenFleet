@@ -16,7 +16,7 @@ import { User } from '../src/models/user.js';
 import { Charger } from '../src/modules/chargers/model.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
-import { CHART_AFTER_MS, mergeSeries } from '../src/modules/incidents/service.js';
+import { CHART_AFTER_MS, measuredArrival, mergeSeries } from '../src/modules/incidents/service.js';
 import { Route } from '../src/modules/ops/model.js';
 import { VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
@@ -158,6 +158,14 @@ describe('the incident chart goes on after the detection (Phase 8)', () => {
   });
 });
 
+describe('the arrival of a slowed van (Phase 9)', () => {
+  it('follows the speed really made; no ground covered gives no estimate', () => {
+    expect(measuredArrival(6, 2, 60_000, 1_000_000)).toBe(1_000_000 + 180_000);
+    expect(measuredArrival(-0.1, 2, 60_000, 1_000_000)).toBe(1_000_000);
+    expect(measuredArrival(6, 0, 60_000, 1_000_000)).toBeNull();
+  });
+});
+
 describe('Autopilot: an injected overheat on EV-07, end to end', () => {
   let code = '';
 
@@ -223,6 +231,29 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
     expect(((await Incident.findOne({ code }).lean())!.facts as { ackMs: number }).ackMs).toBe(before);
     expect((await Push.findOne({ pushId: inc.reroute!.pushId! }).lean())!.acks).toHaveLength(2);
   });
+
+  it('an estimate that has passed is measured again, and agrees in the plan row, the push, the route and the charging session', async () => {
+    const inc = (await Incident.findOne({ code }).lean())!;
+    const routeId = inc.reroute!.routeId!;
+    const before = (await ChargingSession.findOne({ incidentCode: code, source: 'urgent' }).lean())!;
+    // As when the BMS slows the van: the planned time is over and the van is still on its way.
+    const passed = new Date(nowMs() - 1000);
+    await Route.updateOne({ routeId }, { $set: { etaAt: passed } });
+    expect(await until(async () => (await Route.findOne({ routeId }).lean())!.etaAt.getTime() > passed.getTime(), 40_000)).toBe(true);
+    let after = (await Incident.findOne({ code }).lean())!;
+    // Written one after another: wait for the last of them.
+    expect(await until(async () => (await ChargingSession.findOne({ _id: before._id }).lean())!.plannedStart!.getTime() !== before.plannedStart!.getTime(), 5_000, 50)).toBe(true);
+    after = (await Incident.findOne({ code }).lean())!;
+    const eta = (await Route.findOne({ routeId }).lean())!.etaAt;
+    expect(after.reroute!.arrivedAt).toBeNull();
+    expect(eta.getTime()).toBeGreaterThan(nowMs() - 5_000);
+    expect(after.events.filter((e) => e.kind === 'planned').map((e) => new Date(e.at).getTime())).toEqual([eta.getTime()]);
+    const push = (await Push.findOne({ pushId: after.reroute!.pushId! }).lean())!;
+    expect((push.payload as { route: { arriveAt: string } }).route.arriveAt).toBe(eta.toISOString());
+    const s = (await ChargingSession.findOne({ _id: before._id }).lean())!;
+    expect(s.plannedStart!.getTime() - before.plannedStart!.getTime()).toBe(eta.getTime() - passed.getTime());
+    expect(s.plannedEnd!.getTime() - s.plannedStart!.getTime()).toBe(before.plannedEnd!.getTime() - before.plannedStart!.getTime());
+  }, 60_000);
 
   it('the van arrives, cooling returns, and the incident resolves only once no module is at 50 °C and the BMS has stopped derating', async () => {
     await timeScale('EV-07', 30); // pacing from reroute to close (injected incidents only)

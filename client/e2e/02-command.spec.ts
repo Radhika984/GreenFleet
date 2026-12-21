@@ -1,5 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { compareWithDesign, DEMO, HEIGHT, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, type Region } from './helpers';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { compareWithDesign, DEMO, HEIGHT, injectDriving, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
  * Screen group 2: Command (02–05; design-lock §3.2, §5.2–5.4, §7, §8) on the real stack: the live
@@ -95,28 +95,23 @@ test.describe('Command (02–05)', () => {
 
   test('matches 02: a real injected overheat shows as the critical card, the map tag and the reroute line', async ({ page, browserName }, info) => {
     test.setTimeout(300_000);
-    // The design's state 02: a van well out on its round, rerouted to a charger. A clean demo state
-    // first (the stack's test-only control port runs the real daily demo reset), then the fault is
+    // The design's state 02: a van well out on its round, rerouted to a charger. The fault is
     // injected through the Shift + O endpoint on the driving van farthest from the depot. (The
     // sign-in auto-inject on EV-07 is 00-demo.spec.ts; EV-07 often starts from the depot, where
     // the reroute is a short way back and done in seconds at demo time ×30.)
-    const reset = await page.request.post('http://127.0.0.1:4101/demo-reset');
-    expect(reset.status(), await reset.text()).toBe(200);
     await signInDemo(page, 'dispatcher');
     const meta = await (await page.request.get('/api/map/meta')).json() as { depot: { x: number; y: number } };
     const vans = await (await page.request.get('/api/vans')).json() as { code: string; status: string }[];
-    let far = { code: '', m: 0 };
+    const far: { code: string; m: number }[] = [];
     for (const v of vans.filter((x) => x.status === 'moving')) {
       const st = await (await page.request.get(`/api/driver/state?van=${v.code}`)).json() as { route: { paths: [number, number][][] } | null };
       const p = st.route?.paths[0]?.[0];
       const m = p ? Math.hypot(p[0] - meta.depot.x, p[1] - meta.depot.y) : 0;
-      if (m > far.m) far = { code: v.code, m };
+      if (m > 1500) far.push({ code: v.code, m });
     }
-    expect(far.m, 'a driving van away from the depot').toBeGreaterThan(1500);
-    const van = far.code;
-    const r = await page.request.post('/api/demo/inject', { data: { vanCode: van } });
-    expect([200, 202], await r.text()).toContain(r.status());
-    console.info(`[02] injected on ${van}, ${(far.m / 1000).toFixed(1)} km from the depot`);
+    expect(far.length, 'vans on the road away from the depot').toBeGreaterThan(0);
+    const van = await injectDriving(page, far.sort((a, b) => b.m - a.m).map((v) => v.code));
+    console.info(`[02] injected on ${van}, ${(far.find((v) => v.code === van)!.m / 1000).toFixed(1)} km from the depot`);
     await open(page);
     const critical = page.locator(`article[data-card]`).filter({ hasText: 'Critical · Battery overheating' }).filter({ hasText: van });
     await expect(critical).toBeVisible({ timeout: 150_000 });

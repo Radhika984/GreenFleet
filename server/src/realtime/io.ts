@@ -107,12 +107,12 @@ export function startRealtime(o: RealtimeOptions): Realtime {
       }
       const token = readCookie(socket.handshake.headers.cookie, SESSION_COOKIE);
       if (!token) return next(new Error('unauthorized'));
-      let claims: z.infer<typeof claimsSchema> & { jti?: string };
+      let claims: z.infer<typeof claimsSchema> & { jti?: string; exp?: number };
       try {
         const decoded = jwt.verify(token, o.jwtSecret, { algorithms: ['HS256'] });
         const parsed = claimsSchema.safeParse(decoded);
         if (!parsed.success) return next(new Error('unauthorized'));
-        claims = { ...parsed.data, ...(typeof decoded === 'object' && typeof decoded.jti === 'string' ? { jti: decoded.jti } : {}) };
+        claims = { ...parsed.data, ...(typeof decoded === 'object' && typeof decoded.jti === 'string' ? { jti: decoded.jti } : {}), ...(typeof decoded === 'object' && typeof decoded.exp === 'number' ? { exp: decoded.exp } : {}) };
       } catch {
         return next(new Error('unauthorized'));
       }
@@ -120,6 +120,7 @@ export function startRealtime(o: RealtimeOptions): Realtime {
         return next(new Error('unauthorized'));
       }
       socket.data.jti = claims.jti ?? null;
+      socket.data.exp = claims.exp ?? null;
       socket.data.user = (
         claims.role === 'dispatcher'
           ? { kind: 'user', userId: claims.sub, role: 'dispatcher', van: null }
@@ -138,6 +139,14 @@ export function startRealtime(o: RealtimeOptions): Realtime {
       if (typeof socket.data.jti === 'string') void socket.join(`session:${socket.data.jti}`);
       if (user.role === 'dispatcher') void socket.join('org');
       else if (user.van) void socket.join(`van:${user.van}`);
+      // The session is checked at the handshake only, so the connection ends when the session does.
+      // Real time, as jsonwebtoken signs and verifies `exp` with it (not the injected clock).
+      if (typeof socket.data.exp === 'number') {
+        const left = Math.min(Math.max(0, socket.data.exp * 1000 - Date.now()), 2 ** 31 - 1);
+        const end = setTimeout(() => socket.disconnect(true), left);
+        end.unref();
+        socket.on('disconnect', () => clearTimeout(end));
+      }
     }
 
     socket.on('van:watch', (payload: unknown) => {

@@ -264,6 +264,14 @@ export class ChargingService implements ChargingHooks {
     this.requestReplan('urgent');
   }
 
+  /** The van of an incident's urgent session arrives at another time: the session moves with it, wait and length kept. */
+  async urgentMoved(incidentCode: string, byMs: number): Promise<void> {
+    const s = await ChargingSession.findOne({ incidentCode, source: 'urgent', status: 'planned' }, { plannedStart: 1, plannedEnd: 1 }).lean();
+    if (!s?.plannedStart || !s.plannedEnd) return;
+    await ChargingSession.updateOne({ _id: s._id, status: 'planned' }, { $set: { plannedStart: new Date(s.plannedStart.getTime() + byMs), plannedEnd: new Date(s.plannedEnd.getTime() + byMs) } });
+    await this.publishBays();
+  }
+
   private async hubPowerKw(chargerId: string | null): Promise<number> {
     if (!chargerId) return HUB_POWER_WHEN_UNKNOWN_KW.value;
     const c = await Charger.findById(chargerId, { powerKw: 1 }).lean().catch(() => null);
