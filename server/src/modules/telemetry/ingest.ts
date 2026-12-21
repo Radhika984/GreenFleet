@@ -466,7 +466,7 @@ export class Ingest {
     const l = this.vans.get(code);
     if (!l) return null;
     return {
-      id: code, t: l.last.t, soc: l.last.soc, rangeKm: Math.round(this.rangeKm(l)), tp: l.last.tp, mt: l.last.mt, kw: l.last.kw,
+      id: code, t: l.last.t, x: Math.round(l.x * 10) / 10, y: Math.round(l.y * 10) / 10, hdg: l.last.hdg, soc: l.last.soc, rangeKm: Math.round(this.rangeKm(l)), tp: l.last.tp, mt: l.last.mt, kw: l.last.kw,
       volt: l.last.volt, spd: l.last.spd, odo: Math.round(l.last.odo * 10) / 10, kmToday: Math.round(l.day.km * 10) / 10,
       kwhPerKm14d: r3(l.kwhPerKm14d), status: this.status(l), activity: this.activity(l), stale: this.isStale(l), ts: l.last.ts,
       plugged: l.plugged,

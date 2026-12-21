@@ -38,12 +38,13 @@ const cookie = (role: 'dispatcher' | 'driver', sub = new Types.ObjectId().toStri
 
 const log = createMemoryLogger();
 const store = new RuleStore(log);
-const svc = new RulesService({
+const deps = {
   orgId, clock, log, rules: store,
-  pipeline: () => ({ broker: true, simulator: 'online', simulatorSince: null, vanDelayChecksFrom: null, vansReporting: 27, messagesPerS: 30, invalid: 2, lastMessageAt: null }),
+  pipeline: () => ({ broker: true, simulator: 'online' as const, simulatorSince: null, vanDelayChecksFrom: null, vansReporting: 27, messagesPerS: 30, invalid: 2, lastMessageAt: null }),
   env: { OCM_API_KEY: 'k-not-shown', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 'gs', STORAGE_LIMIT_MB: 512 },
   sourcesPath: 'test/fixtures/sources.json',
-});
+} satisfies ConstructorParameters<typeof RulesService>[0];
+const svc = new RulesService(deps);
 const app = createApp({
   env: { NODE_ENV: 'test', CLIENT_ORIGIN: 'http://localhost:5173', STORAGE_LIMIT_MB: 512 } as never,
   log, version: 'test', auth: { jwtSecret: SECRET }, apiLimitPerMin: 10_000, rules: () => svc,
@@ -105,15 +106,29 @@ describe('backtest on the seeded 31 days (EXT-SET-02, A5)', () => {
     writeFileSync('data/backtest-seeded-all.json', JSON.stringify([a, b, c], null, 2));
   }, BACKTEST_TEST_MS);
 
-  it('the start-up priming is reused by the first request: one replay, not two', async () => {
-    // Saving drops the cache (new thresholds); priming then starts the replay at once.
-    await svc.save([{ key: 'telemetry_delay', enabled: true, params: { min: 3 } }], { id: dispatcherId, name: 'Asha Dispatcher' });
+  it('a replay never blocks the server: timers keep firing while a month is scored', async () => {
+    const h = store.get('battery_heat').params;
+    let worst = 0;
+    let last = performance.now();
+    const t = setInterval(() => { worst = Math.max(worst, performance.now() - last); last = performance.now(); }, 5);
+    await svc.backtest(3, 51, h.windowMin!); // a limit no test asked for: a real replay
+    clearInterval(t);
+    // It was one 22 s block. The bound is generous (a loaded laptop), but far below what a visitor notices as a freeze.
+    expect(worst).toBeLessThan(1500);
+  }, BACKTEST_TEST_MS);
+
+  it('the start-up priming is reused by the first request: one replay, not two; saving a rule keeps it', async () => {
     const replays = () => log.lines.filter((l) => l.msg === 'backtest replayed').length;
     const before = replays();
-    svc.prime();
+    const fresh = new RulesService(deps);
+    fresh.prime();
     const h = store.get('battery_heat').params;
-    const r = await svc.backtest(h.z as 2.5 | 3 | 3.5, h.limitC!, h.windowMin!);
-    expect(r.days).toBe(30);
+    const ask = () => fresh.backtest(h.z as 2.5 | 3 | 3.5, h.limitC!, h.windowMin!);
+    expect((await ask()).days).toBe(30);
+    expect(replays()).toBe(before + 1);
+    // The replay depends on the history, the limit and the window only, so a saved rule answers at once.
+    await fresh.save([{ key: 'telemetry_delay', enabled: true, params: { min: 3 } }], { id: dispatcherId, name: 'Asha Dispatcher' });
+    expect((await ask()).days).toBe(30);
     expect(replays()).toBe(before + 1);
   }, BACKTEST_TEST_MS);
 

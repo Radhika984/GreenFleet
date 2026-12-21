@@ -1,0 +1,33 @@
+/* Settings (Settings.dc.html): section links, number fields and the rule cards; every section uses the same parts. */
+.sn { display: block; height: 36px; line-height: 36px; padding: 0 10px; border-radius: 8px; color: #4A505A; text-decoration: none; font-size: 13px; }
+.sn:hover { color: #14161A; }
+.sn.on { background: #FFFFFF; color: #14161A; font-weight: 500; box-shadow: 0 0 0 1px #E6E3DB; }
+.num { width: 64px; height: 34px; border: 1px solid #D5D1C6; border-radius: 8px; padding: 0 8px; font-family: var(--mono); font-size: 13px; box-sizing: border-box; background: #FFFFFF; color: #14161A; }
+.num[aria-invalid='true'] { border-color: #E8492F; }
+.gf-set-nav { flex: 0 1 200px; display: flex; flex-direction: column; gap: 2px; }
+.gf-set-body { flex: 999 1 min(520px, 100%); min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.gf-toggle { border: 0; background: transparent; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.gf-z { display: flex; gap: 2px; padding: 3px; background: #F5F4EF; border-radius: 9px; }
+.gf-z button { height: 32px; padding: 0 12px; border: 0; border-radius: 7px; font-size: 13px; font-weight: 500; background: transparent; color: #4A505A; }
+.gf-z button[aria-checked='true'] { background: #FFFFFF; color: #14161A; box-shadow: 0 1px 2px rgba(20, 22, 26, .08); }
+.gf-rule { padding: 16px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.gf-rule-text { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: #4A505A; margin-top: 8px; }
+.gf-info { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 14px; border-radius: 11px; background: #F5F7FF; border: 1px solid #DCE3FB; }
+.gf-info b { font-weight: 600; }
+.gf-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+.gf-source { display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid #EFEDE7; border-radius: 10px; font-size: 13px; }
+.gf-note { font-size: 13px; color: #4A505A; background: #F5F4EF; border-radius: 10px; padding: 10px 12px; }
+
+@media (max-width: 791px) {
+  /* The section links become one scrolling row above the section. */
+  .gf-set-nav { flex: 1 1 100%; flex-direction: row; overflow-x: auto; padding: 1px; }
+  .gf-set-nav .sn { flex: none; }
+}
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .sn { height: 44px; line-height: 44px; }
+  .num, .gf-z button { height: 44px; }
+  .gf-toggle { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .gf-z { flex-direction: column; width: 100%; }
+}

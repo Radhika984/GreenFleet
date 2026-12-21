@@ -8,21 +8,22 @@ import { Command } from './pages/Command';
 import { Incidents } from './pages/Incidents';
 import { Fleet } from './pages/Fleet';
 import { Vehicle } from './pages/Vehicle';
+import { Charging } from './pages/Charging';
+import { Sustainability } from './pages/Sustainability';
+import { Report } from './pages/Report';
+import { Settings } from './pages/Settings';
+import { Driver } from './pages/Driver';
 
-/** Routes (CLAUDE.md §7). Screens are added group by group in Phase 8; until then a route shows its title only. */
+/** Routes (CLAUDE.md §7). */
 
-function Pending({ title }: { title: string }) {
-  return <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: -0.3 }}>{title}</h1>;
-}
-
-/** Signed-in dispatcher pages. Drivers go to their app; signed-out users to /login (§8.3). */
-function Dispatcher({ children }: { children: ReactNode }) {
+/** Signed-in dispatcher pages (`bare`: without the shell, for the print page). Drivers go to their app; signed-out users to /login (§8.3). */
+function Dispatcher({ children, bare }: { children: ReactNode; bare?: boolean }) {
   const { me } = useSession();
   const loc = useLocation();
   // While the session is being checked, the shell renders at once with "—" for the user (design-lock §8.1).
   if (me === null) return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
   if (me?.user.role === 'driver') return <Navigate to="/driver" replace />;
-  return <Shell>{children}</Shell>;
+  return bare ? <>{children}</> : <Shell>{children}</Shell>;
 }
 
 /** Sign-in pages render at once; a session found meanwhile redirects to its home. */
@@ -38,8 +39,6 @@ function Home() {
   return <Navigate to={!me ? '/login' : me.user.role === 'driver' ? '/driver' : '/command'} replace />;
 }
 
-const D = (title: string) => <Dispatcher><Pending title={title} /></Dispatcher>;
-
 export default function App() {
   return (
     <Routes>
@@ -51,11 +50,12 @@ export default function App() {
         <Route path="/incidents/:id" element={<Dispatcher><Incidents /></Dispatcher>} />
         <Route path="/fleet" element={<Dispatcher><Fleet /></Dispatcher>} />
         <Route path="/vehicles/:id" element={<Dispatcher><Vehicle /></Dispatcher>} />
-        <Route path="/charging" element={D('Charging')} />
-        <Route path="/sustainability" element={D('Sustainability')} />
+        <Route path="/charging" element={<Dispatcher><Charging /></Dispatcher>} />
+        <Route path="/sustainability" element={<Dispatcher><Sustainability /></Dispatcher>} />
+        <Route path="/sustainability/report" element={<Dispatcher bare><Report /></Dispatcher>} />
         <Route path="/settings" element={<Navigate to="/settings/alert-rules" replace />} />
-        <Route path="/settings/:section" element={D('Settings')} />
-        <Route path="/driver" element={<Pending title="Driver" />} />
+        <Route path="/settings/:section" element={<Dispatcher><Settings /></Dispatcher>} />
+        <Route path="/driver" element={<Driver />} />
         <Route path="*" element={<Home />} />
     </Routes>
   );

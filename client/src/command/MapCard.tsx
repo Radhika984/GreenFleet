@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Charger, Counts, MapLabel, MapLayers, MapMeta, Position, VanStatus } from './types';
 import { besideX, EDGE, overlaps, textWidth } from './place';
+import { EvDefs } from '../shell/VanTop';
 
 const SANS = "'IBM Plex Sans', system-ui, sans-serif";
 const MONO = "'IBM Plex Mono', ui-monospace, monospace";
@@ -54,12 +55,6 @@ function at(a: Anim, now: number): { x: number; y: number; h: number } {
   if (Math.abs(dh) > 170 && Math.hypot(a.tx - a.fx, a.ty - a.fy) < 1) dh = 0; // no spin when parked
   return { x: a.fx + (a.tx - a.fx) * k, y: a.fy + (a.ty - a.fy) * k, h: a.fh + dh * k };
 }
-
-const EV_DEFS = (
-  <defs>
-    <g id="ev"><rect x="-8.5" y="-6.8" width="4" height="2" rx="1" fill="#0B0C0E" /><rect x="-8.5" y="4.8" width="4" height="2" rx="1" fill="#0B0C0E" /><rect x="3" y="-6.8" width="4" height="2" rx="1" fill="#0B0C0E" /><rect x="3" y="4.8" width="4" height="2" rx="1" fill="#0B0C0E" /><rect x="5" y="-7.6" width="2.2" height="1.6" rx="0.6" fill="currentColor" /><rect x="5" y="6" width="2.2" height="1.6" rx="0.6" fill="currentColor" /><path d="M-11 -5.5H4.5C8 -5.5 11.5 -3.5 11.5 0S8 5.5 4.5 5.5H-11Z" fill="currentColor" stroke="#FFFFFF" strokeWidth="1.3" strokeLinejoin="round" /><path d="M5.2 -4.3C8 -3.9 9.6 -2.2 9.6 0S8 3.9 5.2 4.3C5.9 1.4 5.9 -1.4 5.2 -4.3Z" fill="#BFD9E6" /><path d="M2.2 -5.5V5.5" stroke="#FFFFFF" strokeOpacity="0.35" strokeWidth="0.9" /><circle cx="-4.4" cy="0" r="3.1" fill="#FFFFFF" fillOpacity="0.92" /><path d="M-3.9 -2.2-5.9 0.3h1.6l-0.6 1.9 2.1-2.6h-1.6z" fill="currentColor" /></g>
-  </defs>
-);
 
 const BOLT = 'M1.5 -7 -5 2h4.5l-1 6 6.5-9H.5l1-6Z';
 const NSS = { vectorEffect: 'non-scaling-stroke' } as const;
@@ -240,7 +235,7 @@ export function MapCard(p: Props) {
         style={{ position: 'absolute', inset: 0, display: 'block', touchAction: 'none', cursor: drag.current?.moved ? 'grabbing' : 'grab' }}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       >
-        {EV_DEFS}
+        <EvDefs />
         <rect width={size.w} height={size.h} fill="#EEECE5" />
         {L && p.meta && (
           <g transform={`translate(${(size.w / 2 - c.x * s).toFixed(2)} ${(size.h / 2 - c.y * s).toFixed(2)}) scale(${s})`}>

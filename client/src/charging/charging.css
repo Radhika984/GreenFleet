@@ -1,0 +1,19 @@
+/* Charging (Charging.dc.html): plan rows and bars; everything else is inline or shared. */
+.gf-bar { position: absolute; top: 6px; height: 22px; border-radius: 6px; transition: left .6s ease, width .6s ease; font-size: 11px; display: flex; align-items: center; padding: 0 6px; box-sizing: border-box; overflow: hidden; white-space: nowrap; }
+.gf-bar.depot { background: #0B7C8C; color: #FFFFFF; }
+.gf-bar.hub { background: #FFFFFF; color: #0B6874; border: 1.5px solid #0B7C8C; }
+.gf-bar.urgent { background: #E8492F; color: #FFFFFF; }
+.gf-plan-van { width: 96px; flex: none; font-size: 13px; font-weight: 500; }
+@media (max-width: 820px) {
+  /* The van names stay in view while the plan scrolls. */
+  .gf-plan-van { position: sticky; left: 0; z-index: 1; width: 96px; height: 34px; line-height: 34px; background: #FFFFFF; }
+}
+.gf-switch-pill { display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px 0 8px; border-radius: 999px; border: 1px solid #D5D1C6; background: #FFFFFF; font-size: 13px; font-weight: 500; color: #14161A; }
+.gf-hub-name { display: block; font-weight: 600; color: #14161A; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-hub-name:hover { color: #1B39C2; }
+.gf-stat { background: #F5F4EF; border-radius: 11px; padding: 12px 14px; }
+.gf-bays { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; }
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .gf-switch-pill { min-height: 44px; }
+  .gf-hub-name { min-height: 44px; line-height: 44px; }
+}

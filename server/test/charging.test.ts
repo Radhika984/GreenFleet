@@ -16,7 +16,7 @@ import { Org } from '../src/models/org.js';
 import { User } from '../src/models/user.js';
 import { Bay, Charger } from '../src/modules/chargers/model.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
-import { costNoteFor } from '../src/modules/charging/service.js';
+import { costNoteFor, hubContext } from '../src/modules/charging/service.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
 import { DayPlan, Route } from '../src/modules/ops/model.js';
 import { Van } from '../src/modules/vans/model.js';
@@ -360,6 +360,7 @@ describe('bays and hubs (EXT-CHS-01, EXT-CHS-05)', () => {
       expect(typeof h.free).toBe('number');
       expect(typeof h.queue).toBe('number');
       expect(Array.isArray(h.arriving)).toBe(true);
+      expect(h.context, 'the hub card says who arrives, who charges, or the wait').toBe(hubContext(h));
     }
   }, 30_000);
 

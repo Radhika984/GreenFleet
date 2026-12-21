@@ -57,9 +57,16 @@ export interface BacktestResponse extends BacktestResult {
 }
 
 const CACHE_MS = 10 * 60_000;
+/** A finished replay this old is still shown while a new one runs: one day of a 30-day window. */
+const STALE_MS = 24 * 3_600_000;
+/** Limit and window pairs kept (each is a few hundred bytes). */
+const KEEP = 8;
+interface Replay { results: BacktestResult[]; hot: Map<Sensitivity, HotDayResult> }
 
 export class RulesService {
-  private cache: { key: string; at: number; results: Promise<{ results: BacktestResult[]; hot: Map<Sensitivity, HotDayResult> }> } | null = null;
+  /** Finished replays by limit and window, newest last, and the ones running now. */
+  private readonly done = new Map<string, { at: number; replay: Replay }>();
+  private readonly running = new Map<string, Promise<Replay>>();
 
   constructor(
     private readonly d: {
@@ -120,7 +127,6 @@ export class RulesService {
       }, this.d.clock);
     }
     await this.d.rules.reload();
-    this.cache = null;
     this.d.log.info('alert rules saved', { by: actor.id, changed: changed.map((r) => r.key) });
     return { rules: (await this.list()).rules, savedAt: savedAt.toISOString() };
   }
@@ -149,32 +155,39 @@ export class RulesService {
 
   /**
    * POST /rules/backtest (EXT-SET-02): the replay at the chosen z with the given limit and window,
-   * plus the hot-day scenario. One replay scores the three sensitivities; results are cached for
-   * 10 minutes per (limit, window) and dropped when the rules are saved.
+   * plus the hot-day scenario. One replay scores the three sensitivities. It depends only on the
+   * history, the limit and the window, so a finished one answers at once; when it is older than
+   * 10 minutes a new one starts in the background, and one older than a day is not shown.
    */
   async backtest(z: Sensitivity, limitC: number, windowMin: number): Promise<BacktestResponse> {
     const heat = this.d.rules.get('battery_heat').params;
     const p: BacktestParams = { limitC, windowMin, guardC: heat.guardC ?? 45, guardAirC: heat.guardAirC ?? GUARD_AIR_C, limitAirC: heat.limitAirC ?? 17 };
     const key = JSON.stringify(p);
-    const now = this.d.clock.now().getTime();
-    if (!this.cache || this.cache.key !== key || now - this.cache.at > CACHE_MS) {
-      const work = (async () => {
-        const t0 = performance.now();
-        const data = await this.data();
-        const deps = { log: quiet, clock: this.d.clock };
-        const results = await runBacktest(data, p, deps);
-        const hot = (await runHotDay(data, p, deps)) ?? new Map<Sensitivity, HotDayResult>();
-        this.d.log.info('backtest replayed', { days: results[0]?.days ?? 0, ms: Math.round(performance.now() - t0), ...p });
-        return { results, hot };
-      })();
-      this.cache = { key, at: now, results: work };
-      work.catch(() => {
-        if (this.cache?.results === work) this.cache = null;
-      });
-    }
-    const { results, hot } = await this.cache.results;
+    const age = this.d.clock.now().getTime() - (this.done.get(key)?.at ?? -Infinity);
+    let next: Promise<Replay> | undefined;
+    if (age > CACHE_MS) next = this.running.get(key) ?? this.replay(key, p);
+    if (next && age <= STALE_MS) next.catch((err: unknown) => this.d.log.error('backtest failed', { err }));
+    const { results, hot } = age <= STALE_MS ? this.done.get(key)!.replay : await next!;
     const r = results.find((x) => x.z === z)!;
     return { ...r, hotDay: hot.get(z) ?? null };
+  }
+
+  private replay(key: string, p: BacktestParams): Promise<Replay> {
+    const work = (async () => {
+      const t0 = performance.now();
+      const at = this.d.clock.now().getTime();
+      const data = await this.data();
+      const deps = { log: quiet, clock: this.d.clock };
+      const results = await runBacktest(data, p, deps);
+      const replay: Replay = { results, hot: (await runHotDay(data, p, deps)) ?? new Map<Sensitivity, HotDayResult>() };
+      this.d.log.info('backtest replayed', { days: results[0]?.days ?? 0, ms: Math.round(performance.now() - t0), ...p });
+      this.done.delete(key);
+      this.done.set(key, { at, replay });
+      for (const k of this.done.keys()) if (this.done.size > KEEP) this.done.delete(k);
+      return replay;
+    })().finally(() => this.running.delete(key));
+    this.running.set(key, work);
+    return work;
   }
 
   /**

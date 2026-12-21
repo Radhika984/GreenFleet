@@ -1,0 +1,30 @@
+/* Sustainability (Sustainability.dc.html) and its print page (design-lock §5.11). */
+.gf-periods { display: flex; gap: 2px; padding: 3px; background: #ECEAE3; border-radius: 10px; }
+.gf-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 500; flex: none; box-sizing: border-box; }
+.gf-range { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.gf-range input { width: 100%; accent-color: #2347E6; }
+.gf-method { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; }
+.gf-method > div { border: 1px solid #EFEDE7; border-radius: 11px; padding: 12px; }
+/* The chart's text keeps a readable size when the chart is drawn small (phones). */
+.gf-waterfall .narrow { display: none; }
+@media (max-width: 480px) {
+  .gf-waterfall { overflow: visible; margin-bottom: 14px; }
+  .gf-waterfall .narrow { display: inline; }
+  .gf-waterfall .wide { display: none; }
+  .gf-waterfall .tick { font-size: 17px; }
+  .gf-waterfall .value { font-size: 20px; }
+}
+.gf-report { max-width: 1120px; margin: 0 auto; padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; font-family: var(--sans); font-size: 14px; color: #14161A; }
+.gf-report section { flex: none !important; }
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .gf-range input { height: 44px; margin: 0; }
+}
+@page { size: A4 landscape; margin: 12mm; }
+@media print {
+  body { background: #FFFFFF; }
+  .gf-report { max-width: none; padding: 0; gap: 12px; }
+  .gf-report .gf-screen-only { display: none; }
+  .gf-report * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .gf-report section { break-inside: avoid; }
+  .gf-report .gf-method { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

@@ -98,8 +98,8 @@ export class DriverService {
           tone: inc.type === 'battery_heat' ? 'critical' : 'watch',
           title: ALERT_TITLE[inc.type] ?? 'Charging stop',
           body: inc.reroute?.afterDrop
-            ? `Top up at ${target.name} after drop ${inc.reroute.afterDrop}.`
-            : `Head to ${target.name} now.${target.kind === 'depot' && inc.reroute?.bayN ? ` Bay ${inc.reroute.bayN} is held for you.` : ''}`,
+            ? `Top up at ${target.kind === 'depot' ? 'the depot' : target.name} after drop ${inc.reroute.afterDrop}.`
+            : `${target.kind === 'depot' ? 'Return to the depot' : `Head to ${target.name}`} now.${target.kind === 'depot' && inc.reroute?.bayN ? ` Bay ${inc.reroute.bayN} is held for you.` : ''}`,
         }
       : null;
 
@@ -115,6 +115,9 @@ export class DriverService {
       dispatchPhone: org?.dispatchPhone ?? null,
       alert,
       messages: await this.d.messages.unreadFor(code, 3),
+      // Where the map draws the van between the 1 Hz van:update events; 30× only for a demo incident van.
+      position: live ? { x: r1(live.x), y: r1(live.y), hdg: live.last.hdg, status: this.d.ingest.status(live) } : null,
+      timeScale: Math.max(1, live?.last.ts ?? 1),
       route: routeView,
       tiles: live
         ? { socPct: r1(live.last.soc), packC: r1(live.last.tp), rangeKm: Math.round(this.d.ingest.rangeKm(live)), hot: live.last.tp >= 40, stale: this.d.ingest.isStale(live) }
@@ -175,12 +178,12 @@ export class DriverService {
       { vanId: code, state: 'open', 'reroute.routeId': { $ne: null }, 'reroute.arrivedAt': null },
       { reroute: 1, facts: 1 },
     ).lean();
-    const route = inc ? await Route.findOne({ routeId: inc.reroute!.routeId }, { to: 1 }).lean() : null;
+    const route = inc ? await Route.findOne({ routeId: inc.reroute!.routeId }, { to: 1, targetId: 1 }).lean() : null;
     const items: Record<string, unknown>[] = [];
     if (inc && route) {
       const chargeMin = (inc.facts as { chargeMin?: number } | null)?.chargeMin ?? null;
       items.push({
-        kind: 'charge', title: `Charging stop · ${route.to}`,
+        kind: 'charge', title: `Charging stop · ${route.targetId === 'depot' ? 'Depot' : route.to}`,
         sub: `Added ${hhmm(new Date(inc.reroute!.sentAt!).getTime())}${chargeMin ? ` · about ${chargeMin} min` : ''}`,
         afterDrop: inc.reroute!.afterDrop ?? null, status: 'pending',
       });

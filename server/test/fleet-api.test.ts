@@ -176,6 +176,8 @@ describe('authentication and roles', () => {
     const s = await request(app).get('/api/driver/state?van=EV-12').set('Cookie', D()).expect(200);
     expect(s.body.readOnly).toBe(true);
     expect(s.body.van.code).toBe('EV-12');
+    expect(s.body.timeScale, 'real time outside a demo incident').toBe(1);
+    if (s.body.position) expect(s.body.position).toMatchObject({ x: expect.any(Number), y: expect.any(Number), hdg: expect.any(Number), status: expect.any(String) });
     const missing = await request(app).get('/api/driver/state').set('Cookie', D()).expect(400);
     expect(missing.body.error.code).toBe('VALIDATION');
     await request(app).get('/api/driver/state?van=EV-99').set('Cookie', D()).expect(404);
@@ -531,7 +533,7 @@ describe('Driver app (EXT-DRV-01…07)', () => {
     const inc = (await Incident.findOne({ vanId: 'EV-07', type: 'battery_heat', state: 'open' }).lean())!;
     const s = (await request(app).get('/api/driver/state').set('Cookie', DR()).expect(200)).body;
     expect(s.alert).toMatchObject({ incidentCode: inc.code, tone: 'critical', title: 'Battery running hot' });
-    expect(s.alert.body).toMatch(/^Head to .+ now\./);
+    expect(s.alert.body).toMatch(/^(Head to (?!Return).+|Return to the depot) now\./);
     expect(s.pendingPushId).toBe(inc.reroute!.pushId);
     expect(s.navigating).toBe(null);
     const route = (await Route.findOne({ routeId: inc.reroute!.routeId }).lean())!;
@@ -542,7 +544,7 @@ describe('Driver app (EXT-DRV-01…07)', () => {
     if (Date.parse(arriveAt) > nowMs()) expect(s.route.arriveAt).toBe(new Date(Date.parse(arriveAt)).toISOString());
     // Today shows the charging stop first.
     const today = (await request(app).get('/api/driver/today').set('Cookie', DR()).expect(200)).body;
-    expect(today.items[0]).toMatchObject({ kind: 'charge', title: `Charging stop · ${route.to}` });
+    expect(today.items[0]).toMatchObject({ kind: 'charge', title: `Charging stop · ${route.targetId === 'depot' ? 'Depot' : route.to}` });
     // The driver taps Start navigation (driver:ack from the app).
     await rt.incidents.ack(inc.reroute!.pushId!, 'EV-07', 'driver app', clock.now());
     const after = (await request(app).get('/api/driver/state').set('Cookie', DR()).expect(200)).body;

@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./carbon": {
+      "types": "./dist/carbon.d.ts",
+      "import": "./dist/carbon.js"
     }
   },
   "scripts": {

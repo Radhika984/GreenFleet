@@ -380,13 +380,16 @@ export class Baselines {
         }
         const start = hour + i * 60_000;
         const ready = settle.update(rows.map((r) => r.mode), start);
+        // One comparison per mode and minute, not per van (the same rows give the same median).
+        const medians = new Map<Mode, NonNullable<ReturnType<typeof fleetMedian>>>();
         for (const r of rows) {
           const excludedNow = isExcluded(r.v, start);
           if (excludedNow && !observe) {
             skipped++;
             continue;
           }
-          const med = fleetMedian(rows, r.mode, ready[r.mode])!;
+          let med = medians.get(r.mode);
+          if (!med) medians.set(r.mode, (med = fleetMedian(rows, r.mode, ready[r.mode])!));
           const loadDiff = med.medianLoad === null ? null : { d: r.ld - med.medianLoad.d, c: r.lc - med.medianLoad.c };
           observe?.({ v: r.v, start, tp: r.tp, kw: r.kw, tMode: r.mode, medianC: med.medianC, medianScope: med.scope, medianN: med.n, loadDiff, excluded: excludedNow });
           if (excludedNow) {
@@ -405,6 +408,9 @@ export class Baselines {
       if (h !== hour) {
         flush();
         hour = h;
+        // Let the server do its other work between two hours: a month took 22 s in one go, which froze
+        // the map, the simulator and sign-in while Settings replayed its backtest (Phase 8, 21 Dec 2026).
+        await new Promise<void>((r) => setImmediate(r));
       }
       group.push({ v: b.v, h: b.h, slim: b.slim as never, spd: (b.full as { spd?: (number | null)[] } | undefined)?.spd, seeded: b.seeded === true });
     }

@@ -14,6 +14,9 @@
  *   browser project's interview-demo test starts from a clean demo state (one stack serves them all).
  *   A Command page opened just before may still have its auto-inject timer (6 s) running: the reset
  *   runs again after 7 s, so nothing injected by an earlier test is left behind.
+ *   POST /pace?on=0 (on=1 to undo) keeps an injected incident's van in real time instead of 30×, so
+ *   the Driver app's Start navigation test has minutes, not seconds, before the van arrives. The 30×
+ *   drive itself is tested on Command and in the server suite.
  *   POST /sim-idle?on=1 (on=0 to undo) makes every simulated driver idle at their next drop (the
  *   simulator's idle chance 4 % → 100 %), so the Idle card test does not wait on a random event.
  */
@@ -140,6 +143,12 @@ const control = createServer((req, res) => {
   if (req.method === 'POST' && url.pathname === '/sim-idle') {
     (SIM as { idleChance: number }).idleChance = url.searchParams.get('on') === '1' ? 1 : IDLE_CHANCE;
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ idleChance: SIM.idleChance }));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/pace' && runtime) {
+    const deps = (runtime.incidents as unknown as { d: { demoPacing?: boolean } }).d;
+    deps.demoPacing = url.searchParams.get('on') !== '0';
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ demoPacing: deps.demoPacing }));
     return;
   }
   if (req.method !== 'POST' || url.pathname !== '/demo-reset' || !runtime?.demo) {

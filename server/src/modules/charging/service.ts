@@ -380,7 +380,7 @@ export class ChargingService implements ChargingHooks {
     const smart = planCharging({ ...base, mode: 'smart' });
     const unmanaged = planCharging({ ...base, mode: 'unmanaged' });
     const chosen = this.smartOn ? smart : unmanaged;
-    const rows = this.assignBays(chosen, fixed, totalBays, await Bay.find({ orgId: this.d.orgId, state: 'fault' }, { n: 1 }).lean());
+    const rows = this.assignBays(chosen, fixed, totalBays, await Bay.find({ orgId: this.d.orgId, state: 'fault' }, { n: 1 }).lean(), await this.reservedBays());
 
     // Store the active mode's movable sessions (replacing the previous plan's).
     const version = ++this.version;
@@ -412,8 +412,18 @@ export class ChargingService implements ChargingHooks {
     this.d.emit('org', 'plan:update', await this.plan());
   }
 
-  /** Bay numbers for planned sessions: the lowest working bay free for the whole session. */
-  private assignBays(r: SchedResult, fixed: FixedSession[], totalBays: number, faults: { n: number }[]) {
+  /** Van code → the bay held for it on its way in. */
+  private async reservedBays(): Promise<Map<string, number>> {
+    const code = new Map([...this.d.ops.vans.values()].map((v) => [String(v.id), v.code]));
+    const docs = await Bay.find({ orgId: this.d.orgId, state: 'reserved', vanId: { $ne: null } }, { n: 1, vanId: 1 }).lean();
+    return new Map(docs.flatMap((b) => (code.has(String(b.vanId)) ? [[code.get(String(b.vanId))!, b.n] as const] : [])));
+  }
+
+  /**
+   * Bay numbers for planned sessions: a van on its way in keeps the bay held for it, so the plan and
+   * the bay tiles name the same one; the others take the lowest working bay free for the whole session.
+   */
+  private assignBays(r: SchedResult, fixed: FixedSession[], totalBays: number, faults: { n: number }[], reserved: Map<string, number>) {
     const busy = new Map<number, [number, number][]>();
     for (let n = 1; n <= totalBays; n++) busy.set(n, []);
     for (const f of faults) busy.delete(f.n);
@@ -429,10 +439,21 @@ export class ChargingService implements ChargingHooks {
       if (!f.atDepot) continue;
       const live = this.d.ingest.vans.get(f.code);
       if (live?.plugged?.where === 'bay') continue;
-      const n = [...busy.keys()].sort((x, y) => x - y).find((k) => free(k, f.start, f.end));
+      const held = reserved.get(f.code);
+      const n = [held ?? 0, ...[...busy.keys()].sort((x, y) => x - y)].find((k) => busy.has(k) && free(k, f.start, f.end));
       if (n !== undefined) busy.get(n)!.push([f.start, f.end]);
     }
+    const first = new Map<string, (typeof r.sessions)[number]>();
+    for (const s of r.sessions) if (reserved.has(s.code) && s.start < (first.get(s.code)?.start ?? Infinity)) first.set(s.code, s);
+    const kept = new Map<object, number>();
+    for (const [code, s] of first) {
+      const n = reserved.get(code)!;
+      if (!busy.has(n) || !free(n, s.start, s.end)) continue;
+      busy.get(n)!.push([s.start, s.end]);
+      kept.set(s, n);
+    }
     return r.sessions.map((s) => {
+      if (kept.has(s)) return { ...s, bayN: kept.get(s)! };
       const n = [...busy.keys()].sort((x, y) => x - y).find((k) => free(k, s.start, s.end)) ?? null;
       if (n !== null) busy.get(n)!.push([s.start, s.end]);
       return { ...s, bayN: n };
@@ -614,9 +635,9 @@ export class ChargingService implements ChargingHooks {
    * its own source and licence: in this area Open Charge Map has none, so all three
    * are OpenStreetMap records (ODbL); the caption names the sources of the hubs shown, never a fixed one.
    */
-  async hubs(): Promise<{ source: string; sourceText: string; assumptionsText: string | null; queueEstimated: true; hubs: HubRow[] }> {
+  async hubs(): Promise<{ source: string; sourceText: string; assumptionsText: string | null; queueEstimated: true; hubs: (HubRow & { context: string | null })[] }> {
     const hubs = await this.hubRows();
-    return { ...hubsCaption(hubs), assumptionsText: hubAssumptionsText(hubs), queueEstimated: true, hubs };
+    return { ...hubsCaption(hubs), assumptionsText: hubAssumptionsText(hubs), queueEstimated: true, hubs: hubs.map((h) => ({ ...h, context: hubContext(h) })) };
   }
 
   /**

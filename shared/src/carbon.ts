@@ -12,6 +12,9 @@
  */
 import { FACTOR_STATUS_TEXT, dieselKgPerKm, factors, gridKgForKwh, type FactorStatus } from './config/factors.js';
 
+/** Today's CEA grid factor (t CO₂/MWh): the scenario slider starts here. */
+export const GRID_FACTOR_NOW = factors.gridEmission.value;
+
 /** Half-even rounding to `dp` decimals (banker's rounding: no upward bias on ties). */
 export function roundHalfEven(x: number, dp = 2): number {
   if (!Number.isFinite(x)) return x;
