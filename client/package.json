@@ -8,6 +8,7 @@
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "preview": "vite preview",
+    "test": "vitest run --dir src",
     "e2e": "playwright test"
   },
   "devDependencies": {

@@ -36,6 +36,24 @@ async function open(page: Page, width = 1440) {
  * The map regions' limit: 1 % on Chromium (the design screenshots' renderer); 1.5 % on Firefox and
  * WebKit, whose anti-aliasing of the live map's thin roads and labels differs (decisions D-005).
  */
+/**
+ * Every map callout (reroute-target labels, critical tags) lies wholly inside the map card: none is
+ * cut off by its edge (found in the group 2 screenshots, place.ts). Returns how many were checked.
+ */
+async function calloutsInsideMap(page: Page): Promise<number> {
+  const boxes = await page.evaluate(() => {
+    const map = document.querySelector('section[aria-label="Live map"]')!.getBoundingClientRect();
+    return [...document.querySelectorAll('[data-target-label] text, [data-critical] [data-tag], [data-critical] text')].map((el) => {
+      const b = el.getBoundingClientRect();
+      return { what: el.textContent || 'tag', left: b.left - map.left, right: map.right - b.right, top: b.top - map.top, bottom: map.bottom - b.bottom };
+    });
+  });
+  for (const b of boxes) {
+    expect(Math.min(b.left, b.right, b.top, b.bottom), `"${b.what}" is cut off by the map edge: ${JSON.stringify(b)}`).toBeGreaterThanOrEqual(0);
+  }
+  return boxes.length;
+}
+
 const mapLimit = (browser: string) => (browser === 'chromium' ? 0.01 : 0.015);
 
 /** Design positions in 02–05 at 1440 × 900 (measured on the screenshots). */
@@ -122,6 +140,8 @@ test.describe('Command (02–05)', () => {
     console.info(`[02] reroute target: ${target} (${toHub ? 'hub' : 'depot'})`);
     if (toHub) await expect(page.locator('[data-charger]').filter({ has: page.locator('title', { hasText: target }) }).locator('rect')).toHaveAttribute('stroke', '#2347E6');
     else expect(target).toBe('Return to depot');
+    // This van's tag and target label at least, and any other van's, all whole.
+    expect(await calloutsInsideMap(page)).toBeGreaterThanOrEqual(4);
     await shot(page, '2-command', 'command-1440', false);
     const res = await compareWithDesign(page, info, '02-command.png', {
       regions: [
@@ -427,6 +447,7 @@ test.describe('Command (02–05)', () => {
       await open(page, w);
       await expect(page.locator('section[aria-label="Today"] .card').first()).toBeVisible();
       await layoutChecks(page, w);
+      await calloutsInsideMap(page); // whichever callouts are on the map now
       await shot(page, '2-command', `command-${w}`);
     });
   }

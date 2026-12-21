@@ -209,11 +209,12 @@ export async function compareWithDesign(
         const i = (y * w + x) * 4;
         const reg = regions ? regions.find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) : null;
         if (masked(x, y) || (regions && !reg)) { diff.data[i] = 200; diff.data[i + 1] = 200; diff.data[i + 2] = 255; diff.data[i + 3] = 255; continue; }
-        const ox0 = reg?.dx ?? 0, oy0 = reg?.dy ?? 0;
+        // Whole pixels: a fractional offset indexes a different pixel, or none (which would count as a match).
+        const ox0 = Math.round(reg?.dx ?? 0), oy0 = Math.round(reg?.dy ?? 0);
         counted++;
         const ex = x + ox0, ey = y + oy0;
         if (ex < 0 || ey < 0 || ex >= we || ey >= he) { counted--; continue; }
-        const k = (ey * we + ex) * 4;
+        const k = (ey * we + ex) * 4; if (de[k] === undefined) throw new Error(`no design pixel at ${ex},${ey}`);
         const d = Math.max(Math.abs(da[i]! - de[k]!), Math.abs(da[i + 1]! - de[k + 1]!), Math.abs(da[i + 2]! - de[k + 2]!));
         let off = d > tol;
         // Spatial tolerance: font metrics move boxes by a few px; a pixel matches if the design has it within `shift` px.

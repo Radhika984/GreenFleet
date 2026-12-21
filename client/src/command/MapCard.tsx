@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Charger, Counts, MapLabel, MapLayers, MapMeta, Position, VanStatus } from './types';
+import { besideX, EDGE, overlaps, textWidth } from './place';
+
+const SANS = "'IBM Plex Sans', system-ui, sans-serif";
+const MONO = "'IBM Plex Mono', ui-monospace, monospace";
 
 /**
  * The Command map card (Main.dc.html; design-lock §3.2, §7): real OpenStreetMap layers in the
@@ -295,15 +299,22 @@ export function MapCard(p: Props) {
           const [x, y] = w2s(ch?.x ?? r.target.x, ch?.y ?? r.target.y);
           const name = r.target.name.length > 24 ? `${r.target.name.slice(0, 23).trimEnd()}…` : r.target.name;
           const sub = `Reroute target${r.target.free !== null ? ` · ${r.target.free} ${r.target.free === 1 ? 'bay' : 'bays'} free` : ''}`;
-          // Right-aligned on the charger's left as designed; on its right when the map edge is too close.
-          const width = Math.max(name.length * 6.4, sub.length * 5.9);
-          const left = x - 20 - width >= 8;
-          const tx = (left ? x - 20 : x + 20).toFixed(1);
-          const anchor = left ? 'end' : 'start';
+          // Right-aligned on the charger's left as designed; on its right, or slid along the map, when
+          // the edge is too close, so it is never cut off (place.ts).
+          const nw = textWidth(name, `600 11px ${SANS}`, 6.4);
+          const sw = textWidth(sub, `400 11px ${SANS}`, 5.9);
+          const width = Math.max(nw, sw);
+          const ty = Math.max(EDGE + 19, Math.min(y, size.h - EDGE - 10)); // name line 8 px above, 11 px tall
+          // Nor drawn over the depot marker and its "Depot" caption (a hub next to the depot, 768 px).
+          const [dx, dy] = p.meta?.depot ? w2s(p.meta.depot.x, p.meta.depot.y) : [NaN, NaN];
+          const onDepot = (lx: number) => overlaps(lx, width, dx - 17, 34) && overlaps(ty - 19, 28, dy - 15, 50);
+          const lx = besideX(x, width, size.w, 20, 'left', onDepot);
+          const right = lx + width;
+          const left = lx < x;
           return (
-            <g key={`label-${r.vanId}`} aria-hidden="true" fontFamily="var(--sans)" fontSize="11" fill="#4A505A" style={{ opacity: op.charging }}>
-              <text x={tx} y={(y - 8).toFixed(1)} fontWeight="600" textAnchor={anchor}>{name}</text>
-              <text x={tx} y={(y + 6).toFixed(1)} fill="#2347E6" textAnchor={anchor}>{sub}</text>
+            <g key={`label-${r.vanId}`} aria-hidden="true" data-target-label={r.vanId} fontFamily="var(--sans)" fontSize="11" fill="#4A505A" style={{ opacity: op.charging }}>
+              <text x={(left ? right : lx).toFixed(1)} y={(ty - 8).toFixed(1)} fontWeight="600" textAnchor={left ? 'end' : 'start'}>{name}</text>
+              <text x={(left ? right : lx).toFixed(1)} y={(ty + 6).toFixed(1)} fill="#2347E6" textAnchor={left ? 'end' : 'start'}>{sub}</text>
             </g>
           );
         })}
@@ -319,13 +330,17 @@ export function MapCard(p: Props) {
           {vans.filter((v) => criticalOf.has(v.id)).map((v) => {
             const [x, y] = w2s(v.pos.x, v.pos.y);
             const tag = criticalOf.get(v.id)!;
+            // The dark tag sits on the van's right as designed; on its left, or slid along the map, at an edge.
+            const tagW = Math.round(16 + textWidth(tag, `400 11px ${MONO}`, 6.6));
+            const rx = besideX(x, tagW, size.w, 14, 'right') - x;
+            const ry = Math.max(EDGE - y, Math.min(-12, size.h - EDGE - 24 - y));
             return (
               <g key={v.id} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} data-van={v.id} data-critical="" style={{ cursor: 'pointer' }} onClick={() => p.onSelect(v.id)}>
                 <title>{v.id}</title>
                 <circle r="10" fill="none" stroke="#E8492F" strokeWidth="2"><animate attributeName="r" values="10;30" dur="1.8s" repeatCount="indefinite" /><animate attributeName="opacity" values="0.9;0" dur="1.8s" repeatCount="indefinite" /></circle>
                 <use href="#ev" transform={`rotate(${(v.pos.h - 90).toFixed(1)}) scale(1.3)`} style={{ color: VAN_COLOUR.critical }} />
-                <rect x="14" y="-12" width={Math.round(16 + tag.length * 6.6)} height="24" rx="6" fill="#14161A" />
-                <text x="22" y="4" fontFamily="var(--mono)" fontSize="11" fill="#FFFFFF">{tag}</text>
+                <rect x={rx.toFixed(1)} y={ry.toFixed(1)} width={tagW} height="24" rx="6" fill="#14161A" data-tag="" />
+                <text x={(rx + 8).toFixed(1)} y={(ry + 16).toFixed(1)} fontFamily="var(--mono)" fontSize="11" fill="#FFFFFF">{tag}</text>
               </g>
             );
           })}
