@@ -6,6 +6,8 @@ import Login from './pages/Login';
 import Invite from './pages/Invite';
 import { Command } from './pages/Command';
 import { Incidents } from './pages/Incidents';
+import { Fleet } from './pages/Fleet';
+import { Vehicle } from './pages/Vehicle';
 
 /** Routes (CLAUDE.md §7). Screens are added group by group in Phase 8; until then a route shows its title only. */
 
@@ -47,8 +49,8 @@ export default function App() {
         <Route path="/command" element={<Dispatcher><Command /></Dispatcher>} />
         <Route path="/incidents" element={<Dispatcher><Incidents /></Dispatcher>} />
         <Route path="/incidents/:id" element={<Dispatcher><Incidents /></Dispatcher>} />
-        <Route path="/fleet" element={D('Fleet')} />
-        <Route path="/vehicles/:id" element={D('Vehicle')} />
+        <Route path="/fleet" element={<Dispatcher><Fleet /></Dispatcher>} />
+        <Route path="/vehicles/:id" element={<Dispatcher><Vehicle /></Dispatcher>} />
         <Route path="/charging" element={D('Charging')} />
         <Route path="/sustainability" element={D('Sustainability')} />
         <Route path="/settings" element={<Navigate to="/settings/alert-rules" replace />} />

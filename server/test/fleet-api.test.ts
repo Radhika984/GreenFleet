@@ -16,7 +16,7 @@ import { Charger } from '../src/modules/chargers/model.js';
 import { dueLabel, isTimeZone, median } from '../src/modules/fleet/service.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
 import { MapLayer } from '../src/modules/map/model.js';
-import { Route } from '../src/modules/ops/model.js';
+import { DayPlan, Route } from '../src/modules/ops/model.js';
 import { AlertRule, DEFAULT_RULES } from '../src/modules/rules/model.js';
 import { HealthMonthly, TelemetryMin, VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
@@ -294,6 +294,22 @@ describe('GET /fleet/summary (EXT-CMD-14) and GET /vans (EXT-FLT-01…06)', () =
     for (const v of r.body) expect(['moving', 'charging', 'depot', 'watch', 'critical']).toContain(v.status);
   });
 
+  it('a van that stops reporting says for how long, in the table and on its page (design-lock §5.9)', async () => {
+    const live = rt.ingest.vans.get('EV-03')!;
+    const before = live.recvAt;
+    const get = async () => ({
+      row: (await request(app).get('/api/vans').set('Cookie', D()).expect(200)).body.find((v: { code: string }) => v.code === 'EV-03'),
+      page: (await request(app).get('/api/vans/EV-03').set('Cookie', D()).expect(200)).body,
+    });
+    for (const v of Object.values(await get())) expect(v).toMatchObject({ stale: false, staleMin: null });
+    try {
+      live.recvAt = clock.now().getTime() - 7.5 * 60_000;
+      for (const v of Object.values(await get())) expect(v).toMatchObject({ stale: true, staleMin: 7 });
+    } finally {
+      live.recvAt = before;
+    }
+  });
+
   it('a van with an open incident shows it as its status text', async () => {
     const inc = await Incident.create({
       orgId: world.orgId, code: 'INC-9001', vanId: 'EV-16', type: 'low_charge', severity: 'warning', state: 'open', managedBy: 'alert',
@@ -349,6 +365,22 @@ describe('GET /vans/:code and its tabs (EXT-VEH-01…07)', () => {
     for (const [at] of pts) expect(at).toBeGreaterThanOrEqual(midnight.getTime());
     for (let i = 1; i < pts.length; i++) expect(pts[i]![0]).toBeGreaterThan(pts[i - 1]![0]);
     expect(r.body.incidentCode).toBe(null);
+  });
+
+  it('trips: a trip cut short counts only the drops it delivered', async () => {
+    const day = '2030-03-10';
+    const start = localMidnight(day).getTime() + 9 * 3_600_000;
+    const drop = (n: number, atMin: number | null) => ({
+      n, nodeId: 1, x: 0, y: 0, parcels: 1, due: new Date(start), trip: 1, status: atMin === null ? 'pending' : 'delivered', deliveredAt: atMin === null ? null : new Date(start + atMin * 60_000),
+    });
+    // Drop 1 on the first trip, drop 2 on the trip after the reroute, drop 3 never.
+    const plan = await DayPlan.create({ v: 'EV-03', d: day, seq: 9, shift: { start: new Date(start), end: null }, drops: [drop(1, 10), drop(2, 90), drop(3, null)], state: 'done' });
+    const base = { v: 'EV-03', createdBy: 'operations', planId: plan._id, trip: 1, from: 'Depot', to: 'Test Nagar', lengthM: 5_000, active: false, startOdo: 100, endOdo: 105, kwh: 0.7, etaAt: new Date(start) };
+    await Route.create({ ...base, routeId: 'R-C1', purpose: 'drops', drops: [1, 2, 3], startedAt: new Date(start), endedAt: new Date(start + 20 * 60_000) });
+    await Route.create({ ...base, routeId: 'R-C2', purpose: 'reroute', drops: [], startedAt: new Date(start + 20 * 60_000), endedAt: new Date(start + 40 * 60_000) });
+    await Route.create({ ...base, routeId: 'R-C3', purpose: 'drops', drops: [2, 3], startedAt: new Date(start + 80 * 60_000), endedAt: new Date(start + 100 * 60_000) });
+    const r = await request(app).get(`/api/vans/EV-03/trips?date=${day}`).set('Cookie', D()).expect(200);
+    expect(r.body.trips.map((t: { drops: number }) => t.drops)).toEqual([1, 0, 1]);
   });
 
   it('trips: routes of the day with distance, energy and efficiency; in progress shown as such', async () => {

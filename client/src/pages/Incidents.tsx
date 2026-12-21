@@ -332,7 +332,7 @@ function Detail({ i, openOverride, onChanged }: { i: IncidentDetail; openOverrid
     <>
       <header style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 13, color: '#646A75' }}><Link to="/incidents" className="gf-touch">Incidents</Link> / <span className="mono">{i.code}</span></div>
+          <div className="gf-crumb" style={{ fontSize: 13, color: '#646A75' }}><Link to="/incidents" className="gf-touch">Incidents</Link> / <span className="mono">{i.code}</span></div>
           <h2 style={{ margin: '4px 0 0', fontSize: 24, fontWeight: 600, letterSpacing: -0.3 }}>{i.title} · <Link to={`/vehicles/${i.vanId}`} className="gf-touch" style={{ color: 'inherit' }}>{i.vanId}</Link></h2>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 8, fontSize: 13, color: '#4A505A' }}>
             <StatusPill i={i} />

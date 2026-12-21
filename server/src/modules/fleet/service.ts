@@ -193,7 +193,7 @@ export class FleetService {
 
   private nowText(live: VanLive | undefined, route: { purpose: string; from: string; to: string } | undefined, hubName: (id: string | null) => string | null): string {
     if (!live) return '—';
-    if (route?.purpose === 'reroute') return `Rerouting to ${route.to}`;
+    if (route?.purpose === 'reroute') return route.to === 'Return to depot' ? 'Rerouting to the depot' : `Rerouting to ${route.to}`;
     if (live.plugged) {
       if (live.plugged.where === 'depot' || live.plugged.bayN !== null) return `Depot bay ${live.plugged.bayN ?? '—'} · to ${this.d.targetPct()}%`;
       return `Charging at ${hubName(live.plugged.chargerId) ?? 'a public hub'}`;
@@ -285,8 +285,14 @@ export class FleetService {
         nextService: { label: dueLabel(next?.dueDays ?? null), days: next?.dueDays ?? null, title: next ? MAINT_TITLE[next.key] : null },
         now: this.nowText(live, routes.get(v.code), hubName),
         stale: live ? this.d.ingest.isStale(live) : true,
+        staleMin: this.staleMin(live),
       };
     });
+  }
+
+  /** Whole minutes since a silent van last reported ("No data 4 min"); null while it reports, or if it never did. */
+  private staleMin(live: VanLive | undefined): number | null {
+    return live && this.d.ingest.isStale(live) ? Math.floor((this.d.clock.now().getTime() - live.recvAt) / 60_000) : null;
   }
 
   // ---- Vehicle page (EXT-VEH-01…07) ---------------------------------------------------------
@@ -320,6 +326,7 @@ export class FleetService {
       statusText: primary.fromIncident && word && !primary.text.toLowerCase().startsWith(word) ? `${primary.text} · ${word}` : primary.text,
       activity: live ? this.d.ingest.activity(live) : null,
       stale: live ? this.d.ingest.isStale(live) : true,
+      staleMin: this.staleMin(live),
       at: live ? new Date(live.last.t).toISOString() : null,
       socPct: live ? r1(live.last.soc) : null,
       rangeKm: live ? Math.round(this.d.ingest.rangeKm(live)) : null,
@@ -386,6 +393,15 @@ export class FleetService {
     const from = localMidnight(day);
     const to = new Date(from.getTime() + 86_400_000);
     const routes = await Route.find({ v: code, startedAt: { $gte: from, $lt: to }, lengthM: { $gt: 0 } }).sort({ startedAt: 1 }).lean();
+    // Drops really delivered on each trip: a trip cut short by a reroute, or still going, has fewer than it set out with.
+    const plans = await DayPlan.find({ _id: { $in: routes.map((r) => r.planId).filter(Boolean) } }, { drops: 1 }).lean();
+    const delivered = new Map(plans.map((p) => [String(p._id), p.drops.filter((x) => x.deliveredAt)]));
+    const dropsOf = (r: (typeof routes)[number]) => {
+      const done = r.planId ? delivered.get(String(r.planId)) : undefined;
+      if (!done) return r.drops.length;
+      const until = r.endedAt ?? now;
+      return done.filter((x) => r.drops.includes(x.n) && x.deliveredAt! >= r.startedAt && x.deliveredAt! <= until).length;
+    };
     const live = this.d.ingest.vans.get(code);
     const base = live?.kwhPerKm14d ?? null;
     return {
@@ -405,7 +421,7 @@ export class FleetService {
           km: km !== null ? r1(km) : null,
           kwh: kwh !== null ? r1(kwh) : null,
           kwhPerKm: kwhPerKm !== null ? r2(kwhPerKm) : null,
-          drops: r.drops.length,
+          drops: dropsOf(r),
           inProgress,
           high: kwhPerKm !== null && base !== null && kwhPerKm > base * 1.1,
         };

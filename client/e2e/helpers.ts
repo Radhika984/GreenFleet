@@ -254,3 +254,42 @@ export async function useServerClock(page: Page): Promise<void> {
   const { clockOffsetMs } = JSON.parse(readFileSync(join(tmpdir(), 'greenfleet-e2e-state.json'), 'utf8')) as { clockOffsetMs?: number };
   await page.clock.install({ time: Date.now() + (clockOffsetMs ?? 0) });
 }
+
+/** The e2e stack's control port (server/test/e2e/stack.ts). */
+export const CONTROL = 'http://127.0.0.1:4101';
+export async function demoReset(page: Page): Promise<void> {
+  const r = await page.request.post(`${CONTROL}/demo-reset`);
+  expect(r.status(), await r.text()).toBe(200);
+}
+
+export interface IncidentDetail {
+  code: string; vanId: string; state: string; managedBy: string; type: string; injected: boolean;
+  facts: Record<string, number | string | null>; reroute: { optionId: string | null; routeId: string | null; arrivedAt: string | null } | null;
+  chart: { points: [number, number][]; limitC: number; forecastAt: number | null } | null;
+  candidates: { name: string; chosen: boolean; score: number }[]; events: { kind: string; text: string }[];
+}
+export const incidentDetail = async (page: Page, code: string) => (await (await page.request.get(`/api/incidents/${code}`)).json()) as IncidentDetail;
+
+/** A clean demo state, then a real overheat on the driving van farthest from the depot (as Command's 02 test). */
+export async function overheat(page: Page): Promise<IncidentDetail> {
+  await demoReset(page);
+  const meta = await (await page.request.get('/api/map/meta')).json() as { depot: { x: number; y: number } };
+  const vans = await (await page.request.get('/api/vans')).json() as { code: string; status: string }[];
+  const states = await Promise.all(vans.filter((v) => v.status === 'moving').map(async (v) => {
+    const st = await (await page.request.get(`/api/driver/state?van=${v.code}`)).json() as { route: { paths: [number, number][][] } | null };
+    const p = st.route?.paths[0]?.[0];
+    return { code: v.code, m: p ? Math.hypot(p[0] - meta.depot.x, p[1] - meta.depot.y) : 0 };
+  }));
+  const far = states.sort((a, b) => b.m - a.m)[0]!;
+  const r = await page.request.post('/api/demo/inject', { data: { vanCode: far.code } });
+  expect([200, 202], await r.text()).toContain(r.status());
+  let found: IncidentDetail | null = null;
+  await expect.poll(async () => {
+    for (const it of ((await (await page.request.get('/api/incidents?state=open')).json()) as { items: { code: string; kind: string }[] }).items.filter((x) => x.kind === 'battery_heat')) {
+      const d = await incidentDetail(page, it.code);
+      if (d.vanId === far.code && d.injected && d.reroute?.routeId) found = d;
+    }
+    return found !== null;
+  }, { timeout: 150_000, intervals: [500] }).toBe(true);
+  return found!;
+}

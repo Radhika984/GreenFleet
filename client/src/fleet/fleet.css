@@ -1,0 +1,60 @@
+/* Fleet and Vehicle (Fleet.dc.html, Vehicle.dc.html): shared table, hero and form styles, values from the sources. */
+.gf-dark-hero { position: relative; overflow: hidden; background: #14161A; color: #FFFFFF; border-radius: 18px; padding: 22px 24px; display: flex; flex-direction: column; gap: 18px; }
+.btn.gf-on-dark { background: transparent; color: #FFFFFF; border-color: #3A3E46; }
+.btn.gf-on-dark:hover { background: #F5F4EF; color: #14161A; }
+
+.gf-table { width: 100%; border-collapse: collapse; }
+.gf-table td, .gf-table th { padding: 0 14px; text-align: left; border-bottom: 1px solid #EFEDE7; font-size: 13px; white-space: nowrap; }
+.gf-table th { font-weight: 500; color: #646A75; font-size: 12px; background: #FAFAF7; }
+.gf-table.fleet { min-width: 980px; }
+.gf-table.fleet td { height: 52px; }
+.gf-table.fleet th { height: 40px; }
+.gf-cell-link { display: block; color: #14161A; text-decoration: none; font-weight: 600; }
+.gf-cell-link:hover { color: #14161A; }
+.gf-cell-link .mono { display: block; font-size: 11px; font-weight: 400; color: #646A75; }
+.gf-table.fleet tbody tr:hover { background: #FAFAF7; }
+.gf-table.van { min-width: 720px; }
+.gf-table.van td { height: 46px; }
+.gf-table.van th { height: 38px; }
+.gf-table.van tbody tr:last-child td { border-bottom: 0; }
+
+.gf-seg { height: 34px; padding: 0 12px; border: 0; border-radius: 8px; font-size: 13px; font-weight: 500; background: transparent; color: #4A505A; }
+.gf-seg[aria-selected='true'] { background: #FFFFFF; color: #14161A; box-shadow: 0 1px 2px rgba(20, 22, 26, .08); }
+
+.gf-search-field { display: flex; align-items: center; gap: 8px; height: 40px; width: 280px; max-width: 100%; padding: 0 12px; border: 1px solid #D5D1C6; border-radius: 9px; background: #FFFFFF; box-sizing: border-box; }
+.gf-search-field input { flex: 1; min-width: 0; border: 0; outline: 0; font-size: 13px; background: transparent; }
+.gf-search-field:focus-within { outline: 2px solid #2347E6; }
+
+/* The inline panel (07) and the form fields (14). */
+.gf-panel { padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-color: #C9D3FA; box-shadow: 0 0 0 3px #EEF1FE; }
+.gf-form { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
+.gf-in { height: 40px; width: 100%; border: 1px solid #D5D1C6; border-radius: 9px; padding: 0 12px; font-size: 13px; font-weight: 400; background: #FFFFFF; color: #14161A; box-sizing: border-box; }
+select.gf-in { padding: 0 10px; }
+.gf-in.mono { font-family: var(--mono); }
+
+.gf-tabs { display: flex; gap: 22px; border-bottom: 1px solid #E6E3DB; }
+.gf-tabs button { height: 40px; padding: 0; border: 0; background: transparent; font-size: 14px; font-weight: 500; margin-bottom: -1px; color: #646A75; border-bottom: 2px solid transparent; }
+.gf-tabs button[aria-selected='true'] { color: #14161A; border-bottom-color: #14161A; }
+
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .gf-seg, .gf-search-field, .gf-in, .gf-tabs button { min-height: 44px; }
+  .gf-search-field input { align-self: stretch; }
+  .gf-cell-link { display: flex; flex-direction: column; justify-content: center; min-height: 44px; }
+  .gf-tabs button { min-width: 44px; }
+  .gf-dark-hero { padding: 18px 16px; }
+}
+
+/* Vehicle: its two columns, the pack drawing and the form's two selects. */
+.gf-veh-left { flex: 2 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.gf-veh-pack { position: relative; flex: 1.4 1 380px; min-width: 0; }
+.gf-veh-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 600px) {
+  /* Narrow screens: the columns take the full width, and the chart keeps readable labels by scrolling. */
+  .gf-veh-left, .gf-veh-pack { flex-basis: 100%; }
+  .gf-veh-two { grid-template-columns: minmax(0, 1fr); }
+  .gf-veh-chart { overflow-x: auto; }
+  .gf-veh-chart svg { min-width: 520px; }
+}
+@media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
+  .gf-hist { min-height: 44px; align-items: center; }
+}

@@ -38,6 +38,7 @@
 @media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
   .gf-dark-btn, .ni, .btn { min-height: 44px; }
   .gf-touch { min-height: 44px; min-width: 44px; }
+  .gf-crumb a.gf-touch { min-width: 0; padding: 0 8px; margin: 0 -8px; }
   a.gf-touch, button.gf-link.gf-touch { display: inline-flex; align-items: center; }
   .gf-menu-only[aria-label='Search'] { width: 44px; padding: 0; }
   .gf-signout { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { compareWithDesign, HEIGHT, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, type Region } from './helpers';
+import { compareWithDesign, HEIGHT, incidentDetail as detail, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, type Region } from './helpers';
 
 /**
  * Incidents (Incident.dc.html; screenshots 06, 07, 08): a real injected overheat, rerouted by
@@ -7,47 +7,14 @@ import { compareWithDesign, HEIGHT, layoutChecks, shot, signInDemo, useServerClo
  * incidents (INC-2401 to 2405) are stable and carry the states that a live one passes in seconds.
  */
 
-const CONTROL = 'http://127.0.0.1:4101';
 interface Item { code: string; kind: string; title: string; sub: string; status: string }
-interface Detail {
-  code: string; vanId: string; state: string; managedBy: string; type: string; injected: boolean;
-  facts: Record<string, number | string | null>; reroute: { optionId: string | null; routeId: string | null; arrivedAt: string | null } | null;
-  chart: { points: [number, number][]; limitC: number; forecastAt: number | null } | null;
-  candidates: { name: string; chosen: boolean; score: number }[]; events: { kind: string; text: string }[];
-}
 
 const list = async (page: Page, state: 'open' | 'resolved') => (await (await page.request.get(`/api/incidents?state=${state}`)).json()) as { counts: { open: number; resolved: number }; items: Item[] };
-const detail = async (page: Page, code: string) => (await (await page.request.get(`/api/incidents/${code}`)).json()) as Detail;
 
 async function signIn(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: width === 1440 ? 1080 : HEIGHT[width]! });
   await signInDemo(page, 'dispatcher');
   await useServerClock(page);
-}
-
-/** A clean demo state, then a real overheat on the driving van farthest from the depot (as Command's 02 test). */
-async function overheat(page: Page): Promise<Detail> {
-  const reset = await page.request.post(`${CONTROL}/demo-reset`);
-  expect(reset.status(), await reset.text()).toBe(200);
-  const meta = await (await page.request.get('/api/map/meta')).json() as { depot: { x: number; y: number } };
-  const vans = await (await page.request.get('/api/vans')).json() as { code: string; status: string }[];
-  const states = await Promise.all(vans.filter((v) => v.status === 'moving').map(async (v) => {
-    const st = await (await page.request.get(`/api/driver/state?van=${v.code}`)).json() as { route: { paths: [number, number][][] } | null };
-    const p = st.route?.paths[0]?.[0];
-    return { code: v.code, m: p ? Math.hypot(p[0] - meta.depot.x, p[1] - meta.depot.y) : 0 };
-  }));
-  const far = states.sort((a, b) => b.m - a.m)[0]!;
-  const r = await page.request.post('/api/demo/inject', { data: { vanCode: far.code } });
-  expect([200, 202], await r.text()).toContain(r.status());
-  let found: Detail | null = null;
-  await expect.poll(async () => {
-    for (const it of (await list(page, 'open')).items.filter((x) => x.kind === 'battery_heat')) {
-      const d = await detail(page, it.code);
-      if (d.vanId === far.code && d.injected && d.reroute?.routeId) found = d;
-    }
-    return found !== null;
-  }, { timeout: 150_000, intervals: [500] }).toBe(true);
-  return found!;
 }
 
 /** The parts of the screen the design fixes, each at its offset from the live layout. */
