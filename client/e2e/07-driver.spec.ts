@@ -68,12 +68,14 @@ test.describe('Driver app (22–25)', () => {
       at('tiles', await rect(page.locator('.dr-tiles')), 483),
       at('Call dispatch', await rect(page.getByRole('link', { name: 'Call dispatch' })), 622),
     ];
+    await expect(page.locator('.dr-map svg[data-settled]')).toBeAttached({ timeout: 10_000 }); // the map has framed the new route
     await shot(page, G, 'driver-now');
     await compareWithDesign(page, info, '22-driver-now.png', { regions: [...(await parts()), at('Start navigation', await rect(start), 554)], masks, maxRatio: 0.01 });
     expect((await get<State>(page, '/driver/state')).pendingPushId, 'still waiting for the driver').not.toBeNull();
     await start.click();
     await expect(page.getByText(/^Navigating( · arrive \d\d:\d\d)?$/)).toBeVisible();
     await expect(start).toHaveCount(0);
+    await expect(page.locator('.dr-map svg[data-settled]')).toBeAttached({ timeout: 10_000 }); // the map has framed the new route
     await shot(page, G, 'driver-navigating');
     await compareWithDesign(page, info, '23-driver-navigating.png', { regions: [...(await parts()), at('Navigating', await rect(page.locator('.dr-ok')), 554)], masks, maxRatio: 0.01 });
     // The acknowledgement is on the incident; when the incident closes, the alert goes.

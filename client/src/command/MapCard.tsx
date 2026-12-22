@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Charger, Counts, MapLabel, MapLayers, MapMeta, Position, VanStatus } from './types';
-import { besideX, EDGE, overlaps, textWidth } from './place';
+import { besideX, EDGE, placeCallout, textWidth, type Box } from './place';
 import { EvDefs } from '../shell/VanTop';
 
 const SANS = "'IBM Plex Sans', system-ui, sans-serif";
@@ -96,6 +96,7 @@ function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number,
 export function MapCard(p: Props) {
   const card = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ w: 800, h: 560 });
+  const [overlays, setOverlays] = useState<Box[]>([]);
   const [center, setCenter] = useState<{ x: number; y: number } | null>(null);
   const anims = useRef(new Map<string, Anim>());
   const [, setFrame] = useState(0);
@@ -104,9 +105,19 @@ export function MapCard(p: Props) {
   useLayoutEffect(() => {
     const el = card.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    // The card's size, and where its overlays (filters, zoom, legend, attribution) cover the map.
+    const measure = () => {
+      setSize({ w: el.clientWidth, h: el.clientHeight });
+      const c = el.getBoundingClientRect();
+      setOverlays([...el.querySelectorAll('[data-map-overlay]')].map((o) => {
+        const r = o.getBoundingClientRect();
+        return { x0: r.left - c.left - 4, y0: r.top - c.top - 4, x1: r.right - c.left + 4, y1: r.bottom - c.top + 4 };
+      }));
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setSize({ w: el.clientWidth, h: el.clientHeight });
+    el.querySelectorAll('[data-map-overlay]').forEach((o) => ro.observe(o));
+    measure();
     return () => ro.disconnect();
   }, []);
 
@@ -222,6 +233,38 @@ export function MapCard(p: Props) {
     );
   };
 
+  const chargerTile = (ch: Charger, target: boolean) => {
+    const [x, y] = w2s(ch.x, ch.y);
+    return (
+      <g key={ch.id} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} data-charger={ch.id}>
+        <title>{ch.name}</title>
+        <rect x="-13" y="-13" width="26" height="26" rx="8" fill="#FFFFFF" stroke={target ? '#2347E6' : '#D5D1C6'} strokeWidth={target ? 2 : 1} />
+        <path d={BOLT} fill="#0B7C8C" />
+      </g>
+    );
+  };
+
+  // Reroute-target labels: right-aligned on the charger's left as designed; elsewhere beside it when
+  // that spot is cut by the map edge or covers a charger tile, the depot and its caption, or another
+  // target label (place.ts placeCallout).
+  const obstacles: Box[] = p.chargers.map((ch) => { const [x, y] = w2s(ch.x, ch.y); return { x0: x - 14, y0: y - 14, x1: x + 14, y1: y + 14 }; });
+  const tiles = obstacles.length; // charger tiles first: a label skips its own tile among them
+  obstacles.push(...overlays);
+  if (p.meta?.depot) { const [x, y] = w2s(p.meta.depot.x, p.meta.depot.y); obstacles.push({ x0: x - 17, y0: y - 17, x1: x + 17, y1: y + 36 }); }
+  // Two reroutes to the same charger share one label.
+  const uniqueTargets = p.reroutes.filter((r, i) => p.reroutes.findIndex((o) => o.target.name === r.target.name) === i);
+  const targetLabels = uniqueTargets.map((r) => {
+    const ch = chargerAt(r.target.name);
+    const [x, y] = w2s(ch?.x ?? r.target.x, ch?.y ?? r.target.y);
+    const name = r.target.name.length > 24 ? `${r.target.name.slice(0, 23).trimEnd()}…` : r.target.name;
+    const sub = `Reroute target${r.target.free !== null ? ` · ${r.target.free} ${r.target.free === 1 ? 'bay' : 'bays'} free` : ''}`;
+    const width = Math.max(textWidth(name, `600 11px ${SANS}`, 6.4), textWidth(sub, `400 11px ${SANS}`, 5.9));
+    const own = obstacles.filter((o, k) => !(k < tiles && o.x0 === x - 14 && o.y0 === y - 14)); // its own tile is the anchor
+    const at = placeCallout(x, y, width, size.w, size.h, 20, 'left', own);
+    obstacles.push(at.box);
+    return { vanId: r.vanId, name, sub, width, lx: at.lx, ty: at.ty, left: at.lx < x };
+  });
+
   const filters: [Filter, string, number | undefined][] = [
     ['all', 'All', p.counts?.all], ['moving', 'Moving', p.counts?.moving], ['charging', 'Charging', p.counts?.charging], ['attention', 'Needs attention', p.counts?.attention],
   ];
@@ -267,59 +310,34 @@ export function MapCard(p: Props) {
         ))}
 
         <g style={{ opacity: op.charging }}>
-          {p.chargers.map((ch) => {
-            const [x, y] = w2s(ch.x, ch.y);
-            const target = targetNames.has(ch.name);
-            return (
-              <g key={ch.id} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} data-charger={ch.id}>
-                <title>{ch.name}</title>
-                <rect x="-13" y="-13" width="26" height="26" rx="8" fill="#FFFFFF" stroke={target ? '#2347E6' : '#D5D1C6'} strokeWidth={target ? 2 : 1} />
-                <path d={BOLT} fill="#0B7C8C" />
-              </g>
-            );
-          })}
+          {p.chargers.filter((ch) => !targetNames.has(ch.name)).map((ch) => chargerTile(ch, false))}
         </g>
+
+
+        <g style={{ opacity: op.charging }}>{vans.filter((v) => group(v.a.status) === 'charging').map((v) => vanUse(v.id, v.pos, VAN_COLOUR.charging))}</g>
+        <g style={{ opacity: op.depot }}>{vans.filter((v) => group(v.a.status) === 'depot').map((v) => vanUse(v.id, v.pos, VAN_COLOUR.depot))}</g>
+        {/* The depot marker above the vans parked at it (design: the house glyph stays visible). */}
         {p.meta?.depot && (() => {
           const [x, y] = w2s(p.meta.depot.x, p.meta.depot.y);
           return (
-            <g data-depot="">
+            <g data-depot="" style={{ opacity: op.depot }}>
               <g transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}><rect x="-15" y="-15" width="30" height="30" rx="8" fill="#14161A" /><path d="M-8 7V-1L0 -7l8 6v8z" fill="#FFFFFF" /><rect x="-3" y="1" width="6" height="6" fill="#14161A" /></g>
               <text x={x.toFixed(1)} y={(y + 32).toFixed(1)} textAnchor="middle" fontFamily="var(--sans)" fontSize="11" fontWeight="600" fill="#4A505A">Depot</text>
             </g>
           );
         })()}
-
-        {p.reroutes.map((r) => {
-          const ch = chargerAt(r.target.name);
-          const [x, y] = w2s(ch?.x ?? r.target.x, ch?.y ?? r.target.y);
-          const name = r.target.name.length > 24 ? `${r.target.name.slice(0, 23).trimEnd()}…` : r.target.name;
-          const sub = `Reroute target${r.target.free !== null ? ` · ${r.target.free} ${r.target.free === 1 ? 'bay' : 'bays'} free` : ''}`;
-          // Right-aligned on the charger's left as designed; on its right, or slid along the map, when
-          // the edge is too close, so it is never cut off (place.ts).
-          const nw = textWidth(name, `600 11px ${SANS}`, 6.4);
-          const sw = textWidth(sub, `400 11px ${SANS}`, 5.9);
-          const width = Math.max(nw, sw);
-          const ty = Math.max(EDGE + 19, Math.min(y, size.h - EDGE - 10)); // name line 8 px above, 11 px tall
-          // Nor drawn over the depot marker and its "Depot" caption (a hub next to the depot, 768 px).
-          const [dx, dy] = p.meta?.depot ? w2s(p.meta.depot.x, p.meta.depot.y) : [NaN, NaN];
-          const onDepot = (lx: number) => overlaps(lx, width, dx - 17, 34) && overlaps(ty - 19, 28, dy - 15, 50);
-          const lx = besideX(x, width, size.w, 20, 'left', onDepot);
-          const right = lx + width;
-          const left = lx < x;
-          return (
-            <g key={`label-${r.vanId}`} aria-hidden="true" data-target-label={r.vanId} fontFamily="var(--sans)" fontSize="11" fill="#4A505A" style={{ opacity: op.charging }}>
-              <text x={(left ? right : lx).toFixed(1)} y={(ty - 8).toFixed(1)} fontWeight="600" textAnchor={left ? 'end' : 'start'}>{name}</text>
-              <text x={(left ? right : lx).toFixed(1)} y={(ty + 6).toFixed(1)} fill="#2347E6" textAnchor={left ? 'end' : 'start'}>{sub}</text>
-            </g>
-          );
-        })}
-
-        <g style={{ opacity: op.charging }}>{vans.filter((v) => group(v.a.status) === 'charging').map((v) => vanUse(v.id, v.pos, VAN_COLOUR.charging))}</g>
-        <g style={{ opacity: op.depot }}>{vans.filter((v) => group(v.a.status) === 'depot').map((v) => vanUse(v.id, v.pos, VAN_COLOUR.depot))}</g>
         <g style={{ opacity: op.moving }} fill="none" stroke="#14161A" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.16">
           {vans.filter((v) => group(v.a.status) === 'moving').map((v) => { const t = trail(v.a, v.pos); return t ? <polyline key={v.id} points={t} /> : null; })}
         </g>
         <g style={{ opacity: op.moving }}>{vans.filter((v) => group(v.a.status) === 'moving').map((v) => vanUse(v.id, v.pos, VAN_COLOUR.moving))}</g>
+        {/* Reroute targets above the vans, so no marker covers the target tile or its label (visual review, 22 Dec 2026). */}
+        <g style={{ opacity: op.charging }}>{p.chargers.filter((ch) => targetNames.has(ch.name)).map((ch) => chargerTile(ch, true))}</g>
+        {targetLabels.map((t) => (
+          <g key={`label-${t.vanId}`} aria-hidden="true" data-target-label={t.vanId} fontFamily="var(--sans)" fontSize="11" fill="#4A505A" style={{ opacity: op.charging }}>
+            <text x={(t.left ? t.lx + t.width : t.lx).toFixed(1)} y={(t.ty - 8).toFixed(1)} fontWeight="600" textAnchor={t.left ? 'end' : 'start'}>{t.name}</text>
+            <text x={(t.left ? t.lx + t.width : t.lx).toFixed(1)} y={(t.ty + 6).toFixed(1)} fill="#2347E6" textAnchor={t.left ? 'end' : 'start'}>{t.sub}</text>
+          </g>
+        ))}
         <g style={{ opacity: op.attention }}>
           {vans.filter((v) => group(v.a.status) === 'attention' && !criticalOf.has(v.id)).map((v) => vanUse(v.id, v.pos, VAN_COLOUR[v.a.status]))}
           {vans.filter((v) => criticalOf.has(v.id)).map((v) => {
@@ -343,7 +361,7 @@ export function MapCard(p: Props) {
       </svg>
 
       <div style={{ position: 'absolute', top: 14, left: 14, right: 14, display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, pointerEvents: 'none' }}>
-        <div role="group" aria-label="Filter vehicles" className="gf-map-filters" style={{ display: 'flex', flexWrap: 'wrap', gap: 2, padding: 3, background: '#FFFFFF', border: '1px solid #E6E3DB', borderRadius: 11, boxShadow: '0 2px 8px rgba(20,22,26,.08)', pointerEvents: 'auto' }}>
+        <div role="group" aria-label="Filter vehicles" className="gf-map-filters" data-map-overlay="" style={{ display: 'flex', flexWrap: 'wrap', gap: 2, padding: 3, background: '#FFFFFF', border: '1px solid #E6E3DB', borderRadius: 11, boxShadow: '0 2px 8px rgba(20,22,26,.08)', pointerEvents: 'auto' }}>
           {filters.map(([k, label, n]) => {
             const on = p.filter === k;
             return (
@@ -353,18 +371,18 @@ export function MapCard(p: Props) {
             );
           })}
         </div>
-        <div style={{ display: 'flex', gap: 6, pointerEvents: 'auto' }}>
+        <div data-map-overlay="" style={{ display: 'flex', gap: 6, pointerEvents: 'auto' }}>
           <button type="button" className="btn gf-touch" aria-label="Zoom in" disabled={p.zoom >= zmax} onClick={() => zoomTo(Math.min(zmax, p.zoom + 1))} style={{ width: 40, padding: 0, boxShadow: '0 2px 8px rgba(20,22,26,.08)' }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
           <button type="button" className="btn gf-touch" aria-label="Zoom out" disabled={p.zoom <= 0} onClick={() => zoomTo(Math.max(0, p.zoom - 1))} style={{ width: 40, padding: 0, boxShadow: '0 2px 8px rgba(20,22,26,.08)' }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M5 12h14" /></svg></button>
         </div>
       </div>
-      <div className="gf-map-legend" style={{ position: 'absolute', left: 14, bottom: 14, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 14, padding: '8px 12px', background: '#FFFFFF', border: '1px solid #E6E3DB', borderRadius: 10, fontSize: 12, color: '#4A505A' }}>
+      <div className="gf-map-legend" data-map-overlay="" style={{ position: 'absolute', left: 14, bottom: 14, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 14, padding: '8px 12px', background: '#FFFFFF', border: '1px solid #E6E3DB', borderRadius: 10, fontSize: 12, color: '#4A505A' }}>
         {([['Moving', '#14161A'], ['Charging', '#0B7C8C'], ['Watch', '#D98A0B'], ['Critical', '#E8492F']] as const).map(([label, colour]) => (
           <span key={label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}><svg width="22" height="14" viewBox="-12 -7.5 24 15" aria-hidden="true" style={{ color: colour }}><use href="#ev" /></svg>{label}</span>
         ))}
         <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><svg width="18" height="4" viewBox="0 0 18 4" aria-hidden="true"><path d="M0 2h18" stroke="#2347E6" strokeWidth="3" strokeDasharray="5 3" /></svg>Reroute</span>
       </div>
-      <div className="gf-map-attr" style={{ position: 'absolute', right: 14, bottom: 14, fontSize: 11, color: '#646A75', background: 'rgba(255,255,255,.85)', padding: '3px 8px', borderRadius: 6 }}>{p.meta?.attribution ?? '© OpenStreetMap contributors'} · demo data</div>
+      <div className="gf-map-attr" data-map-overlay="" style={{ position: 'absolute', right: 14, bottom: 14, fontSize: 11, color: '#646A75', background: 'rgba(255,255,255,.85)', padding: '3px 8px', borderRadius: 6 }}>{p.meta?.attribution ?? '© OpenStreetMap contributors'} · demo data</div>
     </section>
   );
 }

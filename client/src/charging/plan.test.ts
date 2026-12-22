@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hourOf, pct, vanPlans, type PlanRow } from './plan';
+import { hourOf, pct, vanPlans, type PlanRow, showLabel } from './plan';
 
 const Z = 'Asia/Kolkata';
 const at = (day: number, hm: string) => new Date(`2030-03-${String(day).padStart(2, '0')}T${hm}:00+05:30`).toISOString();
@@ -33,4 +33,10 @@ describe('charging timeline (16: 06–22 h)', () => {
     expect(out[1]!.bars.map((b) => b.key)).toEqual(['EV-09-0', 'EV-09-1']);
     expect(out[1]!.bars[0]!.left).toBeLessThan(out[1]!.bars[1]!.left);
   });
+});
+
+describe('showLabel: no label cut to a stub at a bar end (visual review, 22 Dec 2026)', () => {
+  it('shows a label that fits its bar', () => { expect(showLabel(50, 30)).toBe(true); });
+  it('hides a label in a short bar it does not fit (the "Ba" case)', () => { expect(showLabel(20, 30)).toBe(false); expect(showLabel(41, 30)).toBe(false); });
+  it('a long bar keeps its long label, clipped as in the design', () => { expect(showLabel(60, 120)).toBe(true); });
 });

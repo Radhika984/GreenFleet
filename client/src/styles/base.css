@@ -105,6 +105,11 @@ button { cursor: pointer; }
   }
 }
 
+/* A phone-width hero (< 600 px) has no room beside the text for the charger, route and van markers:
+   they would sit on the paragraph and the stats (visual review, 22 Dec 2026), so only the road map
+   stays behind the text, as it does on a laptop. */
+@media (max-width: 599px) { .gf-hero-marks { display: none; } }
+
 /* A text button in the design's link style ("Message driver" on the Command idle card, which acts in place). */
 .gf-link { padding: 0; border: 0; background: none; color: #2347E6; text-decoration: underline; font: inherit; cursor: pointer; }
 .gf-link:hover { color: #1B39C2; }

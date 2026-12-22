@@ -51,6 +51,26 @@ async function calloutsInsideMap(page: Page): Promise<number> {
   for (const b of boxes) {
     expect(Math.min(b.left, b.right, b.top, b.bottom), `"${b.what}" is cut off by the map edge: ${JSON.stringify(b)}`).toBeGreaterThanOrEqual(0);
   }
+  // No reroute-target label covers another one, a charger tile, the depot marker and its caption, or
+  // the map's overlays
+  // (visual review, 22 Dec 2026: two labels printed over each other and over "Depot").
+  const clashes = await page.evaluate(() => {
+    const r = (el: Element) => el.getBoundingClientRect();
+    const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    const labels = [...document.querySelectorAll('[data-target-label]')].map((el) => ({ what: el.textContent ?? '', box: r(el) }));
+    const others = [
+      ...[...document.querySelectorAll('[data-charger] rect, [data-depot]')].map((el) => ({ what: el.closest('[data-charger]')?.querySelector('title')?.textContent ?? 'Depot', box: r(el) })),
+      // nor under the map's own overlays: filters, zoom, legend, attribution
+      ...[...document.querySelectorAll('[data-map-overlay]')].map((el) => ({ what: `the overlay "${(el as HTMLElement).innerText.slice(0, 20) || (el.querySelector('[aria-label]')?.getAttribute('aria-label') ?? '')}"`, box: r(el) })),
+    ];
+    const out: string[] = [];
+    labels.forEach((l, i) => {
+      labels.slice(i + 1).forEach((m) => { if (hit(l.box, m.box)) out.push(`"${l.what}" over "${m.what}"`); });
+      others.forEach((o) => { if (hit(l.box, o.box)) out.push(`"${l.what}" over ${o.what}`); });
+    });
+    return out;
+  });
+  expect(clashes, 'map callouts covering other markers').toEqual([]);
   return boxes.length;
 }
 
@@ -263,6 +283,11 @@ test.describe('Command (02–05)', () => {
         // Measured now: the card may leave the queue later (its van reaches the charger).
         stripBox = await strip.boundingBox();
         done = card;
+        // The state 03 shows, captured at once with the pointer off the buttons (the visual review
+        // found the shot taken later showed another card's hovered Approve button instead).
+        await page.mouse.move(5, 5);
+        await expect(strip).toBeVisible();
+        await shot(page, '2-command', 'command-plan-approved-1440', false);
         break;
       }
       await expect(alert).toContainText(/no longer available|can be reached/); // the suggestion went stale meanwhile
@@ -275,7 +300,6 @@ test.describe('Command (02–05)', () => {
       regions: [{ name: 'success strip', x: strip!.x, y: strip!.y, width: strip!.width, height: strip!.height, dx: D.strip.x - strip!.x, dy: D.strip.y - strip!.y }],
       maxRatio: 0.01,
     });
-    await shot(page, '2-command', 'command-plan-approved-1440', false);
     console.info(`[design] 03-command-plan-approved.png (strip): ${(res.ratio * 100).toFixed(2)} % (${res.diffPixels})`);
   });
 

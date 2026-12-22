@@ -1059,6 +1059,23 @@ export interface ListSource {
   reroute?: { routeId?: string | null; arrivedAt?: Date | null } | null;
 }
 
+/**
+ * The list's short form of a resolution, as the design's list reads ("EV-21 · topped up"); the full
+ * sentence stays in the incident's timeline (visual review, 22 Dec 2026: long ones wrapped to 2 lines).
+ */
+const SHORT_RESOLUTION: Record<string, string> = {
+  'Charge back above the threshold': 'topped up',
+  'Temperature back to normal': 'back to normal',
+  'Cooling restored, pack back to normal': 'cooling restored',
+  'Escalated to a battery overheating incident': 'escalated',
+  'Pack below the guard': 'cooled down',
+};
+export function shortResolution(text: string | null | undefined): string {
+  if (!text) return 'resolved';
+  const wo = /^Work order (WO-\d+) created$/.exec(text);
+  return wo ? `work order ${wo[1]}` : (SHORT_RESOLUTION[text] ?? text.toLowerCase());
+}
+
 /** Incident list item (Incidents list, Command queue, search): title, van line, status line. */
 export function listItem(i: ListSource) {
   const f = (i.facts ?? {}) as Record<string, unknown>;
@@ -1066,7 +1083,7 @@ export function listItem(i: ListSource) {
   let sub = i.vanId;
   let status = '';
   if (i.state === 'resolved') {
-    sub = `${i.vanId} · ${(i.resolution ?? 'resolved').toLowerCase()}`;
+    sub = `${i.vanId} · ${shortResolution(i.resolution)}`;
     status = i.managedBy === 'autopilot' ? 'Resolved by Autopilot' : i.managedBy === 'dispatcher' && f.handledByName ? `Resolved · ${f.handledByName}` : 'Resolved';
   } else {
     if (type === 'battery_heat') sub = `${i.vanId} · ${i.reroute?.arrivedAt ? 'charging' : i.reroute?.routeId ? 'rerouting' : i.managedBy === 'approval' ? 'waiting' : 'alert'}`;

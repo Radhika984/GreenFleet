@@ -18,7 +18,7 @@ const NSS = { vectorEffect: 'non-scaling-stroke' } as const;
 const H = 270;
 const SANS = "'IBM Plex Sans', system-ui, sans-serif";
 
-export function RouteMap({ van, path, target, held }: { van: Place | null; path: Pt[] | null; target: Target | null; held: boolean }) {
+export function RouteMap({ van, path, target }: { van: Place | null; path: Pt[] | null; target: Target | null }) {
   const box = useRef<SVGSVGElement>(null);
   const [w, setW] = useState(358);
   const [layers, setLayers] = useState<MapLayers | null>(null);
@@ -95,6 +95,8 @@ export function RouteMap({ van, path, target, held }: { van: Place | null; path:
   ), [L]);
 
   const f = frame.current ?? wanted;
+  // The drawn frame has reached the wanted one (the glide after a new route is over): screenshots wait for it.
+  const settled = !!f && !!wanted && Math.abs(f.s / wanted.s - 1) < 0.01 && Math.hypot(f.x - wanted.x, f.y - wanted.y) * wanted.s < 2;
   const pos = at(performance.now()) ?? van;
   const p = (x: number, y: number) => toScreen(f!, w, H, x, y);
   const line = f && path && pos ? ahead(path, pos.x, pos.y).map(([x, y]) => p(x, y).map((n) => n.toFixed(1)).join(',')).join(' ') : null;
@@ -111,7 +113,7 @@ export function RouteMap({ van, path, target, held }: { van: Place | null; path:
     : [];
 
   return (
-    <svg ref={box} className="map" width={w} height={H} viewBox={`0 0 ${w} ${H}`} role="img" aria-label={target ? `Route from your position to ${target.name}` : 'Your position'}>
+    <svg ref={box} className="map" width={w} height={H} viewBox={`0 0 ${w} ${H}`} role="img" aria-label={target ? `Route from your position to ${target.name}` : 'Your position'} data-settled={settled ? '' : undefined}>
       <EvDefs />
       <rect width={w} height={H} fill="#EEECE5" />
       {f && <g transform={`translate(${(w / 2 - f.x * f.s).toFixed(2)} ${(H / 2 - f.y * f.s).toFixed(2)}) scale(${f.s})`}>{streets}</g>}
@@ -119,13 +121,13 @@ export function RouteMap({ van, path, target, held }: { van: Place | null; path:
         {names.map((l) => <text key={`${l.text}:${l.x}`} x={l.s[0].toFixed(1)} y={(l.s[1] + 3).toFixed(1)} transform={l.angle ? `rotate(${l.angle} ${l.s[0].toFixed(1)} ${l.s[1].toFixed(1)})` : undefined}>{l.text}</text>)}
       </g>
       {line && <polyline data-testid="route" points={line} fill="none" stroke="#2347E6" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />}
-      {f && target && <Marker target={target} held={held} at={p(target.x, target.y)} van={pos ? p(pos.x, pos.y) : null} w={w} />}
+      {f && target && <Marker target={target} at={p(target.x, target.y)} van={pos ? p(pos.x, pos.y) : null} w={w} />}
       {f && pos && <use href="#ev" data-testid="van" transform={`translate(${p(pos.x, pos.y).map((n) => n.toFixed(1)).join(' ')}) rotate(${(pos.hdg - 90).toFixed(1)}) scale(1.5)`} style={{ color: COLOUR[pos.status] }} />}
     </svg>
   );
 }
 
-function Marker({ target, held, at: [x, y], van, w }: { target: Target; held: boolean; at: Pt; van: Pt | null; w: number }) {
+function Marker({ target, at: [x, y], van, w }: { target: Target; at: Pt; van: Pt | null; w: number }) {
   const full = target.kind === 'depot' ? 'Depot' : target.name;
   const name = full.length > 24 ? `${full.slice(0, 23).trimEnd()}…` : full;
   const sub = target.label === full ? null : target.label;
@@ -135,7 +137,7 @@ function Marker({ target, held, at: [x, y], van, w }: { target: Target; held: bo
     <g>
       <g transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}>
         {target.kind === 'drop' ? <circle r="7" fill="#FFFFFF" stroke="#2347E6" strokeWidth="3" />
-          : target.kind === 'depot' && !held ? <><rect x="-14" y="-14" width="28" height="28" rx="8" fill="#14161A" /><path d="M-8 7V-1L0 -7l8 6v8z" fill="#FFFFFF" /><rect x="-3" y="1" width="6" height="6" fill="#14161A" /></>
+          : target.kind === 'depot' ? <><rect x="-14" y="-14" width="28" height="28" rx="8" fill="#14161A" /><path d="M-8 7V-1L0 -7l8 6v8z" fill="#FFFFFF" /><rect x="-3" y="1" width="6" height="6" fill="#14161A" /></>
           : <><rect x="-14" y="-14" width="28" height="28" rx="8" fill="#FFFFFF" stroke="#2347E6" strokeWidth="2" /><path d="M1.5 -7 -5 2h4.5l-1 6 6.5-9H.5l1-6Z" fill="#0B7C8C" /></>}
       </g>
       <text x={lx.toFixed(1)} y={(y - 4).toFixed(1)} fontFamily="var(--sans)" fontSize="12" fontWeight="600" fill="#14161A">{name}</text>

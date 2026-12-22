@@ -22,10 +22,12 @@ export function LoginHero({ children }: { children: ReactNode }) {
             <g fill="none" stroke="#2A2D33" strokeWidth="2"><path d="M-20 120H720M-20 300H720M-20 520H720M-20 700H720M90 -20V920M260 -20V920M430 -20V920M600 -20V920" /></g>
             <path d="M420 -20C400 140 450 220 430 360S380 560 440 680S470 860 450 920" stroke="#1E2A33" strokeWidth="22" fill="none" />
             <g fill="none" stroke="#3A3E46" strokeWidth="5" strokeLinecap="round"><polyline points="-20,640 200,600 420,520 720,430" /><polyline points="-20,260 220,256 460,236 720,210" /><polyline points="300,-20 310,200 330,460 340,920" /></g>
+            <g className="gf-hero-marks">
             <polyline points="80,620 200,600 320,555 420,520 520,488" fill="none" stroke="#7BE3A6" strokeWidth="3" strokeLinecap="round" strokeOpacity="0.9" />
             <polyline points="330,460 340,360 360,280 400,240 460,236" fill="none" stroke="#7E95FF" strokeWidth="3" strokeDasharray="7 6" strokeLinecap="round" data-hero-route="" />
             <circle cx="520" cy="488" r="6" fill="#7BE3A6" data-hero-marker="" /><circle cx="330" cy="460" r="7" fill="#FF7A5C" /><circle cx="330" cy="460" r="18" fill="none" stroke="#FF7A5C" strokeOpacity="0.5" strokeWidth="2" data-hero-marker="" />
             <rect x="452" y="222" width="28" height="28" rx="8" fill="#FFFFFF" data-hero-marker="" /><path d="M468 228l-7 9h5l-1 7 7-10h-5z" fill="#0B7C8C" />
+            </g>
           </svg>
           <p style={{ margin: 0, maxWidth: 432, fontSize: 16, lineHeight: 1.55, color: '#C9CDD4' }}>GreenFleet watches battery health, charging and routes for your electric delivery fleet, and acts on small problems before they become breakdowns.</p>
         </div>

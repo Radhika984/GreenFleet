@@ -25,11 +25,11 @@ function Scenario({ c }: { c: CarbonPeriod | null }) {
       <div><h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>What would move the number</h2><div style={{ fontSize: 13, color: '#646A75', marginTop: 2 }}>Try a scenario. Same fleet, same kilometres.</div></div>
       <label className="gf-range">
         <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span>Share of charging from rooftop solar at the depot</span><span className="mono" style={{ fontWeight: 500 }}>{solar}%</span></span>
-        <input type="range" min="0" max="60" step="5" value={solar} onChange={(e) => setSolar(Number(e.target.value))} />
+        <input type="range" min="0" max="60" step="5" value={solar} style={{ '--pct': solar / 60 } as React.CSSProperties} onChange={(e) => setSolar(Number(e.target.value))} />
       </label>
       <label className="gf-range">
         <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span>Grid emission factor (CEA trend)</span><span className="mono" style={{ fontWeight: 500, flex: 'none' }}>{grid.toFixed(3)} t/MWh</span></span>
-        <input type="range" min="0.45" max={GRID_FACTOR_NOW} step="0.025" value={grid} onChange={(e) => setGrid(Number(e.target.value))} />
+        <input type="range" min="0.45" max={GRID_FACTOR_NOW} step="0.025" value={grid} style={{ '--pct': (grid - 0.45) / (GRID_FACTOR_NOW - 0.45) } as React.CSSProperties} onChange={(e) => setGrid(Number(e.target.value))} />
       </label>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 12, padding: 14, borderRadius: 11, background: '#E6F4EE' }}>
         <div className="mono" data-testid="scenario" style={{ fontSize: 30, fontWeight: 500, color: '#13795B' }}>{then !== null ? `${tonnes(then)} t` : '—'}</div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FROM_H, hourOf, HOURS, pct, TO_H, vanPlans, type PlanRow } from '../charging/plan';
+import { FROM_H, hourOf, HOURS, pct, showLabel, TO_H, vanPlans, type PlanRow } from '../charging/plan';
+import { textWidth } from '../command/place';
 import { ErrBox, useZone } from '../command/Queue';
 import { api, ApiError } from '../lib/api';
 import { clockText, plural } from '../lib/format';
@@ -81,14 +82,25 @@ function Timeline({ plan, now }: { plan: Plan; now: number }) {
   // On a narrow screen the plan scrolls: it opens on the current time, not on an empty morning.
   const scroller = useRef<HTMLDivElement>(null);
   const opened = useRef(nowH);
+  // The bars' track width, to tell which labels fit their bar.
+  const ruler = useRef<HTMLDivElement>(null);
+  const [trackW, setTrackW] = useState(624);
+  useEffect(() => {
+    const el = ruler.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setTrackW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollLeft = 96 + ((el.scrollWidth - 96) * pct(Math.min(TO_H, Math.max(FROM_H, opened.current)))) / 100 - 120;
   }, []);
   return (
+    <div style={{ minWidth: 0 }}>
     <div ref={scroller} data-testid="plan" style={{ overflowX: 'auto' }}>
       <div style={{ minWidth: 720 }}>
-        <div className="mono" style={{ marginLeft: 96, position: 'relative', height: 22, fontSize: 11, color: '#646A75' }}>
+        <div ref={ruler} className="mono" style={{ marginLeft: 96, position: 'relative', height: 22, fontSize: 11, color: '#646A75' }}>
           {HOURS.map((h) => <span key={h} style={{ position: 'absolute', left: `${pct(h)}%` }}>{String(h).padStart(2, '0')}</span>)}
         </div>
         <div style={{ position: 'relative' }}>
@@ -100,21 +112,23 @@ function Timeline({ plan, now }: { plan: Plan; now: number }) {
             <div key={v.code} data-plan={v.code} style={{ display: 'flex', alignItems: 'center', height: 34, borderBottom: '1px solid #F0EEE8', position: 'relative' }}>
               <div className="gf-plan-van">{v.code}</div>
               <div style={{ flex: 1, position: 'relative', height: 34 }}>
-                {v.bars.map((b) => <div key={b.key} className={`gf-bar ${b.kind}`} data-clip-ok title={b.title} style={{ left: `${b.left}%`, width: `${b.width}%` }}>{b.label}</div>)}
+                {v.bars.map((b) => <div key={b.key} className={`gf-bar ${b.kind}`} data-clip-ok title={b.title} style={{ left: `${b.left}%`, width: `${b.width}%` }}>{showLabel((b.width / 100) * trackW, textWidth(b.label, "400 11px 'IBM Plex Sans', system-ui, sans-serif", 5.9)) ? b.label : null}</div>)}
                 {v.outside && <span className="mono" style={{ position: 'absolute', [v.outside.side]: 0, top: 9, fontSize: 11, color: '#646A75' }}>{v.outside.text}</span>}
               </div>
             </div>
           ))}
           {vans.length === 0 && <div style={{ position: 'relative', padding: '8px 0 8px 96px', fontSize: 13, color: '#646A75' }}>Nothing is planned to charge today.</div>}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, margin: '10px 0 0 96px', fontSize: 12, color: '#4A505A' }}>
-          <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#0B7C8C' }} />Depot bay</span>
-          <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#FFFFFF', border: '1.5px solid #0B7C8C' }} />Public hub</span>
-          <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#E8492F' }} />Urgent, not movable</span>
-          <span style={legend}><span style={{ width: 14, height: 10, background: '#FFF7DA', border: '1px solid #F2DA86' }} />Solar-hour discount</span>
-          <span style={legend}><span style={{ width: 2, height: 12, background: '#2347E6' }} />Now {clockText(now, zone).slice(0, 5)}</span>
-        </div>
       </div>
+    </div>
+    {/* Outside the scroller, so a phone sees all of it (visual review, 22 Dec 2026). */}
+    <div className="gf-plan-legend" style={{ display: 'flex', flexWrap: 'wrap', gap: 16, margin: '10px 0 0 96px', fontSize: 12, color: '#4A505A' }}>
+      <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#0B7C8C' }} />Depot bay</span>
+      <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#FFFFFF', border: '1.5px solid #0B7C8C' }} />Public hub</span>
+      <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#E8492F' }} />Urgent, not movable</span>
+      <span style={legend}><span style={{ width: 14, height: 10, background: '#FFF7DA', border: '1px solid #F2DA86' }} />Solar-hour discount</span>
+      <span style={legend}><span style={{ width: 2, height: 12, background: '#2347E6' }} />Now {clockText(now, zone).slice(0, 5)}</span>
+    </div>
     </div>
   );
 }

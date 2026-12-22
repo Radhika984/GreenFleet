@@ -22,6 +22,47 @@ export function besideX(x: number, width: number, mapW: number, gap: number, pre
   return Math.max(EDGE, Math.min(first, mapW - EDGE - width));
 }
 
+export interface Box { x0: number; y0: number; x1: number; y1: number }
+const hits = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+const overlapArea = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+
+/**
+ * Where a two-line callout (the reroute-target label) goes beside an anchor at (x, y) on a map
+ * mapW × mapH: the box is `width` wide and spans ty − 19 … ty + 9 around its baseline `ty`.
+ * Tried in order, nearest first: the preferred side at the anchor's height, the other side, then
+ * centred on the anchor (kept inside the map), each at the anchor's height and then 28, 48, 68 and
+ * 88 px above or below. The first spot inside the map that covers no obstacle (charger tiles, the
+ * depot marker and caption, labels already placed) wins (visual review 22 Dec 2026: two target
+ * labels drawn over each other and over the Depot caption; on a 390 px map two hubs beside the
+ * depot left no room at its own height). If none is free, the spot covering the least wins.
+ */
+export function placeCallout(x: number, y: number, width: number, mapW: number, mapH: number, gap: number, prefer: 'left' | 'right', obstacles: Box[]): { lx: number; ty: number; box: Box } {
+  const box = (lx: number, ty: number): Box => ({ x0: lx - 2, y0: ty - 19, x1: lx + width + 2, y1: ty + 9 });
+  const clampY = (ty: number) => Math.max(EDGE + 19, Math.min(ty, mapH - EDGE - 10));
+  const left = x - gap - width;
+  const right = x + gap;
+  const centred = Math.max(EDGE, Math.min(x - width / 2, mapW - EDGE - width));
+  const sides = prefer === 'left' ? [left, right] : [right, left];
+  let best: { lx: number; ty: number; box: Box; cover: number } | null = null;
+  for (const dy of [0, -28, 28, -48, 48, -68, 68, -88, 88]) {
+    const ty = y + dy;
+    if (ty !== clampY(ty)) continue;
+    // Centred only above or below the anchor's own tile (at its height it would cover it).
+    for (const lx of Math.abs(dy) >= 28 ? [...sides, centred] : sides) {
+      if (lx < EDGE || lx + width > mapW - EDGE) continue;
+      const b = box(lx, ty);
+      const cover = obstacles.reduce((n, o) => n + overlapArea(b, o), 0);
+      if (cover === 0) return { lx, ty, box: b };
+      if (!best || cover < best.cover) best = { lx, ty, box: b, cover };
+    }
+  }
+  if (best) return { lx: best.lx, ty: best.ty, box: best.box };
+  const ty = clampY(y);
+  const lx = besideX(x, width, mapW, gap, prefer, (l) => obstacles.some((o) => hits(box(l, ty), o)));
+  return { lx, ty, box: box(lx, ty) };
+}
+
 /** Whether the span [a, a + aw] overlaps [b, b + bw]. */
 export const overlaps = (a: number, aw: number, b: number, bw: number): boolean => a < b + bw && b < a + aw;
 

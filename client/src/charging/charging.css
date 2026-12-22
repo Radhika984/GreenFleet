@@ -4,6 +4,7 @@
 .gf-bar.hub { background: #FFFFFF; color: #0B6874; border: 1.5px solid #0B7C8C; }
 .gf-bar.urgent { background: #E8492F; color: #FFFFFF; }
 .gf-plan-van { width: 96px; flex: none; font-size: 13px; font-weight: 500; }
+@media (max-width: 600px) { .gf-plan-legend { margin-left: 0 !important; } }
 @media (max-width: 820px) {
   /* The van names stay in view while the plan scrolls. */
   .gf-plan-van { position: sticky; left: 0; z-index: 1; width: 96px; height: 34px; line-height: 34px; background: #FFFFFF; }

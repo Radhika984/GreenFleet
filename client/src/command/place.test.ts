@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { besideX, EDGE, overlaps, textWidth } from './place';
+import { besideX, EDGE, overlaps, placeCallout, textWidth, type Box } from './place';
 
 // A 600 px map; boxes 150 px wide; 20 px gap (the reroute-target label) or 14 px (the critical tag).
 describe('besideX: map callouts are never cut off by the map edge', () => {
@@ -57,5 +57,56 @@ describe('besideX avoids covering the depot marker', () => {
   });
   it('NaN marker (no depot yet) blocks nothing', () => {
     expect(besideX(150, 100, 600, 20, 'left', (lx) => overlaps(lx, 100, NaN, 34))).toBe(30);
+  });
+});
+
+describe('placeCallout: reroute-target labels never cover other markers or each other', () => {
+  const hit = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  it('takes the designed spot (left of the anchor, same height) when it is free', () => {
+    const at = placeCallout(300, 200, 120, 600, 400, 20, 'left', []);
+    expect(at).toMatchObject({ lx: 160, ty: 200 });
+  });
+  it('moves to the right when a charger tile is on the left', () => {
+    const tile: Box = { x0: 236, y0: 186, x1: 264, y1: 214 };
+    expect(placeCallout(300, 200, 120, 600, 400, 20, 'left', [tile])).toMatchObject({ lx: 320, ty: 200 });
+  });
+  it('moves up or down when both sides are taken (two labels on one spot, the depot caption)', () => {
+    const left: Box = { x0: 150, y0: 180, x1: 290, y1: 212 };
+    const right: Box = { x0: 310, y0: 180, x1: 450, y1: 212 };
+    const at = placeCallout(300, 200, 120, 600, 400, 20, 'left', [left, right]);
+    expect(at.ty).not.toBe(200);
+    expect(hit(at.box, left) || hit(at.box, right)).toBe(false);
+  });
+  it('a second label placed with the first as an obstacle never overlaps it', () => {
+    const a = placeCallout(300, 200, 140, 600, 400, 20, 'left', []);
+    const b = placeCallout(305, 205, 140, 600, 400, 20, 'left', [a.box]);
+    expect(hit(a.box, b.box)).toBe(false);
+  });
+  it('with no free spot it stays whole inside the map at the anchor height', () => {
+    const all: Box = { x0: 0, y0: 0, x1: 600, y1: 400 };
+    const at = placeCallout(30, 200, 120, 600, 400, 20, 'left', [all]);
+    expect(at.ty).toBe(200);
+    expect(at.lx).toBeGreaterThanOrEqual(EDGE);
+    expect(at.lx + 120).toBeLessThanOrEqual(600 - EDGE);
+  });
+  it('on a narrow map with hubs on both sides of the depot it finds a free spot above or below (390 px case)', () => {
+    // depot at (180, 200) with its caption; hubs 40 px left and right; a 150 px label on a 358 px map
+    const obstacles: Box[] = [{ x0: 163, y0: 183, x1: 197, y1: 236 }, { x0: 126, y0: 186, x1: 154, y1: 214 }, { x0: 206, y0: 186, x1: 234, y1: 214 }];
+    const at = placeCallout(180, 200, 150, 358, 500, 20, 'left', obstacles);
+    expect(obstacles.some((o) => hit(at.box, o))).toBe(false);
+    expect(at.box.x0).toBeGreaterThanOrEqual(EDGE - 2);
+    expect(at.box.x1).toBeLessThanOrEqual(358 - EDGE + 2);
+  });
+  it('when nothing is free it takes the spot that covers the least', () => {
+    const big: Box = { x0: 0, y0: 0, x1: 600, y1: 190 };
+    const at = placeCallout(300, 200, 120, 600, 400, 20, 'left', [big]);
+    expect(at.box.y0).toBeGreaterThanOrEqual(190); // moved down, clear of it
+  });
+  it('never leaves the map vertically', () => {
+    for (let y = -50; y <= 450; y += 13) {
+      const at = placeCallout(300, y, 120, 600, 400, 20, 'left', []);
+      expect(at.box.y0).toBeGreaterThanOrEqual(EDGE - 2);
+      expect(at.box.y1).toBeLessThanOrEqual(400 - EDGE + 2);
+    }
   });
 });

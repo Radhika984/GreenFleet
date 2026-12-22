@@ -46,7 +46,9 @@ async function expectHero(page: Page, w: number) {
   const keepOff = [await box(page.locator('.gf-hero h1')), await box(page.locator('.gf-hero > div').last())];
   const marks = page.locator('.gf-hero [data-hero-marker], .gf-hero [data-hero-route]');
   expect(await marks.count()).toBe(4);
-  for (const m of await marks.all()) {
+  // A phone-width hero hides the coloured markers: no room beside the text (visual review, 22 Dec 2026).
+  for (const m of await marks.all()) await (w < 600 ? expect(m).toBeHidden() : expect(m).toBeVisible());
+  for (const m of w < 600 ? [] : await marks.all()) {
     const b = await box(m);
     expect(b.x >= hero.x && b.r <= hero.r && b.y >= hero.y && b.b <= hero.b, 'marker inside the hero').toBe(true);
     for (const k of keepOff) {
@@ -103,6 +105,7 @@ test.describe('Login (01, 01b)', () => {
     await page.getByLabel('Work email').fill('');
     await page.getByLabel('Password').fill('');
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await shot(page, '1-login-shell', 'login-error-1440');
     await compareWithDesign(page, info, '01b-login-error.png', {
       masks: [page.getByTestId('hero-margin').locator('.mono'), page.getByTestId('hero-decision').locator('.mono')],
     });

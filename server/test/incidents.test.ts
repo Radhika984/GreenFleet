@@ -16,7 +16,7 @@ import { User } from '../src/models/user.js';
 import { Charger } from '../src/modules/chargers/model.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
-import { CHART_AFTER_MS, measuredArrival, mergeSeries } from '../src/modules/incidents/service.js';
+import { CHART_AFTER_MS, listItem, measuredArrival, mergeSeries, shortResolution } from '../src/modules/incidents/service.js';
 import { Route } from '../src/modules/ops/model.js';
 import { VanEvent } from '../src/modules/telemetry/model.js';
 import { Van } from '../src/modules/vans/model.js';
@@ -489,4 +489,22 @@ describe('DEMO_MODE off (module ⑪): no demo behaviour at all', () => {
     const d = await request(app).get(`/api/incidents/${inc.code}`).set('Cookie', cookie(dispatcherId, 'dispatcher')).expect(200);
     expect(d.body.policyText).toBe('Injected demo fault');
   }, 20_000);
+});
+
+describe('resolved list items use short phrases, as the design list (visual review, 22 Dec 2026)', () => {
+  it('maps the long resolutions to the short forms and keeps short ones', () => {
+    expect(shortResolution('Charge back above the threshold')).toBe('topped up');
+    expect(shortResolution('Temperature back to normal')).toBe('back to normal');
+    expect(shortResolution('Cooling restored, pack back to normal')).toBe('cooling restored');
+    expect(shortResolution('Work order WO-0193 created')).toBe('work order WO-0193');
+    expect(shortResolution('Signal restored')).toBe('signal restored');
+    expect(shortResolution(null)).toBe('resolved');
+  });
+  it('the list line uses it; the resolution itself is unchanged', () => {
+    const src = { code: 'INC-2410', vanId: 'EV-21', type: 'low_charge', severity: 'warning', state: 'resolved', managedBy: 'autopilot', openedAt: new Date(), resolution: 'Charge back above the threshold' };
+    const item = listItem(src as unknown as Parameters<typeof listItem>[0]);
+    expect(item.sub).toBe('EV-21 · topped up');
+    expect(item.status).toBe('Resolved by Autopilot');
+    expect(src.resolution).toBe('Charge back above the threshold');
+  });
 });

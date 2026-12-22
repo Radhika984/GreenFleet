@@ -9,6 +9,7 @@ import { ago } from '../shell/Search';
 import { IconSun } from '../shell/icons';
 import { ListItem } from '../shell/ListItem';
 import { PLOT, scales, tempAt } from '../incidents/chart';
+import { PinnedAxis } from '../shell/PinnedAxis';
 import type { IncidentDetail, IncidentItem, IncidentList } from '../incidents/types';
 import '../incidents/incidents.css';
 
@@ -127,7 +128,14 @@ function Chart({ i }: { i: IncidentDetail }) {
         </div>
       </div>
       <div className="gf-inc-chart" ref={scroller}>
-        <svg viewBox="0 0 640 220" width="100%" role="img" aria-label={summary} style={{ display: 'block', marginTop: 8 }}>
+        <div className="gf-pin-wrap" style={{ marginTop: 8 }}>
+        <PinnedAxis viewH={220} ground="#14161A">
+          <g fontFamily="var(--mono)" fontSize="10" fill="#8B919C">
+            {s.yTicks.map((v) => <text key={v} x="0" y={s.y(v) + 4}>{v}°</text>)}
+            <text x="0" y={s.y(c.limitC) + 4} fill="#FF8A70">{c.limitC}°</text>
+          </g>
+        </PinnedAxis>
+        <svg viewBox="0 0 640 220" width="100%" role="img" aria-label={summary} style={{ display: 'block' }}>
           <g fontFamily="var(--mono)" fontSize="10" fill="#8B919C">
             {s.yTicks.map((v) => <text key={v} x="0" y={s.y(v) + 4}>{v}°</text>)}
             <text x="0" y={s.y(c.limitC) + 4} fill="#FF8A70">{c.limitC}°</text>
@@ -146,6 +154,7 @@ function Chart({ i }: { i: IncidentDetail }) {
           <text x={(tipX + 10).toFixed(1)} y="28" fontFamily="var(--sans)" fontSize="11" fill="#14161A" fontWeight="600">Detected {clockText(det, zone)}</text>
           <text x={(tipX + 10).toFixed(1)} y="41" fontFamily="var(--mono)" fontSize="10" fill="#4A505A">{z !== null ? `z ${z.toFixed(1)} · ` : ''}{did}</text>
         </svg>
+        </div>
       </div>
     </section>
   );
@@ -285,20 +294,23 @@ function Override({ i, onClose, onDone }: { i: IncidentDetail; onClose: () => vo
   };
 
   return (
-    <div className="card" role="dialog" aria-label="Override reroute" style={{ padding: 16, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, borderColor: '#C9D3FA', boxShadow: '0 0 0 3px #EEF1FE' }}>
-      <div style={{ flex: '1 1 260px' }}>
+    <div className={`card gf-override${error ? ' err' : ''}`} role="dialog" aria-label="Override reroute" style={{ padding: 16, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, borderColor: '#C9D3FA', boxShadow: '0 0 0 3px #EEF1FE' }}>
+      <div style={{ flex: '1 1 260px', minWidth: 200 }}>
         <div style={{ fontWeight: 600 }}>Send {i.vanId} somewhere else?</div>
         <div style={{ fontSize: 13, color: '#646A75' }}>The driver gets the new route at once. Autopilot stops managing this incident.</div>
       </div>
       {opts === null && <div style={{ fontSize: 13, color: '#646A75' }}>Loading…</div>}
-      {opts?.map((o) => (
+      {!!opts?.length && <div className="gf-override-opts">{opts.map((o) => (
         <label key={o.optionId} className="gf-check" title={`${o.name} · ${km(o.km)} · ${Math.round(o.waitMin)} min wait`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
           <input type="radio" name="dest" checked={pick === o.optionId} onChange={() => setPick(o.optionId)} />{shortName(o.name)}
         </label>
-      ))}
+      ))}</div>}
       {error && <div style={{ flex: '1 1 100%' }}><ErrBox>{error}</ErrBox></div>}
-      <button type="button" className="btn" onClick={onClose}>Cancel</button>
-      {!!opts?.length && <button type="button" className="btn pri" disabled={busy || !pick} onClick={() => void confirm()}>Confirm override</button>}
+      {/* Cancel and Confirm stay together at the right, as designed (07); only the options wrap. */}
+      <div style={{ display: 'flex', gap: 12, marginLeft: 'auto', flex: 'none' }}>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        {!!opts?.length && <button type="button" className="btn pri" disabled={busy || !pick} onClick={() => void confirm()}>Confirm override</button>}
+      </div>
     </div>
   );
 }

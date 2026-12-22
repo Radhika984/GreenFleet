@@ -53,3 +53,10 @@ export function vanPlans(rows: PlanRow[], now: number, zone: string, order: stri
     return { code, bars, outside: bars.length ? null : outside };
   });
 }
+
+/**
+ * Whether a bar shows its label: when the whole label fits, or when the bar is at least 60 px wide
+ * (a long label is clipped inside a long bar, as in the design). A narrower bar shows none, so no
+ * label is cut to "Ba" (visual review, 22 Dec 2026); its title still has the session.
+ */
+export const showLabel = (barPx: number, labelPx: number): boolean => labelPx + 12 <= barPx || barPx >= 60;

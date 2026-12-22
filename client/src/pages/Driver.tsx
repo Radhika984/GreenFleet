@@ -87,7 +87,7 @@ function Now({ s, zone, reload, onError }: { s: State; zone: string; reload: () 
         </button>
       ))}
       <div className="dr-map">
-        <RouteMap van={s.position} path={r?.paths[0] ?? null} target={r?.target ?? null} held={!!s.alert} />
+        <RouteMap van={s.position} path={r?.paths[0] ?? null} target={r?.target ?? null} />
         <span className="dr-osm">© OpenStreetMap</span>
         {r && <div className="dr-turn"><TurnIcon turn={r.instruction.turn} /><div><div className="to" title={r.instruction.text}>{r.instruction.text}</div><div style={{ fontSize: 13, color: '#C9CDD4' }}>{inText(r.instruction.inM)}</div></div></div>}
         {r && <div className="dr-eta">{etaText(r.etaMin, r.distanceM, s.timeScale)}</div>}

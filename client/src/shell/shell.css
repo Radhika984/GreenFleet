@@ -43,3 +43,10 @@
   .gf-menu-only[aria-label='Search'] { width: 44px; padding: 0; }
   .gf-signout { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
 }
+
+/* PinnedAxis: a chart that scrolls on a phone keeps its y-axis labels in view. */
+.gf-pin-wrap { display: flex; position: relative; }
+.gf-pin-wrap > svg { flex: 1 1 auto; min-width: 0; }
+.gf-pin-y { display: none; position: sticky; left: 0; width: 0; flex: none; align-self: stretch; z-index: 1; }
+.gf-pin-y svg { position: absolute; top: 0; left: 0; height: 100%; width: auto; display: block; }
+@media (max-width: 600px) { .gf-pin-y { display: block; } }

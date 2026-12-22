@@ -22,8 +22,19 @@
 
 /* The chart keeps readable labels on a phone: it scrolls inside its card instead of shrinking. */
 .gf-inc-chart { overflow-x: auto; }
-@media (max-width: 600px) { .gf-inc-chart svg { min-width: 560px; } }
+/* At its design scale (640 px, 10 px labels); its y-axis labels stay pinned (PinnedAxis). */
+@media (max-width: 600px) { .gf-inc-chart .gf-pin-wrap { min-width: 640px; } }
 
 @media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
   .gf-inc-list [role='tab'] { min-height: 44px; }
 }
+
+/*
+ * The override panel (07): question, options, Cancel + Confirm on one row as designed. With three
+ * real options the options wrap inside their own group instead of pushing the buttons onto a new
+ * line (visual review, 22 Dec 2026). On a narrow screen the parts stack.
+ */
+.gf-override { flex-wrap: nowrap !important; }
+.gf-override-opts { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; row-gap: 8px; flex: 0 1 auto; min-width: 0; }
+.gf-override.err { flex-wrap: wrap !important; }
+@media (max-width: 791px) { .gf-override { flex-wrap: wrap !important; } }

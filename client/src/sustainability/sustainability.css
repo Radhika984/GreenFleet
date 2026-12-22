@@ -3,6 +3,17 @@
 .gf-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 500; flex: none; box-sizing: border-box; }
 .gf-range { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .gf-range input { width: 100%; accent-color: #2347E6; }
+/*
+ * The design's slider, drawn explicitly so every browser shows it (visual review, 22 Dec 2026: this
+ * Chromium drew accent-color thumbs grey): 14 px #2347E6 thumb; 8 px track, #EFEFEF with a #B2B2B2
+ * line, filled #2347E6 up to the thumb (values measured on 18-sustainability.png).
+ */
+.gf-range input[type='range'] { -webkit-appearance: none; appearance: none; height: 16px; margin: 0; background: transparent; --fill: calc(7px + (100% - 14px) * var(--pct, 0)); }
+.gf-range input[type='range']::-webkit-slider-runnable-track { height: 8px; box-sizing: border-box; border-radius: 4px; border: 1px solid #B2B2B2; background: linear-gradient(to right, #2347E6 var(--fill), #EFEFEF var(--fill)); }
+.gf-range input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -4px; border: 0; border-radius: 50%; background: #2347E6; }
+.gf-range input[type='range']::-moz-range-track { height: 8px; box-sizing: border-box; border-radius: 4px; border: 1px solid #B2B2B2; background: #EFEFEF; }
+.gf-range input[type='range']::-moz-range-progress { height: 8px; border-radius: 4px; background: #2347E6; }
+.gf-range input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #2347E6; }
 .gf-method { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; }
 .gf-method > div { border: 1px solid #EFEDE7; border-radius: 11px; padding: 12px; }
 /* The chart's text keeps a readable size when the chart is drawn small (phones). */
@@ -16,8 +27,10 @@
 }
 .gf-report { max-width: 1120px; margin: 0 auto; padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; font-family: var(--sans); font-size: 14px; color: #14161A; }
 .gf-report section { flex: none !important; }
+/* On the wide report page the waterfall keeps its on-screen size, so its labels match the report's text (visual review). */
+.gf-report .gf-waterfall { max-width: 560px; margin: 0 auto; }
 @media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
-  .gf-range input { height: 44px; margin: 0; }
+  .gf-range input, .gf-range input[type='range'] { height: 44px; margin: 0; }
 }
 @page { size: A4 landscape; margin: 12mm; }
 @media print {

@@ -26,6 +26,13 @@ const dateText = (d: string | null) => (d ? new Intl.DateTimeFormat('en-GB', { t
 /** The page around a section: title, save note and button (only where something can be saved), section links. */
 function Frame({ id, title, intro, save, note, error, children }: { id: string; title: string; intro: string; save?: { run: () => void; disabled: boolean }; note?: string | null; error?: string | null; children: ReactNode }) {
   const { me } = useSession();
+  // On a phone the sections are a scrolling row: the open one is scrolled into view (visual review, 390 px).
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = nav.current;
+    const on = el?.querySelector<HTMLElement>('.sn.on');
+    if (el && on && el.scrollWidth > el.clientWidth) el.scrollLeft += on.getBoundingClientRect().left - el.getBoundingClientRect().left - (el.clientWidth - on.offsetWidth) / 2;
+  }, [id]);
   return (
     <>
       <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -33,7 +40,7 @@ function Frame({ id, title, intro, save, note, error, children }: { id: string; 
         {save && <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span role="status" style={{ fontSize: 13, color: '#646A75' }}>{note}</span><button type="button" className="btn pri" disabled={save.disabled} onClick={save.run}>Save changes</button></div>}
       </header>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px 24px', alignItems: 'flex-start' }}>
-        <nav aria-label="Settings sections" className="gf-set-nav">
+        <nav ref={nav} aria-label="Settings sections" className="gf-set-nav">
           {SECTIONS.map(([k, label]) => <Link key={k} to={`/settings/${k}`} className={`sn${k === id ? ' on' : ''}`} aria-current={k === id ? 'page' : undefined}>{label}</Link>)}
         </nav>
         <div className="gf-set-body">

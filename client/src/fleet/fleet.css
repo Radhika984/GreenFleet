@@ -53,7 +53,7 @@ select.gf-in { padding: 0 10px; }
   .gf-veh-left, .gf-veh-pack { flex-basis: 100%; }
   .gf-veh-two { grid-template-columns: minmax(0, 1fr); }
   .gf-veh-chart { overflow-x: auto; }
-  .gf-veh-chart svg { min-width: 520px; }
+  .gf-veh-chart .gf-pin-wrap { min-width: 600px; } /* labels near their desktop size; y-axis pinned (PinnedAxis) */
 }
 @media (max-width: 1024px) and (pointer: coarse), (max-width: 791px) {
   .gf-hist { min-height: 44px; align-items: center; }

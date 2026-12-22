@@ -6,6 +6,7 @@ import { api, ApiError } from '../lib/api';
 import { clockText, int } from '../lib/format';
 import { connectSocket, useOnReconnect, useSocketEvent } from '../lib/socket';
 import { Hero } from '../shell/Hero';
+import { PinnedAxis } from '../shell/PinnedAxis';
 import { healthChart, moduleFill, tempChart, type HealthMonth } from '../vehicle/charts';
 import '../fleet/fleet.css';
 
@@ -163,7 +164,11 @@ function TempToday({ code }: { code: string }) {
       {data && !c && <div style={{ fontSize: 13, color: '#646A75', marginTop: 10 }}>No readings yet today.</div>}
       {c && (
         <div className="gf-veh-chart">
-          <svg viewBox="0 0 640 140" width="100%" role="img" aria-label={`Battery temperature today, now ${now?.toFixed(1)} degrees`} style={{ display: 'block', marginTop: 8 }}>
+          <div className="gf-pin-wrap" style={{ marginTop: 8 }}>
+          <PinnedAxis viewH={140} ground="#FFFFFF">
+            <g fontFamily="var(--mono)" fontSize="10" fill="#646A75">{[c.hi, c.mid, c.lo].map((v) => <text key={v} x="0" y={c.y(v) + 4}>{v}°</text>)}</g>
+          </PinnedAxis>
+          <svg viewBox="0 0 640 140" width="100%" role="img" aria-label={`Battery temperature today, now ${now?.toFixed(1)} degrees`} style={{ display: 'block' }}>
             <g fontFamily="var(--mono)" fontSize="10" fill="#646A75">
               {[c.hi, c.mid, c.lo].map((v) => <text key={v} x="0" y={c.y(v) + 4}>{v}°</text>)}
               {c.labels.map((l) => <text key={l.t} x={l.x} y="138">{clockText(l.t, zone).slice(0, 5)}</text>)}
@@ -172,6 +177,7 @@ function TempToday({ code }: { code: string }) {
             {c.lines.map((l) => <polyline key={l.slice(0, 24)} data-part="temp" points={l} fill="none" stroke="#14161A" strokeWidth="2" strokeLinejoin="round" />)}
             {c.last && <circle cx={c.last.x} cy={c.last.y} r="4.5" fill="#FFFFFF" stroke="#E8492F" strokeWidth="2.5" />}
           </svg>
+          </div>
         </div>
       )}
     </section>
@@ -205,7 +211,7 @@ function Side({ predicted, history, failed, retry }: { predicted: Predicted[] | 
         {history?.map((h, i) => {
           const body = (
             <>
-              <span><span aria-hidden="true" style={{ color: dot(h) }}>●</span> {h.title}</span>
+              <span>{/* The design's "●" is 10 px in its font; Plex draws it at 4 px, so it is a 10 px circle (visual review). */}<svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" style={{ verticalAlign: '-0.05em' }}><circle cx="5" cy="5" r="5" fill={dot(h)} /></svg> {h.title}</span>
               <span className="mono" style={{ color: '#646A75', flex: 'none' }}>{dateKey(h.at, zone) === today ? 'today' : dayText(h.at, zone)}</span>
             </>
           );
@@ -371,7 +377,7 @@ function Maintenance({ code, incident, onCancel }: { code: string; incident: str
                     <td className="mono">{o.code}</td>
                     <td className="gf-ellipsis" style={{ maxWidth: 280 }} title={o.task}>{o.task}</td>
                     <td style={{ color: '#4A505A' }}>{whenText(o.slotAt ?? o.createdAt, zone)}</td>
-                    <td style={{ color: '#4A505A' }}>{o.sentTo ? <>Sent to {o.sentTo.workshop} · <span className="mono">{whenText(o.sentTo.at, zone)}</span></> : o.workshop}</td>
+                    <td style={{ color: '#4A505A' }}>{o.sentTo ? `Sent to ${o.sentTo.workshop} · ${whenText(o.sentTo.at, zone)}` : o.workshop}</td>
                     <td>{o.status === 'open' ? 'Open' : `Done${o.completedAt ? ` · ${dayText(o.completedAt, zone)}` : ''}`}</td>
                   </tr>
                 ))}
