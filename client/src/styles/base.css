@@ -105,10 +105,16 @@ button { cursor: pointer; }
   }
 }
 
-/* A phone-width hero (< 600 px) has no room beside the text for the charger, route and van markers:
-   they would sit on the paragraph and the stats (visual review, 22 Dec 2026), so only the road map
-   stays behind the text, as it does on a laptop. */
-@media (max-width: 599px) { .gf-hero-marks { display: none; } }
+/* A phone-width hero (< 600 px) has no room beside the text for the charger, route and van markers,
+   so the map moves into its own 160 px band between the logo and the headline (
+   LoginHero HeroBand), full-bleed, at the hero map's opacity; the text stays on the plain dark
+   background. The flex gap (40 px) is cut to 24 px around the band. */
+.gf-hero-band { display: none; }
+@media (max-width: 599px) {
+  .gf-hero-map { display: none; }
+  .gf-hero-anchor { min-height: 0; }
+  .gf-hero-band { display: block; flex: none; width: calc(100% + 96px); height: 160px; margin: -16px -48px; opacity: .55; }
+}
 
 /* A text button in the design's link style ("Message driver" on the Command idle card, which acts in place). */
 .gf-link { padding: 0; border: 0; background: none; color: #2347E6; text-decoration: underline; font: inherit; cursor: pointer; }

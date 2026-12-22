@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Charger, Counts, MapLabel, MapLayers, MapMeta, Position, VanStatus } from './types';
-import { besideX, EDGE, placeCallout, textWidth, type Box } from './place';
+import { besideX, EDGE, hits, placeCallout, textWidth, type Box } from './place';
 import { EvDefs } from '../shell/VanTop';
 
 const SANS = "'IBM Plex Sans', system-ui, sans-serif";
@@ -30,6 +30,8 @@ export interface Reroute { vanId: string; paths: [number, number][][]; target: {
 interface Props {
   meta: MapMeta | null;
   layers: MapLayers | null;
+  /** Roads in use (GET /map/in-use): drawn at the default zoom only, where side streets are not. */
+  inUse?: string[];
   positions: Position[];
   chargers: Charger[];
   counts: Counts | null;
@@ -72,7 +74,7 @@ function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number,
   let places = 0;
   const prio = (k: string) => (k === 'river' ? 0 : 1);
   const boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
-  const out: { key: string; x: number; y: number; text: string; angle: number; river: boolean; edge: boolean }[] = [];
+  const out: { key: string; x: number; y: number; text: string; angle: number; river: boolean; edge: boolean; box: Box }[] = [];
   for (const l of [...labels].filter((x) => x.kind !== 'road').sort((a, b) => prio(a.kind) - prio(b.kind))) {
     const text = l.text.toUpperCase();
     if (text.length > 18) continue;
@@ -88,7 +90,7 @@ function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number,
     if (boxes.some((b) => b.x0 - GAP < box.x1 && box.x0 < b.x1 + GAP && b.y0 - GAP < box.y1 && box.y0 < b.y1 + GAP)) continue;
     boxes.push(box);
     if (!river) places++;
-    out.push({ key: `${l.kind}:${l.text}`, x, y, text, angle: l.angle, river, edge });
+    out.push({ key: `${l.kind}:${l.text}`, x, y, text, angle: l.angle, river, edge, box });
   }
   return out;
 }
@@ -262,8 +264,10 @@ export function MapCard(p: Props) {
     const own = obstacles.filter((o, k) => !(k < tiles && o.x0 === x - 14 && o.y0 === y - 14)); // its own tile is the anchor
     const at = placeCallout(x, y, width, size.w, size.h, 20, 'left', own);
     obstacles.push(at.box);
-    return { vanId: r.vanId, name, sub, width, lx: at.lx, ty: at.ty, left: at.lx < x };
+    return { vanId: r.vanId, name, sub, width, lx: at.lx, ty: at.ty, left: at.lx < x, box: at.box };
   });
+  // A place name under a reroute-target label gives way to it (the label is live information).
+  const shownLabels = labels.filter((l) => !targetLabels.some((t) => hits(l.box, t.box)));
 
   const filters: [Filter, string, number | undefined][] = [
     ['all', 'All', p.counts?.all], ['moving', 'Moving', p.counts?.moving], ['charging', 'Charging', p.counts?.charging], ['attention', 'Needs attention', p.counts?.attention],
@@ -286,7 +290,10 @@ export function MapCard(p: Props) {
             <g fill="#DDE7D3">{L.parks.map((d, i) => <path key={i} d={d} />)}</g>
             <g fill="#C8DCE5">{L.water.map((d, i) => <path key={i} d={d} />)}</g>
             <g fill="none" stroke="#C8DCE5" strokeWidth="22" strokeLinecap="round" strokeLinejoin="round">{L.river.map((d, i) => <path key={i} d={d} style={NSS} />)}</g>
-            <g fill="none" stroke="#FAF9F6" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">{L.minor.map((d, i) => <path key={i} d={d} style={NSS} />)}</g>
+            <g fill="none" stroke="#FAF9F6" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" data-layer="minor">
+              {L.minor.map((d, i) => <path key={i} d={d} style={NSS} />)}
+              {p.layers?.zoom === 0 && (p.inUse ?? []).map((d, i) => <path key={`u${i}`} d={d} style={NSS} data-in-use="" />)}
+            </g>
             <g fill="none" strokeLinecap="round" strokeLinejoin="round">
               <g stroke="#D9D4C7" strokeWidth="10">{L.major.map((d, i) => <path key={i} d={d} style={NSS} />)}</g>
               <g stroke="#FFFFFF" strokeWidth="7">{L.major.map((d, i) => <path key={i} d={d} style={NSS} />)}</g>
@@ -294,7 +301,7 @@ export function MapCard(p: Props) {
           </g>
         )}
         <g aria-hidden="true" fontFamily="var(--sans)" fontSize="11" fontWeight="600" letterSpacing="2.4" fill="#9AA0A8">
-          {labels.map((l) => (
+          {shownLabels.map((l) => (
             <text key={l.key} x={l.x.toFixed(1)} y={l.y.toFixed(1)} fill={l.river ? '#7FA3B3' : undefined} transform={l.angle ? `rotate(${l.angle} ${l.x.toFixed(1)} ${l.y.toFixed(1)})` : undefined}>{l.text}</text>
           ))}
         </g>

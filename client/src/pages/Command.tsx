@@ -56,6 +56,7 @@ export function Command() {
   const layerCache = useRef(new Map<number, MapLayers>());
   const [layers, setLayers] = useState<MapLayers | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
+  const [inUse, setInUse] = useState<string[]>([]);
   const [chargers, setChargers] = useState<Charger[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [counts, setCounts] = useState<Counts | null>(null);
@@ -77,12 +78,15 @@ export function Command() {
     api<Summary>('/fleet/summary').then((s) => { setSummary(s); setCounts(s.counts); }, () => undefined);
   }, []);
   const loadChargers = useCallback(() => { api<Charger[]>('/chargers').then(setChargers, () => undefined); }, []);
+  // The roads the vans are using, drawn at the default zoom where side streets are left out.
+  const loadInUse = useCallback(() => { api<{ paths: string[] }>('/map/in-use').then((r) => setInUse(r.paths), () => undefined); }, []);
   const loadAll = useCallback(() => {
     api<MapMeta>('/map/meta').then(setMeta, () => undefined);
     loadCards();
     loadSummary();
     loadChargers();
-  }, [loadCards, loadSummary, loadChargers]);
+    loadInUse();
+  }, [loadCards, loadSummary, loadChargers, loadInUse]);
   useEffect(loadAll, [loadAll]);
   useOnReconnect(loadAll);
 
@@ -98,8 +102,9 @@ export function Command() {
     const a = setInterval(loadCards, 15_000); // live temperatures and ages on the cards
     const b = setInterval(loadSummary, 15_000);
     const c = setInterval(loadChargers, 30_000);
-    return () => { clearInterval(a); clearInterval(b); clearInterval(c); };
-  }, [loadCards, loadSummary, loadChargers]);
+    const d = setInterval(loadInUse, 15_000);
+    return () => { clearInterval(a); clearInterval(b); clearInterval(c); clearInterval(d); };
+  }, [loadCards, loadSummary, loadChargers, loadInUse]);
 
   // ---- live events ----
   useSocketEvent<Position[]>('fleet:positions', setPositions);
@@ -194,7 +199,7 @@ export function Command() {
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'stretch' }}>
         <MapCard
-          meta={meta} layers={layers} positions={positions} chargers={chargers} counts={counts}
+          meta={meta} layers={layers} inUse={inUse} positions={positions} chargers={chargers} counts={counts}
           filter={filter} onFilter={setFilter} zoom={zoom} onZoom={setZoom}
           critical={critical} reroutes={reroutes} selected={selected} onSelect={setSelected}
         />

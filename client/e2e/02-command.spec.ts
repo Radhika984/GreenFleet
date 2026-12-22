@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
-import { compareWithDesign, DEMO, HEIGHT, injectDriving, layoutChecks, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
+import { compareWithDesign, DEMO, HEIGHT, injectDriving, layoutChecks, mapTone, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
  * Screen group 2: Command (02–05; design-lock §3.2, §5.2–5.4, §7, §8) on the real stack: the live
@@ -60,6 +60,8 @@ async function calloutsInsideMap(page: Page): Promise<number> {
     const labels = [...document.querySelectorAll('[data-target-label]')].map((el) => ({ what: el.textContent ?? '', box: r(el) }));
     const others = [
       ...[...document.querySelectorAll('[data-charger] rect, [data-depot]')].map((el) => ({ what: el.closest('[data-charger]')?.querySelector('title')?.textContent ?? 'Depot', box: r(el) })),
+      // nor over a place name ("VASUNDHARA" under a target label)
+      ...[...document.querySelectorAll('section[aria-label="Live map"] g[letter-spacing] text')].map((el) => ({ what: `the place "${el.textContent ?? ''}"`, box: r(el) })),
       // nor under the map's own overlays: filters, zoom, legend, attribution
       ...[...document.querySelectorAll('[data-map-overlay]')].map((el) => ({ what: `the overlay "${(el as HTMLElement).innerText.slice(0, 20) || (el.querySelector('[aria-label]')?.getAttribute('aria-label') ?? '')}"`, box: r(el) })),
     ];
@@ -73,6 +75,12 @@ async function calloutsInsideMap(page: Page): Promise<number> {
   expect(clashes, 'map callouts covering other markers').toEqual([]);
   return boxes.length;
 }
+
+/**
+ * How far (percentage points) the map's tone may be from design 02 (measured on
+ * Chromium: streets 9.7 / 8.0, blocks 6.0 / 6.4, land and blocks 79.0 / 81.7).
+ */
+const TONE = { streets: 4, blocks: 4, ground: 6 };
 
 const mapLimit = (browser: string) => (browser === 'chromium' ? 0.01 : 0.015);
 
@@ -193,6 +201,27 @@ test.describe('Command (02–05)', () => {
     const labels = await page.locator('section[aria-label="Live map"] text[letter-spacing], section[aria-label="Live map"] g[letter-spacing] text').allTextContents();
     expect(labels.length).toBeGreaterThan(0);
     for (const t of labels) { expect(t).toBe(t.toUpperCase()); expect(t.length).toBeLessThanOrEqual(18); }
+
+    // Generalisation by zoom: at ×1 the major and secondary roads, the tertiary
+    // streets and the roads the vans are using; side streets and buildings from ×1.5 up.
+    const minor = 'section[aria-label="Live map"] g[data-layer="minor"]';
+    await expect(page.locator(`${minor} [data-in-use]`).first()).toBeAttached({ timeout: 20_000 });
+    const inUse = await (await page.request.get('/api/map/in-use')).json() as { paths: string[] };
+    expect(inUse.paths.length, 'active routes').toBeGreaterThan(0);
+    const ink = (sel: string) => page.locator(sel).evaluateAll((els) => els.reduce((n, e) => n + (e.getAttribute('d') ?? '').length, 0));
+    const z0 = await ink(`${minor} path:not([data-in-use])`);
+    const b0 = await ink('section[aria-label="Live map"] g[fill="#E6E3DA"] path');
+    // The map's tone at ×1 matches design 02 (the map compared by style, CLAUDE.md §10 Phase 11): the
+    // map body between the filter bar and the legend, at the same place in both images.
+    const tone = await mapTone(page, { x: 262, y: 144, width: 792, height: 450 }, '02-command.png', { x: 262, y: 144, width: 792, height: 450 });
+    console.info(`[02] map tone built ${JSON.stringify(tone.built)} design ${JSON.stringify(tone.design)}`);
+    expect(Math.abs(tone.built.streets - tone.design.streets), 'street share vs design 02').toBeLessThanOrEqual(TONE.streets);
+    expect(Math.abs(tone.built.blocks - tone.design.blocks), 'block share vs design 02').toBeLessThanOrEqual(TONE.blocks);
+    expect(Math.abs(tone.built.land + tone.built.blocks - tone.design.land - tone.design.blocks), 'land and block share vs design 02').toBeLessThanOrEqual(TONE.ground);
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(page.locator(`${minor} [data-in-use]`)).toHaveCount(0);
+    await expect.poll(() => ink(`${minor} path`), { timeout: 15_000 }).toBeGreaterThan(z0 * 3);
+    expect(await ink('section[aria-label="Live map"] g[fill="#E6E3DA"] path')).toBeGreaterThan(b0 * 2);
   });
 
   test('zoom + / − step ×1 → ×3.4 and disable at the ends; dragging pans', async ({ page }) => {

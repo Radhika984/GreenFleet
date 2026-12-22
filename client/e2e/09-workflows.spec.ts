@@ -118,7 +118,8 @@ test('a driver reports a problem; the dispatcher turns it into a work order, whi
     return code;
   }).not.toBe('');
   await page.goto(`/incidents/${code}`);
-  await expect(page.getByText(note)).toBeVisible();
+  // The note in the detail (the list item's line also quotes it, as "Driver: …").
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Create work order' }).click();
   await expect(page.getByRole('region', { name: 'New work order' }).getByLabel('Task')).toHaveValue('Tyre and brake check');
   const wo = await createWorkOrder(page);

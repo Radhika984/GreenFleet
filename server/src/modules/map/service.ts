@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { AREA, AREA_SIZE_M, LAT0, M_PER_DEG } from '@greenfleet/shared';
 import { Org } from '../../models/org.js';
 import type { RoadGraph } from '../routing/graph.js';
-import { ZOOM_FACTORS } from '../../seed/layers.js';
+import { tolerance, ZOOM_FACTORS } from '../../seed/layers.js';
+import { pathData, simplifyLine, type Pt } from '../../seed/geometry.js';
+import { Route } from '../ops/model.js';
 import { MAP_LAYERS, MapLayer } from './model.js';
 
 /**
@@ -16,7 +18,7 @@ type Layers = Record<(typeof MAP_LAYERS)[number], string[]> & { labels: unknown[
 export class MapService {
   private readonly cache = new Map<number, { body: { zoom: number; layers: Layers }; etag: string }>();
 
-  constructor(private readonly d: { graph: RoadGraph }) {}
+  constructor(private readonly d: { graph: RoadGraph; positions?: () => { x: number; y: number }[] }) {}
 
   async meta() {
     const org = await Org.findOne({}, { 'depot.nodeId': 1 }).lean();
@@ -31,6 +33,36 @@ export class MapService {
       zooms: zooms.sort((a, b) => a - b).map((z) => ({ level: z, factor: ZOOM_FACTORS[z] ?? null })),
       attribution: '© OpenStreetMap contributors',
     };
+  }
+
+  /**
+   * The roads the vans are using now, for the default zoom, where the side
+   * streets are not drawn (seed/layers.ts LOCAL_FROM_ZOOM): the active routes' geometry, and the
+   * streets meeting at the road node nearest each reporting van (a van parked at a drop has no
+   * route). Simplified at one screen pixel of zoom 0. Command draws them as minor streets, so no
+   * van sits off a road.
+   */
+  async inUse(): Promise<{ paths: string[] }> {
+    const routes = await Route.find({ active: true, geom: { $exists: true } }, { geom: 1 }).lean();
+    const lines: Pt[][] = routes.map((r) => (r.geom ?? []) as Pt[]);
+    const g = this.d.graph;
+    const seen = new Set<number>();
+    for (const p of this.d.positions?.() ?? []) {
+      const near = g.nearest(p.x, p.y, 200);
+      if (!near) continue;
+      for (const arc of g.adj[g.idx(near.osmId)] ?? []) {
+        if (seen.has(arc.edge)) continue;
+        seen.add(arc.edge);
+        lines.push(g.edges[arc.edge]!.geom as Pt[]);
+      }
+    }
+    const tol = tolerance(0);
+    const paths = lines
+      .map((l) => simplifyLine(l, tol))
+      .filter((l) => l.length >= 2)
+      .map((l) => pathData([l], false))
+      .filter((d) => d.length > 0);
+    return { paths };
   }
 
   async layers(zoom: number): Promise<{ body: { zoom: number; layers: Layers }; etag: string }> {

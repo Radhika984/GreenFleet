@@ -30,6 +30,18 @@ const MARGIN = 300;
 const BOX: Box = { x0: -MARGIN, y0: -MARGIN, x1: AREA_SIZE_M.w + MARGIN, y1: AREA_SIZE_M.h + MARGIN };
 
 const MINOR = new Set(['tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street']);
+/**
+ * Generalisation by zoom, as real maps do, so the default zoom looks like design 02:
+ * - at ×1 only the major and secondary roads (MAJOR: motorway … secondary) and the roads the vans are
+ *   using (GET /map/in-use, drawn as minor streets, so no van sits off a road);
+ * - tertiary, residential, unclassified, living and named service streets from the next level (×1.5) up;
+ * - blocks at ×1: commercial and retail land and buildings of at least 1,000 m² (about 6 % of the area,
+ *   as the design's scattered blocks); residential and industrial land (58 % of the area) and every
+ *   building from ×1.5 up.
+ */
+export const LOCAL_FROM_ZOOM = 1;
+const BIG_BUILDING_M2 = 1000;
+const DEFAULT_BLOCK_LANDUSE = new Set(['commercial', 'retail']);
 const BLOCK_LANDUSE = new Set(['residential', 'commercial', 'industrial', 'retail']);
 const PARK_LANDUSE = new Set(['grass', 'recreation_ground']);
 
@@ -173,10 +185,8 @@ export function buildLayers(input: LayerInput): LayerDoc[] {
     const h = w.tags?.highway ?? '';
     return MINOR.has(h) || (h === 'service' && !!w.tags?.name);
   });
-  const blocks = [
-    ...input.landuse.filter((e) => BLOCK_LANDUSE.has(e.tags?.landuse ?? '')),
-    ...input.buildings,
-  ];
+  const blocks = [...input.landuse.filter((e) => BLOCK_LANDUSE.has(e.tags?.landuse ?? '')), ...input.buildings];
+  const defaultBlocks = input.landuse.filter((e) => DEFAULT_BLOCK_LANDUSE.has(e.tags?.landuse ?? ''));
   const parks = [...input.parks, ...input.landuse.filter((e) => PARK_LANDUSE.has(e.tags?.landuse ?? ''))];
   const waterPolys = input.water.filter((e) => e.tags?.natural === 'water' || e.tags?.waterway === 'riverbank');
   const rivers = input.water.filter(isWay).filter((w) => w.tags?.waterway === 'river');
@@ -193,12 +203,14 @@ export function buildLayers(input: LayerInput): LayerDoc[] {
     // Drop features smaller than about one screen pixel squared at this zoom.
     const minArea = tol * tol;
     const layers: [LayerDoc['layer'], string[]][] = [
-      ['blocks', polygonsPath(blocks, zoom, minArea)],
+      ['blocks', zoom >= LOCAL_FROM_ZOOM
+        ? polygonsPath(blocks, zoom, minArea)
+        : [...polygonsPath(defaultBlocks, zoom, minArea), ...polygonsPath(input.buildings, zoom, BIG_BUILDING_M2)]],
       ['parks', polygonsPath(parks, zoom, minArea)],
       ['water', polygonsPath(waterPolys, zoom, minArea)],
       ['river', linesPath(rivers, zoom)],
       ['major', linesPath(major, zoom)],
-      ['minor', linesPath(minor, zoom)],
+      ['minor', zoom >= LOCAL_FROM_ZOOM ? linesPath(minor, zoom) : []],
     ];
     for (const [layer, paths] of layers) {
       // Up to 3 strings (≈ 600 KB) per document, under MongoDB's 16 MB and our 1 MB target.

@@ -16,6 +16,9 @@ import { Charger } from '../src/modules/chargers/model.js';
 import { dueLabel, isTimeZone, median } from '../src/modules/fleet/service.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
 import { MapLayer } from '../src/modules/map/model.js';
+import { MapService } from '../src/modules/map/service.js';
+import { pathData, simplifyLine, type Pt } from '../src/seed/geometry.js';
+import { tolerance } from '../src/seed/layers.js';
 import { DayPlan, Route } from '../src/modules/ops/model.js';
 import { AlertRule, DEFAULT_RULES } from '../src/modules/rules/model.js';
 import { HealthMonthly, TelemetryMin, VanEvent } from '../src/modules/telemetry/model.js';
@@ -472,6 +475,30 @@ describe('map and chargers (EXT-MAP-01…04, EXT-OCM-02)', () => {
     expect(z1.headers.etag).not.toBe(etag);
     const z3 = await request(app).get('/api/map/layers?zoom=3').set('Cookie', D()).expect(200);
     expect(z3.body.layers.major).toEqual([]);
+  });
+
+  it('in-use: the active routes as zoom-0 paths, for dispatchers only', async () => {
+    const t = new Date();
+    const base = { v: 'EV-98', createdBy: 'operations', purpose: 'drops' as const, from: 'Depot', to: 'Test Nagar', lengthM: 500, startedAt: t, etaAt: t };
+    await Route.create({ ...base, routeId: 'R-USE-1', active: true, geom: [[100, 100], [100.2, 150], [100, 200], [400, 200]] });
+    await Route.create({ ...base, routeId: 'R-USE-2', active: false, endedAt: t });
+    const r = await request(app).get('/api/map/in-use').set('Cookie', D()).expect(200);
+    // Simplified at one screen pixel of zoom 0 (about 14 m): the 0.2 m bend goes, the corner stays.
+    expect(r.body.paths).toContain('M100 100l0 100 300 0');
+    expect(r.body.paths.every((d: string) => d.startsWith('M'))).toBe(true);
+    await request(app).get('/api/map/in-use').set('Cookie', DR()).expect(403);
+    // A van parked with no route: the streets meeting at the road node nearest to it.
+    await Route.deleteMany({ routeId: /^R-USE-/ });
+    const at = rt.graph.xyOf(world.depotNodeId);
+    const parked = await new MapService({ graph: rt.graph, positions: () => [{ x: at.x + 3, y: at.y - 2 }] }).inUse();
+    const arcs = rt.graph.adj[rt.graph.idx(world.depotNodeId)]!;
+    expect(arcs.length).toBeGreaterThan(0);
+    for (const a of arcs) {
+      const d = pathData([simplifyLine(rt.graph.edges[a.edge]!.geom as Pt[], tolerance(0))], false);
+      expect(d).not.toBe('');
+      expect(parked.paths).toContain(d);
+    }
+    expect(parked.paths.length).toBeGreaterThan(0);
   });
 
   it('chargers: the real hub, its estimated live state and position', async () => {

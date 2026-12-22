@@ -46,8 +46,26 @@ async function expectHero(page: Page, w: number) {
   const keepOff = [await box(page.locator('.gf-hero h1')), await box(page.locator('.gf-hero > div').last())];
   const marks = page.locator('.gf-hero [data-hero-marker], .gf-hero [data-hero-route]');
   expect(await marks.count()).toBe(4);
-  // A phone-width hero hides the coloured markers: no room beside the text (visual review, 22 Dec 2026).
+  // A phone-width hero draws the map in its own band between the logo and the headline, with the
+  // route, the charger and the van marker, and no map behind the text.
+  const band = page.locator('.gf-hero-band');
+  const bandMarks = band.locator('[data-band-marker]');
+  expect(await bandMarks.count()).toBe(4);
+  await (w < 600 ? expect(band).toBeVisible() : expect(band).toBeHidden());
+  await (w < 600 ? expect(page.locator('.gf-hero-map')).toBeHidden() : expect(page.locator('.gf-hero-map')).toBeVisible());
   for (const m of await marks.all()) await (w < 600 ? expect(m).toBeHidden() : expect(m).toBeVisible());
+  const logo = await box(page.locator('.gf-hero > div').first());
+  const text = await box(page.locator('.gf-hero > div').nth(1));
+  for (const m of w < 600 ? await bandMarks.all() : []) {
+    const b = await box(m);
+    const bb = await box(band);
+    expect(b.x >= hero.x && b.r <= hero.r && b.y >= bb.y && b.b <= bb.b, `band marker ${JSON.stringify(b)} inside the band ${JSON.stringify(bb)}`).toBe(true);
+  }
+  for (const k of w < 600 ? [logo, text, keepOff[1]!] : []) {
+    const bb = await box(band);
+    expect(bb.b <= k.y || k.b <= bb.y, `band ${JSON.stringify(bb)} clear of the text ${JSON.stringify(k)}`).toBe(true);
+  }
+  if (w < 600) expect((await box(band)).b - (await box(band)).y).toBeCloseTo(160, 0);
   for (const m of w < 600 ? [] : await marks.all()) {
     const b = await box(m);
     expect(b.x >= hero.x && b.r <= hero.r && b.y >= hero.y && b.b <= hero.b, 'marker inside the hero').toBe(true);
@@ -62,6 +80,7 @@ async function expectHero(page: Page, w: number) {
     const p = await box(page.locator('.gf-hero p'));
     expect(c.x >= p.r + 4 || c.y >= p.b + 4, `charger ${JSON.stringify(c)} clear of the paragraph ${JSON.stringify(p)}`).toBe(true);
   }
+  if (w < 600) return; // no map behind the text on a phone
   const map = await box(page.locator('.gf-hero-map'));
   const u = (map.r - map.x) / 700; // the drawing spans viewBox x −20…720, y −20…920
   expect(map.x - 20 * u <= hero.x && map.x + 720 * u >= hero.r && map.y - 20 * u <= hero.y && map.y + 920 * u >= hero.b, `map ${JSON.stringify(map)} covers the hero ${JSON.stringify(hero)}`).toBe(true);

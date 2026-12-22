@@ -125,6 +125,7 @@ export function fleetRouter(deps: { auth: AuthOptions; services: () => FleetServ
 
   // ---- Map (EXT-MAP-01…04) and chargers (EXT-OCM-02) ----
   r.get('/map/meta', any, validate({ query: noQuery }), wrap(async () => svc().map.meta()));
+  r.get('/map/in-use', D, validate({ query: noQuery }), wrap(async () => svc().map.inUse()));
   r.get(
     '/map/layers',
     any,

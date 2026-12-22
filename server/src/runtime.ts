@@ -216,7 +216,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
       return moved;
     },
   });
-  const map = new MapService({ graph });
+  const map = new MapService({ graph, positions: () => ingest.positions() });
   const driver = new DriverService({
     clock: o.clock, ingest, graph, messages, hubStatus: (id) => chargerStatus.hub(id), freeBays: () => chargerStatus.depot().freeBays,
     nextService: (code) => fleet.nextServiceFor(code),

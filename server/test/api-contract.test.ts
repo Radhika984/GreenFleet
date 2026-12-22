@@ -75,6 +75,7 @@ const EPS: Ep[] = [
   { m: 'get', p: '/api/drivers', who: 'D', svc: true },
   { m: 'get', p: '/api/map/meta', who: 'any', svc: true },
   { m: 'get', p: '/api/map/layers', who: 'any', svc: true },
+  { m: 'get', p: '/api/map/in-use', who: 'D', svc: true },
   { m: 'get', p: '/api/chargers', who: 'D', svc: true },
   { m: 'get', p: '/api/incidents', who: 'D', svc: true },
   { m: 'get', p: '/api/incidents/attention', who: 'D', svc: true },
@@ -120,9 +121,9 @@ function expectError(res: request.Response, status: number, code: string) {
 }
 
 describe('the endpoint list', () => {
-  it('covers the 56 endpoints checked here (+ the 2 OAuth redirects, logout and /health: app and auth tests) = 60', () => {
+  it('covers the 57 endpoints checked here (+ the 2 OAuth redirects, logout and /health: app and auth tests) = 61', () => {
     expect(new Set(EPS.map((e) => `${e.m} ${e.p}`)).size).toBe(EPS.length);
-    expect(EPS.length).toBe(56);
+    expect(EPS.length).toBe(57);
   });
 });
 

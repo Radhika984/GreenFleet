@@ -249,6 +249,39 @@ export async function compareWithDesign(
   return res;
 }
 
+/** Map palette (design-lock §7.4) for the map-tone comparison: each pixel goes to the nearest colour within 6. */
+export const MAP_PALETTE = { land: '#EEECE5', blocks: '#E6E3DA', parks: '#DDE7D3', water: '#C8DCE5', streets: '#FCFBF9', casing: '#D9D4C7' } as const;
+export type Tone = Record<keyof typeof MAP_PALETTE | 'other', number>;
+
+/**
+ * The map's tone (CLAUDE.md §10 Phase 11 "compare the map area by style"): the share
+ * of each map colour inside a box of the page and of a design screenshot, in percent. Real roads differ
+ * from the design's, so the map is compared by how much land, block, park, water and street it shows.
+ */
+export async function mapTone(page: Page, box: Region, design: string, designBox: Region): Promise<{ built: Tone; design: Tone }> {
+  const built = (await page.screenshot()).toString('base64');
+  const expected = readFileSync(join(DESIGN, design)).toString('base64');
+  return page.evaluate(async ({ a, e, box, designBox, palette }) => {
+    const load = (src: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = `data:image/png;base64,${src}`; });
+    const rgb = Object.entries(palette).map(([k, h]) => [k, [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))] as const);
+    const tone = (img: HTMLImageElement, b: { x: number; y: number; width: number; height: number }) => {
+      const c = document.createElement('canvas'); c.width = b.width; c.height = b.height;
+      const x = c.getContext('2d')!; x.drawImage(img, -b.x, -b.y);
+      const d = x.getImageData(0, 0, b.width, b.height).data;
+      const n: Record<string, number> = Object.fromEntries([...rgb.map(([k]) => [k, 0]), ['other', 0]]);
+      for (let i = 0; i < d.length; i += 4) {
+        let best = 'other', bd = 7;
+        for (const [k, v] of rgb) { const dd = Math.max(Math.abs(d[i]! - v[0]!), Math.abs(d[i + 1]! - v[1]!), Math.abs(d[i + 2]! - v[2]!)); if (dd < bd) { bd = dd; best = k; } }
+        n[best]!++;
+      }
+      const total = b.width * b.height;
+      return Object.fromEntries(Object.entries(n).map(([k, v]) => [k, Math.round((1000 * v) / total) / 10]));
+    };
+    const [ia, ie] = await Promise.all([load(a), load(e)]);
+    return { built: tone(ia, box), design: tone(ie, designBox) } as never;
+  }, { a: built, e: expected, box: { ...box, x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }, designBox, palette: MAP_PALETTE });
+}
+
 /** The e2e server runs on its own clock (2030); the browser is set to it so ages and the live clock agree. */
 export async function useServerClock(page: Page): Promise<void> {
   const { clockOffsetMs } = JSON.parse(readFileSync(join(tmpdir(), 'greenfleet-e2e-state.json'), 'utf8')) as { clockOffsetMs?: number };

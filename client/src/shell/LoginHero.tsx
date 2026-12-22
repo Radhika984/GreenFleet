@@ -15,6 +15,7 @@ export function LoginHero({ children }: { children: ReactNode }) {
         <Logo size={32} />
         <span style={{ fontWeight: 600, fontSize: 17 }}>GreenFleet</span>
       </div>
+      <HeroBand />
       <div style={{ maxWidth: 460 }}>
         <h1 style={{ margin: 0, fontSize: 40, lineHeight: 1.1, fontWeight: 600, letterSpacing: -0.8, maxWidth: 424 }}>Catch the problem before the driver does.</h1>
         <div className="gf-hero-anchor" style={{ paddingTop: 16 }}>
@@ -34,6 +35,26 @@ export function LoginHero({ children }: { children: ReactNode }) {
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 16, maxWidth: 560 }}>{children}</div>
     </section>
+  );
+}
+
+/**
+ * Phones (< 600 px; ): the hero map in its own band between the logo and the headline,
+ * where no text sits, so the text stays on the plain dark background. The same elements as the hero
+ * map at the same sizes and colours (grid, river, roads, the green trip, the dashed reroute, the
+ * charger tile, the red van and its halo), arranged for a 160 px strip. Hidden from 600 px (base.css).
+ */
+function HeroBand() {
+  return (
+    <svg className="gf-hero-band" viewBox="0 0 390 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <g fill="none" stroke="#2A2D33" strokeWidth="2"><path d="M-20 82H410M60 -20V180M330 -20V180" /></g>
+      <path d="M246 -20C236 30 258 70 248 110S238 160 244 180" stroke="#1E2A33" strokeWidth="22" fill="none" />
+      <g fill="none" stroke="#3A3E46" strokeWidth="5" strokeLinecap="round"><polyline points="-20,150 140,132 260,112 410,92" /><polyline points="-20,46 120,45 260,40 410,34" /><polyline points="136,-20 140,60 144,180" /></g>
+      <polyline points="184,127 260,112 350,100" fill="none" stroke="#7BE3A6" strokeWidth="3" strokeLinecap="round" strokeOpacity="0.9" />
+      <polyline points="141,104 140,72 146,50 180,44 284,40" fill="none" stroke="#7E95FF" strokeWidth="3" strokeDasharray="7 6" strokeLinecap="round" data-band-marker="" />
+      <circle cx="350" cy="100" r="6" fill="#7BE3A6" data-band-marker="" /><circle cx="141" cy="112" r="7" fill="#FF7A5C" /><circle cx="141" cy="112" r="18" fill="none" stroke="#FF7A5C" strokeOpacity="0.5" strokeWidth="2" data-band-marker="" />
+      <rect x="284" y="26" width="28" height="28" rx="8" fill="#FFFFFF" data-band-marker="" /><path d="M300 32l-7 9h5l-1 7 7-10h-5z" fill="#0B7C8C" />
+    </svg>
   );
 }
 
