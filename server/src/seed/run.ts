@@ -77,6 +77,38 @@ async function osmLayer(layer: OverpassLayer, opts: SeedOptions): Promise<Overpa
   return fetchOverpass(layer, { url: opts.overpassUrl, dataDir: opts.dataDir, refresh: opts.refresh, log: opts.log });
 }
 
+/** The OSM downloads the map layers are built from. */
+export const MAP_SOURCES = ['roads', 'landuse', 'parks', 'water', 'places', 'buildings'] as const;
+
+/**
+ * npm run seed:map: rebuilds only the map layers from the local OSM cache, in one
+ * transaction (the old layers stay if anything fails). Reads nothing from the network and writes only
+ * the mapLayers collection: users, incidents, history, settings and the road graph are not touched.
+ */
+export async function rebuildMapLayers(opts: { log: Logger; dataDir: string }): Promise<{ docs: number; byZoomKb: number[] }> {
+  const osm = {} as Record<(typeof MAP_SOURCES)[number], OverpassResponse>;
+  for (const name of MAP_SOURCES) {
+    osm[name] = await fetchOverpass(name, { url: 'cache-only', dataDir: opts.dataDir, refresh: false, log: opts.log, cacheOnly: true });
+  }
+  const layers = buildLayers({
+    roads: osm.roads.elements, landuse: osm.landuse.elements, parks: osm.parks.elements,
+    water: osm.water.elements, places: osm.places.elements, buildings: osm.buildings.elements,
+    extraPlaces: WIKIDATA_PLACES,
+  });
+  const session = await MapLayer.startSession();
+  try {
+    await session.withTransaction(async () => {
+      await MapLayer.deleteMany({}, { session });
+      for (let i = 0; i < layers.length; i += 20) await MapLayer.insertMany(layers.slice(i, i + 20), { session, ordered: true, lean: true });
+    });
+  } finally {
+    await session.endSession();
+  }
+  const byZoomKb = [0, 1, 2, 3].map((z) =>
+    Math.round(layers.filter((l) => l.zoom === z).reduce((sum, l) => sum + l.paths.reduce((a, p) => a + p.length, 0), 0) / 1024));
+  return { docs: layers.length, byZoomKb };
+}
+
 export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   const { log } = opts;
 

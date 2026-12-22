@@ -75,6 +75,8 @@ export interface FetchOptions {
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   maxAttempts?: number;
+  /** Read the cached download only; never call Overpass (npm run seed:map). */
+  cacheOnly?: boolean;
 }
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -83,14 +85,19 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * Returns the layer's Overpass response, from server/data/osm/<layer>.json when cached
  * (downloaded once), otherwise from the network with exponential backoff on 429/5xx/timeouts.
  */
+/** The cache file of a download; its name carries a hash of the query, so a changed query downloads again. */
+export function osmCacheFile(dataDir: string, layer: OverpassLayer): string {
+  const hash = createHash('sha256').update(OVERPASS_QUERIES[layer]).digest('hex').slice(0, 8);
+  return join(dataDir, 'osm', `${layer}-${hash}.json`);
+}
+
 export async function fetchOverpass(layer: OverpassLayer, opts: FetchOptions): Promise<OverpassResponse> {
   const dir = join(opts.dataDir, 'osm');
-  // The cache name carries a hash of the query, so a changed query downloads again.
-  const hash = createHash('sha256').update(OVERPASS_QUERIES[layer]).digest('hex').slice(0, 8);
-  const file = join(dir, `${layer}-${hash}.json`);
+  const file = osmCacheFile(opts.dataDir, layer);
   if (!opts.refresh && existsSync(file)) {
     return JSON.parse(await readFile(file, 'utf8')) as OverpassResponse;
   }
+  if (opts.cacheOnly) throw new Error(`no cached OSM download for "${layer}" (${file}): run the full seed once to download it`);
   await mkdir(dir, { recursive: true });
   const query = `[out:json][timeout:170];${OVERPASS_QUERIES[layer]}`;
   const doFetch = opts.fetchImpl ?? fetch;

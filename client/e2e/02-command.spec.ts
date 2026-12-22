@@ -73,6 +73,22 @@ async function calloutsInsideMap(page: Page): Promise<number> {
     return out;
   });
   expect(clashes, 'map callouts covering other markers').toEqual([]);
+  // No charger or depot tile, and no place name, under the filter bar or another overlay, or cut by
+  // the map's edge, on the default view.
+  const hidden = await page.evaluate(() => {
+    const r = (el: Element) => el.getBoundingClientRect();
+    const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    const map = r(document.querySelector('section[aria-label="Live map"]')!);
+    const overlays = [...document.querySelectorAll('[data-map-overlay]')].map(r);
+    const tiles = [
+      ...[...document.querySelectorAll('[data-charger]')].map((c) => ({ what: c.querySelector('title')?.textContent ?? '', box: r(c.querySelector('rect')!) })),
+      ...[...document.querySelectorAll('[data-depot] rect')].map((el) => ({ what: 'Depot', box: r(el) })),
+    ];
+    const cut = (b: DOMRect) => hit(b, map) && (b.left < map.left - 1 || b.top < map.top - 1 || b.right > map.right + 1 || b.bottom > map.bottom + 1);
+    const places = [...document.querySelectorAll('section[aria-label="Live map"] g[letter-spacing] text')].map((el) => ({ what: `the place "${el.textContent ?? ''}"`, box: r(el) }));
+    return [...tiles, ...places].filter((t) => cut(t.box) || overlays.some((o) => hit(t.box, o))).map((t) => t.what);
+  });
+  expect(hidden, 'chargers, the depot or place names under the map overlays or cut by its edge').toEqual([]);
   return boxes.length;
 }
 

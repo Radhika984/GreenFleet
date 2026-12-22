@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Charger, Counts, MapLabel, MapLayers, MapMeta, Position, VanStatus } from './types';
-import { besideX, EDGE, hits, placeCallout, textWidth, type Box } from './place';
+import { besideX, clearShift, EDGE, hits, placeCallout, textWidth, type Box } from './place';
 import { EvDefs } from '../shell/VanTop';
 
 const SANS = "'IBM Plex Sans', system-ui, sans-serif";
@@ -66,7 +66,7 @@ const NSS = { vectorEffect: 'non-scaling-stroke' } as const;
  * the Driver map's), ≤ 18 characters, overlaps dropped by priority with a gap that keeps the
  * design's sparse density (design-lock §6; the set shown is decided in Phase 8).
  */
-function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number, number], cw: number, ch: number) {
+function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number, number], cw: number, ch: number, overlays: Box[] = []) {
   // Design density (Main.dc.html: 4 places and the river on the map): wide gaps, at most 6 places,
   // and nothing under the overlays (filters on top, legend and attribution at the bottom).
   const GAP = 56;
@@ -87,6 +87,8 @@ function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number,
     const box = river ? { x0: x - 8, y0: y - w, x1: x + 8, y1: y } : { x0: x - 4, y0: y - 13, x1: x + w + 4, y1: y + 4 };
     if (box.x0 < 8 || box.x1 > cw - 8 || box.y0 < 70 || box.y1 > ch - 60) continue;
     if (!river && places >= MAX_PLACES) continue;
+    if (overlays.some((o) => hits(box, o))) continue; // not under the zoom buttons on a phone
+
     if (boxes.some((b) => b.x0 - GAP < box.x1 && box.x0 < b.x1 + GAP && b.y0 - GAP < box.y1 && box.y0 < b.y1 + GAP)) continue;
     boxes.push(box);
     if (!river) places++;
@@ -163,13 +165,34 @@ export function MapCard(p: Props) {
   const factor = factors[p.zoom] ?? 1;
   const s = Math.max(size.w / W, size.h / H) * factor; // "cover" at ×1 (design-lock §7.2)
 
+  // The area's top edge may come down as far as the filter bar's bottom, so a
+  // charger at the top of the area can sit below the bar (on a phone "cover" leaves no other room).
+  const topInset = Math.max(0, ...overlays.filter((o) => o.y0 < 30).map((o) => o.y1));
   const clamp = useCallback((x: number, y: number) => {
     const hx = size.w / (2 * s);
     const hy = size.h / (2 * s);
-    return { x: Math.min(Math.max(x, hx), Math.max(hx, W - hx)), y: Math.min(Math.max(y, hy), Math.max(hy, H - hy)) };
-  }, [size, s, W, H]);
+    return { x: Math.min(Math.max(x, hx), Math.max(hx, W - hx)), y: Math.min(Math.max(y, hy - topInset / s), Math.max(hy, H - hy)) };
+  }, [size, s, W, H, topInset]);
 
-  const c = clamp(center?.x ?? W / 2, center?.y ?? H / 2);
+  // Until the dispatcher pans, the view is moved as little as needed for no charger or the depot to sit
+  // under the map's overlays (filters, zoom, legend, attribution) or be cut by its edge: place.ts clearShift.
+  const home = clamp(W / 2, H / 2);
+  const auto = useMemo(() => {
+    if (center || !p.chargers.length || !overlays.length) return home;
+    const hx = size.w / (2 * s);
+    const hy = size.h / (2 * s);
+    const at = (x: number, y: number): [number, number] => [(x - home.x) * s + size.w / 2, (y - home.y) * s + size.h / 2];
+    const pts = [...p.chargers.map((ch) => at(ch.x, ch.y)), ...(p.meta?.depot ? [at(p.meta.depot.x, p.meta.depot.y)] : [])];
+    // Content moves by (dx, dy) when the centre moves by (−dx/s, −dy/s), within the clamp.
+    const lim = {
+      dx0: (home.x - Math.max(hx, W - hx)) * s, dx1: (home.x - hx) * s,
+      dy0: (home.y - Math.max(hy, H - hy)) * s, dy1: (home.y - (hy - topInset / s)) * s,
+    };
+    const d = clearShift(pts, 17, overlays, lim, 4, { w: size.w, h: size.h }); // the depot tile is 34 px
+    return clamp(home.x - d.dx / s, home.y - d.dy / s);
+  }, [center, p.chargers, p.meta, overlays, size, s, W, H, topInset, home.x, home.y, clamp]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const c = center ? clamp(center.x, center.y) : auto;
   const w2s = (x: number, y: number): [number, number] => [(x - c.x) * s + size.w / 2, (y - c.y) * s + size.h / 2];
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -196,7 +219,7 @@ export function MapCard(p: Props) {
   const op = groupOpacity(p.filter);
   const now = performance.now();
   const L = p.layers?.layers;
-  const labels = useMemo(() => (L ? placeLabels(L.labels, w2s, size.w, size.h) : []), [L, c.x, c.y, s, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  const labels = useMemo(() => (L ? placeLabels(L.labels, w2s, size.w, size.h, overlays) : []), [L, c.x, c.y, s, size.w, size.h, overlays]); // eslint-disable-line react-hooks/exhaustive-deps
   const criticalOf = new Map(p.critical.map((k) => [k.vanId, k.tag]));
   // The reroute target is the charger of that name (the route itself ends at the nearest road node).
   const targetNames = new Set(p.reroutes.map((r) => r.target.name));

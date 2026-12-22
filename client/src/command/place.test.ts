@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { besideX, EDGE, overlaps, placeCallout, textWidth, type Box } from './place';
+import { besideX, clearShift, EDGE, overlaps, placeCallout, textWidth, type Box } from './place';
 
 // A 600 px map; boxes 150 px wide; 20 px gap (the reroute-target label) or 14 px (the critical tag).
 describe('besideX: map callouts are never cut off by the map edge', () => {
@@ -108,5 +108,43 @@ describe('placeCallout: reroute-target labels never cover other markers or each 
       expect(at.box.y0).toBeGreaterThanOrEqual(EDGE - 2);
       expect(at.box.y1).toBeLessThanOrEqual(400 - EDGE + 2);
     }
+  });
+});
+
+describe('clearShift: no charger under the map overlays', () => {
+  // A 356 px phone map: the two-row filter bar on top, the zoom buttons below it on the left.
+  const filters: Box = { x0: 12, y0: 12, x1: 344, y1: 116 };
+  const zoom: Box = { x0: 12, y0: 120, x1: 112, y1: 172 };
+  const lim = { dx0: -200, dx1: 200, dy0: 0, dy1: 120 };
+
+  it('leaves the view alone when every charger is clear', () => {
+    expect(clearShift([[200, 300], [300, 400]], 14, [filters, zoom], lim)).toEqual({ dx: 0, dy: 0 });
+  });
+
+  it('moves the content down just below the filter bar for a charger under it', () => {
+    const d = clearShift([[250, 100]], 14, [filters, zoom], lim);
+    expect(d.dx).toBe(0);
+    expect(100 + d.dy - 14).toBeGreaterThanOrEqual(116);
+    expect(d.dy).toBeLessThanOrEqual(36); // the smallest such move (steps of 4)
+  });
+
+  it('moves sideways when moving down would put it under the zoom buttons', () => {
+    const d = clearShift([[60, 100]], 14, [filters, zoom], lim);
+    const b = { x0: 60 + d.dx - 14, y0: 100 + d.dy - 14, x1: 60 + d.dx + 14, y1: 100 + d.dy + 14 };
+    for (const o of [filters, zoom]) expect(b.x0 < o.x1 && o.x0 < b.x1 && b.y0 < o.y1 && o.y0 < b.y1).toBe(false);
+  });
+
+  it('keeps within the limits, and covers as few chargers as it can when none is free', () => {
+    const d = clearShift([[250, 100], [250, 20]], 14, [filters], { dx0: 0, dx1: 0, dy0: 0, dy1: 24 });
+    expect(d.dy).toBeLessThanOrEqual(24);
+    expect(d.dy).toBeGreaterThanOrEqual(0);
+    expect(d.dx).toBe(0);
+  });
+
+  it('with the map size, moves a marker cut by the edge fully inside, and leaves one wholly outside', () => {
+    const map = { w: 356, h: 560 };
+    const cut = clearShift([[5, 300]], 17, [], lim, 4, map);
+    expect(5 + cut.dx - 17).toBeGreaterThanOrEqual(0);
+    expect(clearShift([[-100, 300]], 17, [], lim, 4, map)).toEqual({ dx: 0, dy: 0 });
   });
 });

@@ -84,3 +84,35 @@ export function textWidth(text: string, font: string, estimatePerChar: number): 
   if (typeof document === 'undefined' || !document.fonts || document.fonts.status === 'loaded') widths.set(key, w);
   return w;
 }
+
+/**
+ * The smallest move of the map's content (dx, dy in px, within `lim`) that leaves every marker
+ * (a square of ±`half` px round each point) clear of the overlays: none of them under the filter bar,
+ * the zoom buttons, the legend or the attribution, and, given the map's size, none
+ * cut by its edge (wholly outside is fine). Without a clear move, the one covering the fewest markers;
+ * ties go to the smaller move.
+ */
+export function clearShift(
+  points: [number, number][], half: number, overlays: Box[],
+  lim: { dx0: number; dx1: number; dy0: number; dy1: number }, step = 4, map?: { w: number; h: number },
+): { dx: number; dy: number } {
+  const covered = (dx: number, dy: number) => points.filter(([x, y]) => {
+    const b = { x0: x + dx - half, y0: y + dy - half, x1: x + dx + half, y1: y + dy + half };
+    const cut = !!map && hits(b, { x0: 0, y0: 0, x1: map.w, y1: map.h }) && (b.x0 < 0 || b.y0 < 0 || b.x1 > map.w || b.y1 > map.h);
+    return cut || overlays.some((o) => hits(b, o));
+  }).length;
+  const axis = (a: number, b: number) => {
+    const out = new Set<number>([0 >= a && 0 <= b ? 0 : a]);
+    for (let v = Math.ceil(a / step) * step; v <= b; v += step) out.add(v);
+    return [...out];
+  };
+  const cands = axis(lim.dx0, lim.dx1).flatMap((dx) => axis(lim.dy0, lim.dy1).map((dy) => ({ dx, dy, m: Math.abs(dx) + Math.abs(dy) })));
+  cands.sort((a, b) => a.m - b.m);
+  let best = { dx: 0, dy: 0, n: Infinity, m: Infinity };
+  for (const c of cands) {
+    const n = covered(c.dx, c.dy);
+    if (n === 0) return { dx: c.dx, dy: c.dy };
+    if (n < best.n) best = { ...c, n };
+  }
+  return { dx: best.dx, dy: best.dy };
+}
