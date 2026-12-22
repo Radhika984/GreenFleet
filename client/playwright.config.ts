@@ -11,11 +11,15 @@ import { defineConfig, devices } from '@playwright/test';
  * an iPhone and an Android device running the phone tests (tagged @mobile).
  */
 const API_PORT = 4100;
+// When this run started (read by the teardown: the in-memory MongoDB folders created since; ).
+// Set once by the runner; the workers inherit it.
+process.env.GF_E2E_RUN_START ??= String(Date.now());
 const WEB_PORT = 5174;
 
 export default defineConfig({
   testDir: './e2e',
   globalSetup: './e2e/global-setup.ts',
+  globalTeardown: './e2e/global-teardown.ts',
   outputDir: './test-results',
   fullyParallel: false,
   workers: 1,

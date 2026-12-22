@@ -17,12 +17,35 @@ export function mongoStartLine(ms: number): { level: 'info' | 'warn'; text: stri
  * One in-memory MongoDB (8.0.38, see package.json config) per test file, run as a single-node
  * replica set so transactions work exactly as on Docker (rs0) and Atlas.
  */
-export async function startTestDb(): Promise<{ stop: () => Promise<void>; uri: string; startMs: number }> {
+/**
+ * Every instance this file started (also one still starting when a hook timed out), so the per-file
+ * safety net (test/setup-mongo.ts) can stop it with cleanup even when a test fails or times out.
+ */
+const started = new Set<Promise<MongoMemoryReplSet>>();
+
+/** Stops an instance and deletes its data folder (91 folders, 21.8 GB, had been left). */
+export async function stopWithCleanup(server: MongoMemoryReplSet): Promise<void> {
+  await server.stop({ doCleanup: true, force: true });
+}
+
+/** Stops whatever this file started and did not stop (test/setup-mongo.ts, afterAll). */
+export async function stopAllTestDbs(): Promise<number> {
+  const pending = [...started];
+  started.clear();
+  await mongoose.disconnect().catch(() => undefined);
+  const servers = (await Promise.allSettled(pending)).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  await Promise.allSettled(servers.map(stopWithCleanup));
+  return servers.length;
+}
+
+export async function startTestDb(): Promise<{ stop: () => Promise<void>; uri: string; startMs: number; dbPath: string | null }> {
   const t0 = performance.now();
-  const server = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' },
+  const creating = MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' },
     // A full suite starts several instances next to real-time simulator runs: 10 s (the default) was too short under load.
     instanceOpts: [{ launchTimeout: 60_000 }],
   });
+  started.add(creating);
+  const server = await creating;
   const uri = server.getUri('greenfleet_test');
   await mongoose.connect(uri);
   // Launch to first connection, logged in every run (vitest labels the line with the test file).
@@ -33,9 +56,14 @@ export async function startTestDb(): Promise<{ stop: () => Promise<void>; uri: s
   return {
     uri,
     startMs,
+    dbPath: server.servers[0]?.instanceInfo?.dbPath ?? null,
     stop: async () => {
-      await mongoose.disconnect();
-      await server.stop();
+      started.delete(creating);
+      try {
+        await mongoose.disconnect();
+      } finally {
+        await stopWithCleanup(server);
+      }
     },
   };
 }

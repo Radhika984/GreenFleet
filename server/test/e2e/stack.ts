@@ -45,6 +45,7 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestDb } from '../mongo.js';
+import { removeLeftovers } from '../mongoDirs.js';
 
 export const E2E_DEMO = {
   dispatcherEmail: 'dispatcher@demo.greenfleet.test',
@@ -71,6 +72,9 @@ const seedDir = mkdtempSync(join(tmpdir(), 'greenfleet-e2e-data-'));
 cpSync(`${dataDir}/osm`, `${seedDir}/osm`, { recursive: true });
 cpSync(ocmFile, `${seedDir}/ocm.json`);
 const log = createLogger(undefined, (process.env.GF_E2E_LOG as 'info' | 'warn' | undefined) ?? 'warn');
+// Leftover in-memory MongoDB folders (over 1 h old, not in use) from runs that were killed.
+const pre = removeLeftovers();
+if (pre.removed.length) console.info(`[e2e] removed ${pre.removed.length} leftover in-memory MongoDB folders`);
 const db = await startTestDb();
 const secret = 'e2e-jwt-secret-'.padEnd(48, 'x');
 const env = parseEnv({
@@ -230,6 +234,13 @@ const control = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ demoPacing: deps.demoPacing }));
     return;
   }
+  // The Playwright teardown stops the stack here (client/e2e/global-teardown.ts): on Windows the
+  // webServer is killed without running the SIGTERM handler, which left the database folder behind.
+  if (req.method === 'POST' && url.pathname === '/shutdown') {
+    res.writeHead(202).end();
+    stop();
+    return;
+  }
   if (req.method !== 'POST' || url.pathname !== '/demo-reset' || !runtime?.demo) {
     res.writeHead(404).end();
     return;
@@ -241,10 +252,13 @@ const control = createServer((req, res) => {
 await new Promise<void>((r) => control.listen(controlPort, '127.0.0.1', () => r()));
 console.info(`[e2e] READY on http://127.0.0.1:${port} (clock ${at})`);
 
-const stop = () => {
+let stopping = false;
+function stop() {
+  if (stopping) return;
+  stopping = true;
   rmSync(seedDir, { recursive: true, force: true });
   void (sim?.stop() ?? Promise.resolve()).then(() => runtime?.stop()).finally(() => void db.stop().finally(() => process.exit(0)));
-  setTimeout(() => process.exit(0), 10_000).unref();
-};
+  setTimeout(() => process.exit(0), 20_000).unref();
+}
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
