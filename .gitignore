@@ -19,3 +19,8 @@ client/dist/
 client/test-results/
 client/playwright-report/
 client/screens/
+client/blob-report/
+blob-report/
+
+# In-memory MongoDB test folders (normally in %TEMP%, never in the repo)
+mongo-mem-*/

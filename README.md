@@ -25,6 +25,23 @@ Screens: Sign in, Command (live map), Incidents, Fleet, Vehicle, Charging, Susta
 the Driver app. They follow the approved design in [`design/`](design/), checked by Playwright
 screenshot comparisons at 390, 768 and 1440 px.
 
+## Screenshots
+
+Captured by the Playwright tests from the running app (simulated fleet, live data).
+
+| | |
+|---|---|
+| ![Command: live map of the fleet and the needs-attention queue](docs/images/command.png) | ![Incident: an overheating battery caught, forecast and rerouted by Autopilot](docs/images/incident.png) |
+| **Command**: the live map and the needs-attention queue | **Incident**: a battery caught overheating, its forecast and the Autopilot reroute |
+| ![Vehicle: battery-pack heat map and predicted maintenance](docs/images/vehicle.png) | ![Sustainability: net CO₂ waterfall, scenario and scorecard](docs/images/sustainability.png) |
+| **Vehicle**: the 12-module heat map and predicted maintenance | **Sustainability**: net CO₂ with every factor cited |
+| ![Charging: depot bays and the smart charging plan](docs/images/charging.png) | ![Sign in](docs/images/login.png) |
+| **Charging**: depot bays and the smart charging plan | **Sign in** |
+
+<img src="docs/images/driver.png" alt="Driver app: overheat alert and turn-by-turn route to the depot" width="350">
+
+**Driver app**: the overheat alert and the route back to the depot on real streets.
+
 ## Stack
 
 MERN with TypeScript in npm workspaces: `client/` (React, Vite, React Router, plain CSS, hand-built SVG
