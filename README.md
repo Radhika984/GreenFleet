@@ -48,7 +48,8 @@ dispatcher or driver from `.env`.
 
 **`.env`.** `JWT_SECRET`, `MQTT_SIM_PASS` and `SIM_DEVICE_TOKEN` are required. `OCM_API_KEY` (free, from
 openchargemap.org) is needed for the first seed. Google and Microsoft sign-in work only when their client
-IDs and secrets are set; otherwise their buttons say they aren't set up. `ADMIN_EMAIL` makes the seed
+IDs and secrets are set; otherwise their buttons say they aren't set up. Google sign-in has been tested
+with a real account; Microsoft so far only against a mocked provider. `ADMIN_EMAIL` makes the seed
 create your dispatcher account and print a one-time set-password link in the terminal.
 
 **Useful commands**
