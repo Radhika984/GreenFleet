@@ -52,10 +52,14 @@ test.describe('Incidents (06–08)', () => {
     // The forecast: made once the rise is long enough, then the dashed line ends on the 50 °C line.
     await expect(facts.filter({ hasText: 'Forecast' }).first()).toContainText(/50°C at \d\d:\d\d/, { timeout: 60_000 });
     const chart = page.locator('svg[role="img"]').filter({ has: page.locator('[data-part="measured"]') });
-    const geo = await chart.evaluate((svg) => {
+    const read = () => chart.evaluate((svg) => {
       const pts = (p: string) => svg.querySelector(`[data-part="${p}"]`)!.getAttribute('points')!.split(' ').map((q) => q.split(',').map(Number));
       return { limitY: Number(/M40 ([\d.]+)/.exec(svg.querySelector('[data-part="limit"]')!.getAttribute('d')!)![1]), forecast: pts('forecast'), measured: pts('measured'), det: Number(svg.querySelector('[data-part="detected"]')!.getAttribute('cx')), label: svg.getAttribute('aria-label')! };
     });
+    // The chart of an open incident grows every 10 s: right after the detection its newest point can still
+    // be the detection's (final run, WebKit). Wait for the next reading (final matrix, 23 Dec 2026).
+    await expect.poll(async () => { const g = await read(); return g.measured[g.measured.length - 1]![0]! - g.det; }, { timeout: 30_000, message: 'the measured line goes on past the detection' }).toBeGreaterThan(0);
+    const geo = await read();
     expect(geo.label, 'the marker is at the temperature in "Caught at"').toContain(`Detected at ${Number(inc.facts.caughtC).toFixed(1)} degrees`);
     expect(geo.forecast[1]![1]).toBeCloseTo(geo.limitY, 0);
     expect(geo.measured[geo.measured.length - 1]![0]!, 'the measured line goes on past the detection').toBeGreaterThan(geo.det);
@@ -100,7 +104,10 @@ test.describe('Incidents (06–08)', () => {
   });
 
   test('matches 08: the Resolved tab keeps the open incident beside it; a seeded one opens with its full story', async ({ page }, info) => {
+    test.setTimeout(300_000);
     await signIn(page);
+    // Its own open incident, as in 08 (the shared live fleet may have none at this point: final matrix, Firefox).
+    await overheat(page);
     await page.goto('/incidents');
     const open = await list(page, 'open');
     const tabs = page.getByRole('tablist', { name: 'Incident state' });

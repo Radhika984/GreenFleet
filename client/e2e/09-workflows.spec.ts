@@ -93,7 +93,8 @@ test('Autopilot off: nothing moves until the dispatcher approves; then the drive
   await approve.click();
   await expect.poll(async () => (await incidentDetail(page, code)).reroute?.routeId ?? null).not.toBeNull();
   await expect(phone.getByText(/^(Start navigation|Navigating)/).first()).toBeVisible({ timeout: 15_000 });
-  await expect.poll(async () => (await incidentDetail(page, code)).facts.ackMs ?? null, { timeout: 60_000 }).not.toBeNull();
+  // The simulated driver confirms within 6–90 s (final matrix, WebKit: 60 s was too short).
+  await expect.poll(async () => (await incidentDetail(page, code)).facts.ackMs ?? null, { timeout: 100_000 }).not.toBeNull();
   await phone.context().close();
   await page.context().close();
 });
