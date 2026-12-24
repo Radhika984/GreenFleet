@@ -501,11 +501,16 @@ export class ChargingService implements ChargingHooks {
       offPeak += c.offPeakKwh;
       cost += c.costRs;
     }
-    // Peak depot load per quarter hour today: done and active sessions at the bays, then the plan.
+    // Peak depot load per quarter hour today: done and active sessions at the bays, then the plan. The
+    // peak note compares the two modes over one wider window, midnight to the plan's horizon (the next
+    // 08:00), the same for both: cut at midnight, an evening plan compared smart's
+    // load tonight with unmanaged's after midnight, and the note read "above unmanaged" for a plan whose
+    // peak was lower. The figure itself stays today's (at night: the sessions the vans really made).
+    const peakEnd = Math.max(eod, r.bounds[r.bounds.length - 1]!);
     const slots = new Map<number, number>();
     const add = (a: number, b: number, kw: number) => {
       for (let t = Math.floor(a / SLOT_MS) * SLOT_MS; t < b; t += SLOT_MS) {
-        if (t < midnight || t >= eod) continue;
+        if (t < midnight || t >= peakEnd) continue;
         const overlap = (Math.min(b, t + SLOT_MS) - Math.max(a, t)) / SLOT_MS;
         slots.set(t, (slots.get(t) ?? 0) + kw * overlap);
       }
@@ -526,10 +531,12 @@ export class ChargingService implements ChargingHooks {
     // screen shows whole kW). Finished sessions are spread at their average power, so a flat stretch of
     // full bays reads a few tenths of a kW apart and the strict maximum could fall a quarter hour late
     // (full-day test, 14 Dec 2026).
-    const sorted = [...slots.entries()].sort((x, y) => x[0] - y[0]);
+    const window = [...slots.entries()].sort((x, y) => x[0] - y[0]);
+    const windowPeakKw = window.reduce((m, [, kw]) => Math.max(m, kw), 0);
+    const sorted = window.filter(([t]) => t < eod);
     const peakKw = sorted.reduce((m, [, kw]) => Math.max(m, kw), 0);
     const peakAt = peakKw > 1e-6 ? sorted.find(([, kw]) => kw >= peakKw - PEAK_TIE_KW)![0] : null;
-    return { kwh, offPeak, cost, peakKw, peakAt };
+    return { kwh, offPeak, cost, peakKw, peakAt, windowPeakKw };
   }
 
   /** Unmanaged − smart over the plan horizon, with the energy left in the batteries at the base rate. */
@@ -586,7 +593,9 @@ export class ChargingService implements ChargingHooks {
         savingRs: saving,
         monthlyRs: saving * 30,
         peakKw: Math.round(cur.peakKw),
-        peakNote: peakNoteFor(this.smartOn, s.peakKw, u.peakKw, cur.peakAt !== null ? hhmm(cur.peakAt) : null),
+        peakNote: peakNoteFor(this.smartOn, s.windowPeakKw, u.windowPeakKw, cur.peakAt !== null ? hhmm(cur.peakAt) : null),
+        /** The two modes' peaks the note compares: midnight to the plan's horizon, the same window for both. */
+        peakCompare: { smartKw: Math.round(s.windowPeakKw), unmanagedKw: Math.round(u.windowPeakKw), until: new Date(st.smart.bounds[st.smart.bounds.length - 1]!).toISOString() },
         peakAt: cur.peakAt !== null ? new Date(cur.peakAt).toISOString() : null,
         solarHoursPct: cur.kwh > 0 ? Math.round((cur.offPeak / cur.kwh) * 100) : 0,
         kwh: r1(cur.kwh),

@@ -1,4 +1,4 @@
-import { intervalCost } from './tariff.js';
+import { baseRate, intervalCost } from './tariff.js';
 
 /**
  * Charging scheduler (EXT-CHS-03, data-api §7 "Scheduler"). A pure function over 15-minute
@@ -31,6 +31,14 @@ import { intervalCost } from './tariff.js';
  *   already charging) are placed first and never move.
  *   `preferSolar = false` drops the tariff from the choice (cost is still computed at the
  *   real tariff).
+ *   Never worse than unmanaged: the unmanaged plan of the same inputs is itself a
+ *   plan, so when it has a lower peak, or the same peak at a lower net cost (when the policy prefers the
+ *   solar hours), its timing is the smart
+ *   plan. It must leave no more vans short of a target or below the 10 % reserve than the search,
+ *   and stay within the policy's bay and kW limits. Reason: the search caps whole bays at full bay
+ *   power while the peak is measured in kW, where a battery above 90 % tapers, so on equal bay counts
+ *   unmanaged could read a kW lower (52 vs 51 kW, demo run 2), and it lets a van dip under the 20 %
+ *   planning floor, which the search never does.
  *
  * Simulation assumptions: the drive to and from the depot is inside the slot (15-minute
  * granularity); the planning floor is 20 % (a delivery trip plus the way back with the 10 %
@@ -53,7 +61,7 @@ export const CHARGE_MODEL = { efficiency: 0.9, taperFromPct: 90, taperMinFractio
  * minVisitSlots: a new depot visit is at least 3 slots (45 min, assumption) so the smart plan
  * never sends a van in for a 15-minute top-up.
  */
-export const SCHED = { floorPct: 20, parkedSlackPct: 5, minVisitSlots: 3, shiftDriftPct: 2 } as const;
+export const SCHED = { floorPct: 20, parkedSlackPct: 5, minVisitSlots: 3, shiftDriftPct: 2, reservePct: 10 } as const;
 
 /** Charger power drawn at this state of charge (the simulator's taper). */
 export function chargerKwAt(soc: number, powerKw: number): number {
@@ -155,6 +163,10 @@ export interface SchedResult {
   short: string[];
   /** Smart: the depot-load cap the plan was made under, in bays (lowest peak first). */
   capBays?: number;
+  /** Smart: 'unmanaged' when the unmanaged plan's timing was better and is used (never worse than unmanaged). */
+  timing?: 'search' | 'unmanaged';
+  /** Depot bays in use per slot (planned and fixed depot sessions). */
+  baysUsed: number[];
   /** Smart: shift-start targets the plan gave up on ("<van>@<epoch ms>"): no slot before that shift. */
   waived: string[];
   /** Forecast SoC of each van at every boundary, with the plan. */
@@ -262,6 +274,68 @@ function shiftStartsOf(van: SchedVan, b: number[]): number[] {
 
 export function planCharging(input: SchedInput): SchedResult {
   if (input.mode !== 'smart') return planOnce(input);
+  const searched = lowestPeak(input);
+  const u = planOnce({ ...input, mode: 'unmanaged' });
+  return unmanagedIsBetter(input, searched, u)
+    ? { ...u, waived: [], capBays: Math.max(0, ...u.baysUsed), timing: 'unmanaged' }
+    : { ...searched, timing: 'search' };
+}
+
+/** Highest depot load of a plan (kW, slot average). */
+export function peakOf(r: SchedResult): number {
+  return r.depotKw.reduce((m, kw) => Math.max(m, kw), 0);
+}
+
+/** Session cost less the energy left in the batteries at the horizon, at the base rate (the screen's saving). */
+export function netCostOf(input: SchedInput, r: SchedResult): number {
+  let rs = r.sessions.reduce((a, x) => a + x.costRs, 0);
+  for (const v of input.vans) {
+    const soc = r.soc.get(v.code);
+    if (soc) rs -= (Math.max(0, soc[soc.length - 1]!) / 100) * v.capacityKwh / CHARGE_MODEL.efficiency * baseRate();
+  }
+  return rs;
+}
+
+/** Vans a plan leaves below the reserve, or short of a shift-start or horizon target ("<van>" once). */
+export function hardShortOf(input: SchedInput, r: SchedResult): string[] {
+  const out: string[] = [];
+  const n = r.bounds.length - 1;
+  for (const v of input.vans) {
+    const soc = r.soc.get(v.code);
+    if (!soc) continue;
+    const target = driftedTarget(v, input);
+    const starts = v.workKw > 0 ? shiftStartsOf(v, r.bounds) : [];
+    const end = v.endTargetPct === null ? null : target < input.targetPct ? Math.min(v.endTargetPct, target) : v.endTargetPct;
+    const low = soc.some((x, k) => k > 0 && x < SCHED.reservePct - 1e-9 && x < soc[k - 1]! + 1e-9);
+    const missed = starts.some((k) => soc[k]! < target - 0.5) || (end !== null && soc[n]! < end - 0.5);
+    if (low || missed) out.push(v.code);
+  }
+  return out;
+}
+
+const PEAK_EPS_KW = 1e-6;
+const COST_EPS_RS = 1e-6;
+
+/** The unmanaged plan of the same inputs is a better smart plan: lower peak, or the same peak for less. */
+function unmanagedIsBetter(input: SchedInput, smart: SchedResult, u: SchedResult): boolean {
+  const ps = peakOf(smart);
+  const pu = peakOf(u);
+  // Cost decides a tie only when the policy prefers the solar-hours tariff (otherwise the tariff does not steer).
+  const cheaper = input.preferSolar && netCostOf(input, u) < netCostOf(input, smart) - COST_EPS_RS;
+  const better = pu < ps - PEAK_EPS_KW || (pu <= ps + PEAK_EPS_KW && cheaper);
+  if (!better) return false;
+  // Within the policy's limits (unmanaged uses every physical bay), or no more than the search already
+  // uses in that slot (fixed sessions hold their bays in both plans).
+  const bayCap = Math.min(input.bays, input.maxBays);
+  if (u.baysUsed.some((k, i) => k > Math.max(bayCap, smart.baysUsed[i]!))) return false;
+  if (u.depotKw.some((kw, i) => kw > Math.max(input.maxKw, smart.depotKw[i]!) + 1e-9)) return false;
+  // No more vans below the reserve or short of a target than the search leaves (a waived target counts).
+  const smartHard = new Set([...hardShortOf(input, smart), ...smart.waived.map((w) => w.slice(0, w.lastIndexOf('@')))]);
+  return hardShortOf(input, u).length <= smartHard.size;
+}
+
+/** Smart: lowest peak first (bay-cap search), then cost. */
+function lowestPeak(input: SchedInput): SchedResult {
   // Lowest peak first: the fewest bays' worth of depot load that leaves no van short beyond those
   // the policy's own limits leave short (binary search: more room is assumed never to make a van
   // shorter; the full-limit plan is the fallback when no smaller cap works).
@@ -384,8 +458,12 @@ function planOnce(input: SchedInput): SchedResult {
     }
   }
   sessions.sort((x, y) => x.start - y.start || x.code.localeCompare(y.code));
+  const baysUsed = new Array(n).fill(0);
+  for (const tr of tracks.values()) for (let i = 0; i < n; i++) if (tr.charging[i] || (tr.fixedKw[i]! > 0 && tr.fixedDepot[i])) baysUsed[i]++;
+  // Fixed depot sessions of vans the plan does not know still hold a bay.
+  for (const f of input.fixed) if (f.atDepot && !tracks.has(f.code)) for (let i = 0; i < n; i++) if (b[i + 1]! > f.start && b[i]! < f.end) baysUsed[i]++;
   const soc = new Map([...tracks.values()].map((tr) => [tr.van.code, tr.soc.slice()]));
-  return { bounds: b, sessions, depotKw, short, waived, soc };
+  return { bounds: b, sessions, depotKw, short, waived, soc, baysUsed };
 }
 
 function unmanaged(input: SchedInput, b: number[], tracks: Map<string, Track>, floor: number, fits: (i: number) => boolean, take: (tr: Track, i: number) => void): void {

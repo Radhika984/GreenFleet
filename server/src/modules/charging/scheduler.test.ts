@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { tariffRateAt } from '@greenfleet/shared';
 import { SIM } from '@greenfleet/simulator';
-import { CHARGE_MODEL, SLOT_MS, chargeMinutes, chargerKwAt, planCharging, type SchedInput, type SchedVan } from './scheduler.js';
+import { CHARGE_MODEL, SLOT_MS, chargeMinutes, chargerKwAt, hardShortOf, netCostOf, peakOf, planCharging, type FixedSession, type SchedInput, type SchedVan } from './scheduler.js';
 import { baseRate, intervalCost, offPeakRate, splitCost } from './tariff.js';
 
 const ist = (day: string, hhmm: string) => new Date(`2026-12-${day}T${hhmm}:00+05:30`).getTime();
@@ -303,5 +303,90 @@ describe('scheduler (EXT-CHS-03, EXT-CHS-04)', () => {
     expect(r.bounds[1]).toBe(ist('14', '14:45'));
     expect(r.bounds[2]! - r.bounds[1]!).toBe(SLOT_MS);
     expect(r.bounds.at(-1)).toBe(ist('15', '08:00'));
+  });
+});
+
+describe('smart is never worse than unmanaged (property, )', () => {
+  /** Seeded generator (mulberry32): the same states on every run. */
+  const rng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  type Kind = 'mixed' | 'shift' | 'around-the-clock';
+  /** A fleet state as the charging service builds it: vans on shift, parked, already charging (never more at the depot than bays). */
+  function state(kind: Kind, rnd: () => number): SchedInput {
+    const now = Math.round((ist('14', '00:00') + (6 + rnd() * 17.9) * H) / 60_000) * 60_000;
+    let horizonEnd = ist('14', '08:00');
+    while (horizonEnd < now + 12 * H) horizonEnd += 24 * H;
+    const bays = kind === 'mixed' ? 5 + Math.floor(rnd() * 4) : 8;
+    const n = kind === 'mixed' ? 4 + Math.floor(rnd() * 27) : 30;
+    const vans: SchedVan[] = [];
+    const fixed: FixedSession[] = [];
+    let atDepot = 0;
+    for (let i = 0; i < n; i++) {
+      const code = `EV-${String(i + 1).padStart(2, '0')}`;
+      const noDriver = kind === 'mixed' ? rnd() < 0.15 : i >= 27;
+      const works = noDriver ? () => false : kind === 'around-the-clock' || (kind === 'shift' && i === 6) || (kind === 'mixed' && rnd() < 0.05) ? () => true : shift;
+      vans.push({ code, capacityKwh: 21.3, soc: kind === 'mixed' ? 15 + rnd() * 85 : 30 + rnd() * 65, workKw: noDriver ? 0 : 1 + rnd() * 2.5, works, endTargetPct: works(horizonEnd - 60_000) ? null : 100 });
+      if (kind === 'mixed' ? rnd() < 0.12 : i >= 24 && i < 27) {
+        const depot = atDepot < bays && rnd() < 0.7;
+        if (depot) atDepot++;
+        fixed.push({ code, start: now, end: now + (0.3 + rnd() * 2) * H, powerKw: depot ? 7.4 : 7.4 + rnd() * 20, atDepot: depot, toPct: 20 + Math.floor(rnd() * 80) });
+      }
+    }
+    const targetPct = kind === 'mixed' ? [80, 90, 100][Math.floor(rnd() * 3)]! : 100;
+    return input(now, vans, { horizonEnd, bays, fixed, targetPct, preferSolar: kind !== 'mixed' || rnd() < 0.85 });
+  }
+  /** Vans a plan leaves below the reserve or short of a target (a waived target counts). */
+  const hard = (inp: SchedInput, r: ReturnType<typeof planCharging>) => new Set([...hardShortOf(inp, r), ...r.waived.map((w) => w.slice(0, w.lastIndexOf('@')))]).size;
+
+  // [kind, seed, fallbacks at least, excused at most]: the realistic fleets never need the exception.
+  for (const [kind, seed, minFallbacks, maxExcused] of [['mixed', 101, 1, 3], ['shift', 202, 0, 0], ['around-the-clock', 303, 1, 0]] as const) {
+    it(`${kind}: over 100 fleet states the smart peak is at most unmanaged's, and at an equal peak it costs no more`, () => {
+      const rnd = rng(seed);
+      let fellBack = 0;
+      let excused = 0;
+      for (let c = 0; c < 100; c++) {
+        const inp = state(kind, rnd);
+        const s = planCharging(inp);
+        const u = planCharging({ ...inp, mode: 'unmanaged' });
+        // The one exception: unmanaged leaves more vans short of a target or under the reserve (vans first).
+        const uWorse = hard(inp, u) > hard(inp, s);
+        if (uWorse && peakOf(s) > peakOf(u) + 1e-6) excused++;
+        const label = `case ${c}: smart ${peakOf(s).toFixed(2)} kW, unmanaged ${peakOf(u).toFixed(2)} kW, short ${hard(inp, s)} vs ${hard(inp, u)}`;
+        expect(uWorse || peakOf(s) <= peakOf(u) + 1e-6, label).toBe(true);
+        const equal = Math.abs(peakOf(s) - peakOf(u)) <= 1e-6;
+        expect(uWorse || !equal || !inp.preferSolar || netCostOf(inp, s) <= netCostOf(inp, u) + 1e-6, label).toBe(true);
+        // Within the policy limit: bays and kW (fixed sessions hold their bays in both plans).
+        for (let i = 0; i < s.depotKw.length; i++) expect(s.baysUsed[i]!, label).toBeLessThanOrEqual(Math.max(inp.bays, u.baysUsed[i]!));
+        if (s.timing === 'unmanaged') {
+          fellBack++;
+          // The unmanaged timing as it is.
+          expect(s.sessions).toEqual(u.sessions);
+          expect(peakOf(s)).toBe(peakOf(u));
+        }
+      }
+      // The fallback path really runs (where these fleets need it), and the exception stays rare.
+      expect(fellBack).toBeGreaterThanOrEqual(minFallbacks);
+      expect(excused).toBeLessThanOrEqual(maxExcused);
+    });
+  }
+
+  it('the demo-run shape: equal bays, a tapering van makes unmanaged a kW lower; smart then uses the unmanaged timing', () => {
+    // Around the clock, late evening (EV-07's demo setting): the search fills 7 whole bays at full power, unmanaged
+    // reaches 7 bays only with a van above 90 % tapering, so before this fix smart read 52 kW against 51.
+    const rnd = rng(303);
+    let found: { s: ReturnType<typeof planCharging>; u: ReturnType<typeof planCharging> } | null = null;
+    for (let c = 0; c < 100 && !found; c++) {
+      const inp = state('around-the-clock', rnd);
+      const s = planCharging(inp);
+      if (s.timing === 'unmanaged') found = { s, u: planCharging({ ...inp, mode: 'unmanaged' }) };
+    }
+    expect(found).not.toBeNull();
+    expect(peakOf(found!.s)).toBe(peakOf(found!.u));
+    expect(found!.s.capBays).toBe(Math.max(...found!.u.baysUsed));
+    expect(found!.s.waived).toEqual([]);
   });
 });

@@ -16,6 +16,7 @@ import { Org } from '../src/models/org.js';
 import { User } from '../src/models/user.js';
 import { Bay, Charger } from '../src/modules/chargers/model.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
+import { peakOf, type SchedResult } from '../src/modules/charging/scheduler.js';
 import { costNoteFor, peakNoteFor, hubContext } from '../src/modules/charging/service.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
 import { DayPlan, Route } from '../src/modules/ops/model.js';
@@ -68,6 +69,8 @@ async function until(fn: () => boolean | Promise<boolean>, ms: number, step = 20
 const cookie = (sub: string, role: 'dispatcher' | 'driver', vanId?: string) =>
   `${SESSION_COOKIE}=${jwt.sign({ sub, role, ...(vanId ? { vanId } : {}), jti: new Types.ObjectId().toString() }, SECRET, { algorithm: 'HS256', expiresIn: '1h' })}`;
 const D = () => cookie(dispatcherId, 'dispatcher');
+/** The time in the peak note (hh:mm IST). */
+const noteAt = (iso: string | null) => (iso === null ? null : new Date(Date.parse(iso) + 5.5 * 3_600_000).toISOString().slice(11, 16));
 
 beforeAll(async () => {
   db = await startTestDb();
@@ -148,8 +151,10 @@ describe('the plan (EXT-CHS-02…04, EXT-TAR-03)', () => {
     expect(st.solarHoursPct).toBeGreaterThanOrEqual(0);
     expect(st.solarHoursPct).toBeLessThanOrEqual(100);
     // "spread across the day" only when smart's peak is really below unmanaged; the wordings: hubs.test.ts.
-    const peakAt = st.peakAt === null ? null : new Date(Date.parse(st.peakAt) + 5.5 * 3_600_000).toISOString().slice(11, 16);
-    expect(st.peakNote).toBe(peakNoteFor(true, st.peakKw, st.unmanaged.peakKw, peakAt));
+    expect(st.peakNote).toBe(peakNoteFor(true, st.peakCompare.smartKw, st.peakCompare.unmanagedKw, noteAt(st.peakAt)));
+    // Never worse than unmanaged: the same inputs and the same window.
+    expect(st.peakCompare.smartKw).toBeLessThanOrEqual(st.peakCompare.unmanagedKw);
+    expect(st.peakCompare.smartKw).toBeGreaterThanOrEqual(st.peakKw);
     expect(st.tariff.baseRs).toBe(7.7);
     expect(Number.isInteger(st.savingRs)).toBe(true);
     expect(st.costNote).toBe(costNoteFor(true, st.savingRs)); // both wordings: hubs.test.ts
@@ -471,5 +476,29 @@ describe('cover van (EXT-VEH-09)', () => {
     }
     // A van with no drops in the slot needs no cover.
     expect(await rt.charging.cover('EV-09', nowMs() + 3 * 86_400_000)).toBeNull();
+  });
+});
+
+describe('peak figures: both modes over the same window, smart never above unmanaged', () => {
+  it('late in the evening the note compares both modes from midnight to the next 08:00, and smart is not above unmanaged', async () => {
+    const evening = localMidnight(localDay(clock.now())).getTime() + 21.5 * 3_600_000;
+    clock.jumpTo(Math.max(evening, nowMs()));
+    await rt.charging.replan('test evening');
+    const r = await request(app).get('/api/charging/plan').set('Cookie', D()).expect(200);
+    expect(r.body.smart).toBe(true);
+    const st = r.body.stats;
+    const plans = (rt.charging as unknown as { state: { smart: SchedResult; unmanaged: SchedResult } }).state;
+    // The plan horizon (the next 08:00) is past midnight, and the compared peaks cover all of it: each
+    // mode's is at least its own plan's peak (before the fix the comparison stopped at midnight).
+    const eod = localMidnight(localDay(new Date(r.body.now))).getTime() + 86_400_000;
+    expect(Date.parse(st.peakCompare.until)).toBe(plans.smart.bounds.at(-1)!);
+    expect(Date.parse(st.peakCompare.until)).toBeGreaterThan(eod);
+    expect(st.peakCompare.unmanagedKw).toBeGreaterThanOrEqual(Math.round(peakOf(plans.unmanaged)));
+    expect(st.peakCompare.smartKw).toBeGreaterThanOrEqual(Math.round(peakOf(plans.smart)));
+    expect(peakOf(plans.smart)).toBeLessThanOrEqual(peakOf(plans.unmanaged) + 1e-6);
+    expect(st.peakCompare.smartKw).toBeLessThanOrEqual(st.peakCompare.unmanagedKw);
+    // The figure on the tile stays today's: never above the compared window's peak.
+    expect(st.peakKw).toBeLessThanOrEqual(st.peakCompare.smartKw);
+    expect(st.peakNote).toBe(peakNoteFor(true, st.peakCompare.smartKw, st.peakCompare.unmanagedKw, noteAt(st.peakAt)));
   });
 });
