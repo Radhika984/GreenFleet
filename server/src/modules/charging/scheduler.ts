@@ -32,10 +32,9 @@ import { baseRate, intervalCost } from './tariff.js';
  *   `preferSolar = false` drops the tariff from the choice (cost is still computed at the
  *   real tariff).
  *   Never worse than unmanaged: the unmanaged plan of the same inputs is itself a
- *   plan, so when it has a lower peak, or the same peak at a lower net cost (when the policy prefers the
- *   solar hours), its timing is the smart
- *   plan. It must leave no more vans short of a target or below the 10 % reserve than the search,
- *   and stay within the policy's bay and kW limits. Reason: the search caps whole bays at full bay
+ *   plan, so its timing is the smart plan when it is better in this strict order: (1) fewer vans short
+ *   of a target or below the 10 % reserve, (2) then the lower peak, (3) then the lower net cost (only
+ *   when the policy prefers the solar hours). It must stay within the policy's bay and kW limits. Reason: the search caps whole bays at full bay
  *   power while the peak is measured in kW, where a battery above 90 % tapers, so on equal bay counts
  *   unmanaged could read a kW lower (52 vs 51 kW, demo run 2), and it lets a van dip under the 20 %
  *   planning floor, which the search never does.
@@ -274,9 +273,9 @@ function shiftStartsOf(van: SchedVan, b: number[]): number[] {
 
 export function planCharging(input: SchedInput): SchedResult {
   if (input.mode !== 'smart') return planOnce(input);
-  const searched = lowestPeak(input);
+  const searched = lowestPeakPlan(input);
   const u = planOnce({ ...input, mode: 'unmanaged' });
-  return unmanagedIsBetter(input, searched, u)
+  return preferUnmanaged(input, searched, u)
     ? { ...u, waived: [], capBays: Math.max(0, ...u.baysUsed), timing: 'unmanaged' }
     : { ...searched, timing: 'search' };
 }
@@ -317,25 +316,32 @@ const PEAK_EPS_KW = 1e-6;
 const COST_EPS_RS = 1e-6;
 
 /** The unmanaged plan of the same inputs is a better smart plan: lower peak, or the same peak for less. */
-function unmanagedIsBetter(input: SchedInput, smart: SchedResult, u: SchedResult): boolean {
-  const ps = peakOf(smart);
-  const pu = peakOf(u);
-  // Cost decides a tie only when the policy prefers the solar-hours tariff (otherwise the tariff does not steer).
-  const cheaper = input.preferSolar && netCostOf(input, u) < netCostOf(input, smart) - COST_EPS_RS;
-  const better = pu < ps - PEAK_EPS_KW || (pu <= ps + PEAK_EPS_KW && cheaper);
-  if (!better) return false;
+export function preferUnmanaged(input: SchedInput, smart: SchedResult, u: SchedResult): boolean {
   // Within the policy's limits (unmanaged uses every physical bay), or no more than the search already
-  // uses in that slot (fixed sessions hold their bays in both plans).
+  // uses in that slot (fixed sessions hold their bays in both plans). The owner's limits come before all.
   const bayCap = Math.min(input.bays, input.maxBays);
   if (u.baysUsed.some((k, i) => k > Math.max(bayCap, smart.baysUsed[i]!))) return false;
   if (u.depotKw.some((kw, i) => kw > Math.max(input.maxKw, smart.depotKw[i]!) + 1e-9)) return false;
-  // No more vans below the reserve or short of a target than the search leaves (a waived target counts).
-  const smartHard = new Set([...hardShortOf(input, smart), ...smart.waived.map((w) => w.slice(0, w.lastIndexOf('@')))]);
-  return hardShortOf(input, u).length <= smartHard.size;
+  // 1. Fewer vans short of a target or under the reserve (a waived target counts).
+  const sh = hardCountOf(input, smart);
+  const uh = hardShortOf(input, u).length;
+  if (uh !== sh) return uh < sh;
+  // 2. Then the lower peak.
+  const ps = peakOf(smart);
+  const pu = peakOf(u);
+  if (pu < ps - PEAK_EPS_KW) return true;
+  if (pu > ps + PEAK_EPS_KW) return false;
+  // 3. Then the lower net cost, only when the policy prefers the solar-hours tariff (otherwise the tariff does not steer).
+  return input.preferSolar && netCostOf(input, u) < netCostOf(input, smart) - COST_EPS_RS;
 }
 
-/** Smart: lowest peak first (bay-cap search), then cost. */
-function lowestPeak(input: SchedInput): SchedResult {
+/** Vans a plan leaves short of a target or under the reserve, a target the smart plan waived included. */
+export function hardCountOf(input: SchedInput, r: SchedResult): number {
+  return new Set([...hardShortOf(input, r), ...r.waived.map((w) => w.slice(0, w.lastIndexOf('@')))]).size;
+}
+
+/** Smart's own search: lowest peak first (bay-cap search), then cost; before the comparison with unmanaged. */
+export function lowestPeakPlan(input: SchedInput): SchedResult {
   // Lowest peak first: the fewest bays' worth of depot load that leaves no van short beyond those
   // the policy's own limits leave short (binary search: more room is assumed never to make a van
   // shorter; the full-limit plan is the fallback when no smaller cap works).
@@ -533,7 +539,11 @@ function smart(
     for (const tr of tracks.values()) {
       if (tr.dead) continue;
       const v = violation(tr, floor);
-      if (v !== -1 && (v < pickV || (v === pickV && pick && tr.soc[0]! < pick.soc[0]!))) {
+      // Ties: for a floor, the emptiest van first; for a shift-start target, the van nearest to it first
+      // (emptiest first spent the bays before 08:00 on vans that could not reach it,
+      // and waived targets unmanaged reaches).
+      const nearer = (p: Track) => (tr.shiftStarts.includes(v) ? tr.soc[v]! > p.soc[v]! : tr.soc[0]! < p.soc[0]!);
+      if (v !== -1 && (v < pickV || (v === pickV && pick && nearer(pick)))) {
         pick = tr;
         pickV = v;
       }

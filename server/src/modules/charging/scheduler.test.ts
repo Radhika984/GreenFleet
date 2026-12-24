@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { tariffRateAt } from '@greenfleet/shared';
 import { SIM } from '@greenfleet/simulator';
-import { CHARGE_MODEL, SLOT_MS, chargeMinutes, chargerKwAt, hardShortOf, netCostOf, peakOf, planCharging, type FixedSession, type SchedInput, type SchedVan } from './scheduler.js';
+import { CHARGE_MODEL, SLOT_MS, chargeMinutes, chargerKwAt, hardCountOf, lowestPeakPlan, netCostOf, peakOf, planCharging, preferUnmanaged, type FixedSession, type SchedInput, type SchedVan } from './scheduler.js';
 import { baseRate, intervalCost, offPeakRate, splitCost } from './tariff.js';
 
 const ist = (day: string, hhmm: string) => new Date(`2026-12-${day}T${hhmm}:00+05:30`).getTime();
@@ -316,8 +316,8 @@ describe('smart is never worse than unmanaged (property, )', () => {
   };
   type Kind = 'mixed' | 'shift' | 'around-the-clock';
   /** A fleet state as the charging service builds it: vans on shift, parked, already charging (never more at the depot than bays). */
-  function state(kind: Kind, rnd: () => number): SchedInput {
-    const now = Math.round((ist('14', '00:00') + (6 + rnd() * 17.9) * H) / 60_000) * 60_000;
+  function state(kind: Kind, rnd: () => number, hours: [number, number] = [6, 23.9]): SchedInput {
+    const now = Math.round((ist('14', '00:00') + (hours[0] + rnd() * (hours[1] - hours[0])) * H) / 60_000) * 60_000;
     let horizonEnd = ist('14', '08:00');
     while (horizonEnd < now + 12 * H) horizonEnd += 24 * H;
     const bays = kind === 'mixed' ? 5 + Math.floor(rnd() * 4) : 8;
@@ -340,10 +340,18 @@ describe('smart is never worse than unmanaged (property, )', () => {
     return input(now, vans, { horizonEnd, bays, fixed, targetPct, preferSolar: kind !== 'mixed' || rnd() < 0.85 });
   }
   /** Vans a plan leaves below the reserve or short of a target (a waived target counts). */
-  const hard = (inp: SchedInput, r: ReturnType<typeof planCharging>) => new Set([...hardShortOf(inp, r), ...r.waived.map((w) => w.slice(0, w.lastIndexOf('@')))]).size;
+  const hard = hardCountOf;
+  /** The strict order: (1) no more vans short than unmanaged, (2) then the peak, (3) then the cost. */
+  function expectOrder(inp: SchedInput, s: ReturnType<typeof planCharging>, u: ReturnType<typeof planCharging>, label: string): void {
+    expect(hard(inp, s), label).toBeLessThanOrEqual(hard(inp, u));
+    const sameShort = hard(inp, s) === hard(inp, u);
+    expect(!sameShort || peakOf(s) <= peakOf(u) + 1e-6, label).toBe(true);
+    const samePeak = Math.abs(peakOf(s) - peakOf(u)) <= 1e-6;
+    expect(!sameShort || !samePeak || !inp.preferSolar || netCostOf(inp, s) <= netCostOf(inp, u) + 1e-6, label).toBe(true);
+  }
 
   // [kind, seed, fallbacks at least, excused at most]: the realistic fleets never need the exception.
-  for (const [kind, seed, minFallbacks, maxExcused] of [['mixed', 101, 1, 3], ['shift', 202, 0, 0], ['around-the-clock', 303, 1, 0]] as const) {
+  for (const [kind, seed, minFallbacks, maxExcused] of [['mixed', 101, 1, 3], ['shift', 202, 0, 3], ['around-the-clock', 303, 1, 0]] as const) {
     it(`${kind}: over 100 fleet states the smart peak is at most unmanaged's, and at an equal peak it costs no more`, () => {
       const rnd = rng(seed);
       let fellBack = 0;
@@ -352,13 +360,10 @@ describe('smart is never worse than unmanaged (property, )', () => {
         const inp = state(kind, rnd);
         const s = planCharging(inp);
         const u = planCharging({ ...inp, mode: 'unmanaged' });
-        // The one exception: unmanaged leaves more vans short of a target or under the reserve (vans first).
-        const uWorse = hard(inp, u) > hard(inp, s);
-        if (uWorse && peakOf(s) > peakOf(u) + 1e-6) excused++;
         const label = `case ${c}: smart ${peakOf(s).toFixed(2)} kW, unmanaged ${peakOf(u).toFixed(2)} kW, short ${hard(inp, s)} vs ${hard(inp, u)}`;
-        expect(uWorse || peakOf(s) <= peakOf(u) + 1e-6, label).toBe(true);
-        const equal = Math.abs(peakOf(s) - peakOf(u)) <= 1e-6;
-        expect(uWorse || !equal || !inp.preferSolar || netCostOf(inp, s) <= netCostOf(inp, u) + 1e-6, label).toBe(true);
+        expectOrder(inp, s, u, label);
+        // A higher peak only buys fewer vans short (the approved exception).
+        if (peakOf(s) > peakOf(u) + 1e-6) excused++;
         // Within the policy limit: bays and kW (fixed sessions hold their bays in both plans).
         for (let i = 0; i < s.depotKw.length; i++) expect(s.baysUsed[i]!, label).toBeLessThanOrEqual(Math.max(inp.bays, u.baysUsed[i]!));
         if (s.timing === 'unmanaged') {
@@ -373,6 +378,44 @@ describe('smart is never worse than unmanaged (property, )', () => {
       expect(excused).toBeLessThanOrEqual(maxExcused);
     });
   }
+
+  it('06:00, before the shift: smart never leaves more vans short of the 08:00 target than unmanaged (short first, then peak, then cost)', () => {
+    // the search left 26 vans short where unmanaged left 25 (most vans cannot reach 100 %
+    // by 08:00 from here). Its tie-break served the emptiest van first, spending the bays before 08:00 on
+    // vans that could not make it; now the van nearest to its shift-start target goes first.
+    const rnd = rng(606);
+    let smartShort = 0;
+    let unmanagedShort = 0;
+    for (let c = 0; c < 100; c++) {
+      const inp = state('shift', rnd, [5.5, 6.5]);
+      const searched = lowestPeakPlan(inp);
+      const s = planCharging(inp);
+      const u = planCharging({ ...inp, mode: 'unmanaged' });
+      const label = `case ${c}: search short ${hard(inp, searched)}, smart ${hard(inp, s)}, unmanaged ${hard(inp, u)}`;
+      expectOrder(inp, s, u, label);
+      // The search itself meets (1); were it not to, the smart plan would be unmanaged's timing.
+      expect(hard(inp, searched), label).toBeLessThanOrEqual(hard(inp, u));
+      smartShort += hard(inp, s);
+      unmanagedShort += hard(inp, u);
+    }
+    // And it is clearly better there: fewer vans short over the set.
+    expect(smartShort).toBeLessThan(unmanagedShort);
+  });
+
+  it('the order is strict: fewer vans short wins even at a higher peak; more vans short loses even at a lower peak', () => {
+    const rnd = rng(606);
+    const inp = state('shift', rnd, [5.5, 6.5]);
+    const u = planCharging({ ...inp, mode: 'unmanaged' });
+    // A search held to 2 bays leaves more vans short of 08:00 at a lower peak: unmanaged's timing wins.
+    const twoBays = lowestPeakPlan({ ...inp, maxBays: 2, maxKw: 2 * 7.4 });
+    expect(hard(inp, twoBays)).toBeGreaterThan(hard(inp, u));
+    expect(peakOf(twoBays)).toBeLessThan(peakOf(u));
+    expect(preferUnmanaged(inp, twoBays, u)).toBe(true);
+    // The full search leaves fewer vans short than unmanaged: it stays, whatever the peaks.
+    const full = lowestPeakPlan(inp);
+    expect(hard(inp, full)).toBeLessThan(hard(inp, u));
+    expect(preferUnmanaged(inp, full, u)).toBe(false);
+  });
 
   it('the demo-run shape: equal bays, a tapering van makes unmanaged a kW lower; smart then uses the unmanaged timing', () => {
     // Around the clock, late evening (EV-07's demo setting): the search fills 7 whole bays at full power, unmanaged

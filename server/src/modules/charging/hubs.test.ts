@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chargerSource, costNoteFor, hubAssumptionTitle, peakNoteFor, hubAssumptionsText, hubsCaption } from './service.js';
+import { chargerSource, costNoteFor, hubAssumptionTitle, peakNoteFor, hubAssumptionsText, hubsCaption, sessionProfile } from './service.js';
 
 /** Each public hub shows its real source and licence; the caption names only the sources shown. */
 describe('public hub source and licence (EXT-CHS-05)', () => {
@@ -62,5 +62,31 @@ describe('the Peak depot load note (EXT-CHS-04; )', () => {
     expect(peakNoteFor(true, 52, 44, '14:36')).toBe('at 14:36 · 8 kW above unmanaged');
     expect(peakNoteFor(false, 30, 52, '18:15')).toBe('all vans at 18:15');
     expect(peakNoteFor(true, 0, 0, null)).toBe('no charging today');
+  });
+});
+
+describe('a finished session at the load the battery really took (Charging peak, 24 Dec 2026)', () => {
+  const H = 3_600_000;
+  const t0 = Date.parse('2030-03-13T00:00:00+05:30');
+  const sum = (p: [number, number, number][]) => p.reduce((a, [x, y, kw]) => a + (kw * (y - x)) / H, 0);
+
+  it('full power first, the taper above 90 % at the end, and the recorded kWh in total', () => {
+    // 80 to 100 % of 21.3 kWh at 7.4 kW: 4.73 kWh at the charger, about 61 min with the taper.
+    const kwh = ((100 - 80) / 100) * 21.3 / 0.9;
+    const p = sessionProfile(t0, t0 + 61 * 60_000, 80, 100, 7.4, 21.3, kwh);
+    expect(sum(p)).toBeCloseTo(kwh, 6);
+    // Below 90 % the battery takes the bay's full power; at the end, well under it.
+    expect(p[0]![2]).toBeGreaterThan(7.0);
+    expect(p[p.length - 1]![2]).toBeLessThan(4);
+    // So its first quarter hour is above the session's average power (what an even spread showed).
+    const avg = kwh / (61 / 60);
+    const firstQuarter = sum(p.filter(([a]) => a < t0 + 15 * 60_000)) / 0.25;
+    expect(firstQuarter).toBeGreaterThan(avg + 0.5);
+  });
+
+  it('falls back to the average power without both SoCs or energy', () => {
+    expect(sessionProfile(t0, t0 + H, null, 90, 7.4, 21.3, 5)).toEqual([[t0, t0 + H, 5]]);
+    expect(sessionProfile(t0, t0 + H, 50, 50, 7.4, 21.3, 0)).toEqual([[t0, t0 + H, 0]]);
+    expect(sessionProfile(t0, t0, 50, 60, 7.4, 21.3, 2)).toEqual([]);
   });
 });

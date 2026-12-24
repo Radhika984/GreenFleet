@@ -519,8 +519,16 @@ export class ChargingService implements ChargingHooks {
     for (const s of past) {
       const a = s.actualStart!.getTime();
       const b = s.actualEnd ? s.actualEnd.getTime() : now;
-      const kw = s.actualEnd ? (b > a ? (s.kwh ?? 0) / ((b - a) / HOUR) : 0) : (s.powerKw ?? this.bayKw);
-      add(a, b, kw);
+      if (!s.actualEnd) {
+        add(a, b, s.powerKw ?? this.bayKw);
+        continue;
+      }
+      // A finished session at the load the battery really took: full power, then the taper above 90 %
+      // (the charge model), scaled to its recorded kWh. Spread evenly, a session that tapered at the end
+      // read low at its start, and the night figure's peak fell a quarter hour late (full-day test, 24 Dec 2026).
+      const cap = this.d.ingest.vans.get(s.vanId)?.capacityKwh || 21.3;
+      const profile = sessionProfile(a, b, s.fromPct, s.toPct, s.powerKw ?? this.bayKw, cap, s.kwh ?? 0);
+      for (const [t0, t1, kw] of profile) add(t0, t1, kw);
     }
     for (let i = 0; i < r.depotKw.length; i++) {
       const a = r.bounds[i]!;
@@ -827,6 +835,29 @@ export class ChargingService implements ChargingHooks {
   get current(): PlanState | null {
     return this.state;
   }
+}
+
+/**
+ * A finished session's load over time: minute by minute from `fromPct` at `powerKw` with the charge model's
+ * taper, scaled so the total is its recorded kWh. Without both SoCs (or with no energy), the average power.
+ */
+export function sessionProfile(start: number, end: number, fromPct: number | null | undefined, toPct: number | null | undefined, powerKw: number, capacityKwh: number, kwh: number): [number, number, number][] {
+  if (end <= start) return [];
+  const flat: [number, number, number][] = [[start, end, kwh / ((end - start) / HOUR)]];
+  if (fromPct == null || toPct == null || toPct <= fromPct || kwh <= 0) return flat;
+  const out: [number, number, number][] = [];
+  let soc = fromPct;
+  let total = 0;
+  for (let t = start; t < end; t += 60_000) {
+    const dt = Math.min(60_000, end - t);
+    const r = chargeFor(soc, dt, capacityKwh, powerKw, toPct);
+    soc = r.soc;
+    total += r.kwh;
+    if (r.kwh > 0) out.push([t, t + dt, r.kwh / (dt / HOUR)]);
+  }
+  if (total <= 1e-9) return flat;
+  const k = kwh / total;
+  return out.map(([a, b, kw]) => [a, b, kw * k]);
 }
 
 /** The Energy cost note (Charging stats): the saving against unmanaged, a month at 30 days. */
