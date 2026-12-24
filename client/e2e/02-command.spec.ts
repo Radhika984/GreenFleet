@@ -2,7 +2,7 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { compareWithDesign, DEMO, HEIGHT, injectDriving, layoutChecks, mapTone, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
- * Screen group 2: Command (02–05; design-lock §3.2, §5.2–5.4, §7, §8) on the real stack: the live
+ * Screen group 2: Command (02–05) on the real stack: the live
  * map, the queue, the KPIs, Autopilot, the bell, the panels and demo mode. The overheating card
  * comes from the real auto-inject on sign-in (DEMO_MODE); Low charge and Idle cards are made real by
  * raising those alert rules through the Settings API (restored afterwards).
@@ -206,7 +206,7 @@ test.describe('Command (02–05)', () => {
     // Rotated to heading, and moving vans leave a 16 % trail.
     expect(await page.locator('svg [data-van] use').first().getAttribute('transform')).toMatch(/^rotate\(/);
     await expect(page.locator('g[stroke-opacity="0.16"] polyline').first()).toBeAttached();
-    // The design's map style (design-lock §7.4) with real OSM geometry.
+    // The design's map style with real OSM geometry.
     for (const [sel, n] of [['g[fill="#E6E3DA"] path', 1], ['g[fill="#DDE7D3"] path', 1], ['g[stroke="#FAF9F6"][stroke-width="3"] path', 1], ['g[stroke="#D9D4C7"][stroke-width="10"] path', 1], ['g[stroke="#FFFFFF"][stroke-width="7"] path', 1], ['g[stroke="#C8DCE5"][stroke-width="22"] path', 1]] as const) {
       expect(await page.locator(`section[aria-label="Live map"] ${sel}`).count(), sel).toBeGreaterThanOrEqual(n);
     }
@@ -227,7 +227,7 @@ test.describe('Command (02–05)', () => {
     const ink = (sel: string) => page.locator(sel).evaluateAll((els) => els.reduce((n, e) => n + (e.getAttribute('d') ?? '').length, 0));
     const z0 = await ink(`${minor} path:not([data-in-use])`);
     const b0 = await ink('section[aria-label="Live map"] g[fill="#E6E3DA"] path');
-    // The map's tone at ×1 matches design 02 (the map compared by style, CLAUDE.md §10 Phase 11): the
+    // The map's tone at ×1 matches design 02 (the map compared by style): the
     // map body between the filter bar and the legend, at the same place in both images.
     const tone = await mapTone(page, { x: 262, y: 144, width: 792, height: 450 }, '02-command.png', { x: 262, y: 144, width: 792, height: 450 });
     console.info(`[02] map tone built ${JSON.stringify(tone.built)} design ${JSON.stringify(tone.design)}`);

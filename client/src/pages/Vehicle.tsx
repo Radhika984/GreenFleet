@@ -11,7 +11,7 @@ import { healthChart, moduleFill, tempChart, type HealthMonth } from '../vehicle
 import '../fleet/fleet.css';
 
 /**
- * Vehicle (Vehicle.dc.html; screenshots 12–15; design-lock §3.5): the battery pack and live stats at
+ * Vehicle (screenshots 12–15): the battery pack and live stats at
  * 1 Hz, battery health and today's temperature, predicted maintenance, today's trips, and work orders.
  */
 

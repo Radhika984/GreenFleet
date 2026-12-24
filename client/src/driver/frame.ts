@@ -1,4 +1,4 @@
-/** Driver map framing (design-lock §7.3): the route from the van to its target, clear of the turn box and the ETA pill. */
+/** Driver map framing: the route from the van to its target, clear of the turn box and the ETA pill. */
 
 export type Pt = [number, number];
 /** Centre in map metres and pixels per metre. */
@@ -51,6 +51,6 @@ export function inText(m: number): string {
   return m < 15 ? 'now' : `in ${m < 100 ? Math.round(m / 10) * 10 : Math.round(m / 50) * 50} m`.replace('in 1000 m', 'in 1.0 km');
 }
 
-/** "6 min · 1.6 km", with " · 30×" while an incident van runs in demo time (design-lock §5.10). */
+/** "6 min · 1.6 km", with " · 30×" while an incident van runs in demo time. */
 export const etaText = (min: number, distM: number, timeScale: number): string =>
   `${min} min · ${(distM / 1000).toFixed(1)} km${timeScale > 1 ? ` · ${timeScale}×` : ''}`;

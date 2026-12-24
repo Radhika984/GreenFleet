@@ -6,7 +6,7 @@ import { EvDefs } from '../shell/VanTop';
 import { ahead, fitRoute, glide, toScreen, zoomFor, type Frame, type Pt } from './frame';
 
 /**
- * The Driver map (Driver.dc.html; design-lock §7.3): the van, its real route and its target on the
+ * The Driver map: the van, its real route and its target on the
  * real roads, north up. It re-fits as the route changes and follows the van between the 1 Hz positions.
  */
 

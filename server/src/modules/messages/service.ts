@@ -10,7 +10,7 @@ import { Van } from '../vans/model.js';
 import { Message } from './model.js';
 
 /**
- * Message driver (EXT-CMD-12, design-lock §5.4, §5.5). The message is stored, then pushed to
+ * Message driver (EXT-CMD-12). The message is stored, then pushed to
  * the van's room as `driver:push` kind `message` (the Driver app and the simulated phone,
  * which confirms it like any push). `delivered` = the driver's app or phone was connected
  * when it was sent. Messaging a driver acknowledges their open reports.
@@ -61,7 +61,7 @@ export class MessageService {
     return { id: message.id, sentAt: message.sentAt, delivered };
   }
 
-  /** The driver tapped the card (design-lock §5.5): it is marked read and disappears. */
+  /** The driver tapped the card: it is marked read and disappears. */
   async markRead(id: string, driver: { userId: string; vanId: string | null }): Promise<void> {
     if (!Types.ObjectId.isValid(id) || !driver.vanId) throw new AppError(404, 'NOT_FOUND', 'Message not found.');
     const mine = { _id: new Types.ObjectId(id), vanId: driver.vanId, toUserId: new Types.ObjectId(driver.userId) };

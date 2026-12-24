@@ -5,14 +5,14 @@ import { useSession, type Me } from '../lib/session';
 import { Google, IconAlert, Microsoft } from '../shell/icons';
 import { HeroFigure, LoginHero } from '../shell/LoginHero';
 
-/** Login.dc.html (screenshots 01, 01b). */
+/** Sign in (screenshots 01, 01b). */
 
 interface Providers { google: boolean; microsoft: boolean; demo: boolean }
 export interface Hero { marginC: number | null; decisionS: number | null; incidentCode: string | null; seeded: boolean }
 type Provider = 'google' | 'microsoft';
 const LABEL: Record<Provider, string> = { google: 'Google', microsoft: 'Microsoft' };
 
-/** Messages for the OAuth redirect back to /login?error=… (CLAUDE.md §4, design-lock §3.1 and L5). */
+/** Messages for the OAuth redirect back to /login?error=…. */
 export function oauthMessage(error: string | null, provider: string | null): string | null {
   if (!error) return null;
   const name = provider === 'microsoft' ? 'Microsoft' : provider === 'google' ? 'Google' : 'That';
@@ -25,7 +25,7 @@ export function oauthMessage(error: string | null, provider: string | null): str
   }
 }
 
-/** "6.6°C" and "0.4 s" from the measured values; "—" until an incident exists (design-lock §8.1). */
+/** "6.6°C" and "0.4 s" from the measured values; "—" until an incident exists. */
 export function heroFigures(h: Hero | null): { margin: string; decision: string } {
   const margin = h?.marginC == null ? '—' : `${h.marginC.toFixed(1)}°C`;
   const s = h?.decisionS;

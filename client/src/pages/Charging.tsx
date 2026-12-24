@@ -14,7 +14,7 @@ import '../fleet/fleet.css';
 import '../charging/charging.css';
 
 /**
- * Charging (Charging.dc.html; screenshots 16, 17; design-lock §3.6): the 8 depot bays, today's plan
+ * Charging (screenshots 16, 17): the 8 depot bays, today's plan
  * with the real Smart scheduling switch, and the public hubs.
  */
 

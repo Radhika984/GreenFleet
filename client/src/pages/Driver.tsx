@@ -12,7 +12,7 @@ import { IconBell, IconCheck } from '../shell/icons';
 import '../driver/driver.css';
 
 /**
- * Driver app (Driver.dc.html; screenshots 22-25; design-lock §3.9, §4, §5.5, §5.7): Now, Today and
+ * Driver app (screenshots 22-25): Now, Today and
  * My van for the driver's own van. A dispatcher opens any van's app read-only with `?van=`.
  */
 

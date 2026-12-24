@@ -170,7 +170,7 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
   let code = '';
 
   it('detects the real fault, reroutes to a scored real hub, pushes to the driver and times the first ack', async () => {
-    // Inject only while EV-07 is driving (CLAUDE.md, demo mode).
+    // Inject only while EV-07 is driving.
     expect(await until(() => (rt.ingest.vans.get('EV-07')?.last.spd ?? 0) > 3 && !rt.ops.initialisingFleet, 60_000)).toBe(true);
     await rt.faults.inject('EV-07', 4);
     expect(await until(async () => !!(await Incident.findOne({ vanId: 'EV-07', type: 'battery_heat' }).lean()), 120_000, 500)).toBe(true);

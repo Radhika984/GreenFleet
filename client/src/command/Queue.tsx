@@ -8,7 +8,7 @@ import { Dot, toneColours } from '../shell/ListItem';
 import type { AttentionCard, Option } from './types';
 
 /**
- * The needs-attention queue (Main.dc.html; design-lock §3.2, L1, §5.3, §5.4, §8): critical first,
+ * The needs-attention queue: critical first,
  * then newest. Cards for High pack temperature, Telemetry delayed and Driver report are not drawn
  * in the design; they use the Idle card's pattern.
  */
@@ -16,7 +16,7 @@ import type { AttentionCard, Option } from './types';
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
-/** Station names in running text: shortened above 32 characters (design-lock §6). */
+/** Station names in running text: shortened above 32 characters. */
 export function shortName(name: string): string {
   if (name.length <= 32) return name;
   const i = name.indexOf(' - ');
@@ -53,7 +53,7 @@ function Panel({ label, title, sub, children }: { label: string; title: string; 
   );
 }
 
-/** Choose another (design-lock §5.3): up to 3 real options as radio rows, the best checked. */
+/** Choose another: up to 3 real options as radio rows, the best checked. */
 function ChooseAnother({ card, onClose, onDone }: { card: AttentionCard; onClose: () => void; onDone: () => void }) {
   const [opts, setOpts] = useState<Option[] | null>(null);
   const [pick, setPick] = useState('');
@@ -108,7 +108,7 @@ function ChooseAnother({ card, onClose, onDone }: { card: AttentionCard; onClose
   );
 }
 
-/** Message driver (design-lock §5.4). */
+/** Message driver. */
 export function MessagePanel({ vanId, driver, onClose }: { vanId: string; driver: string | null; onClose: () => void }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);

@@ -4,7 +4,7 @@ import type { Logger } from '../../core/log.js';
 import { Notification } from './model.js';
 
 /**
- * The bell (EXT-CMD-06, design-lock §5.2): the latest 8 events as Incident list-item rows,
+ * The bell (EXT-CMD-06): the latest 8 events as Incident list-item rows,
  * an unread count per dispatcher, "Mark all read". New rows go to the `org` room live.
  */
 

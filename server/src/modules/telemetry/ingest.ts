@@ -28,7 +28,7 @@ import { retryingJob, type RetryingJob } from '../../jobs/retry.js';
 export type VanStatus = 'moving' | 'charging' | 'depot' | 'watch' | 'critical';
 export type Activity = 'driving' | 'at_drop' | 'idle' | 'queued' | 'charging' | 'depot' | 'stopped';
 
-export const STALE_MS = 3 * 60_000; // Alert rule default (CLAUDE.md §4); the rule value comes from settings in M10
+export const STALE_MS = 3 * 60_000; // Alert rule default; the rule value comes from settings in M10
 export const DEPOT_RADIUS_M = 150;
 export const DEFAULT_KWH_PER_KM = 0.138; // before 14 days of data exist (data-api §7)
 const MAX_GAP_S = 5; // longer gaps between messages count no energy (lost samples)

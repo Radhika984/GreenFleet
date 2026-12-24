@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 
-/** The dark page hero with its contour lines (Fleet, Vehicle, Charging, Sustainability; design-lock §1.1). */
+/** The dark page hero with its contour lines (Fleet, Vehicle, Charging, Sustainability). */
 export function Hero({ children, style, label }: { children: ReactNode; style?: CSSProperties; label?: string }) {
   return (
     <section aria-label={label} className="gf-dark-hero" style={style}>

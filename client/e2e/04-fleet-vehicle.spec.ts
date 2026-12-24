@@ -3,7 +3,7 @@ import { expect, type Page } from '@playwright/test';
 import { compareWithDesign, demoReset, failUntilTryAgain, HEIGHT, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
- * Fleet and Vehicle (Fleet.dc.html, Vehicle.dc.html; screenshots 09–15) on the live simulated fleet:
+ * Fleet and Vehicle (screenshots 09–15) on the live simulated fleet:
  * the roster, the table and its controls, Add vehicle; then a van with a real injected overheat, its
  * pack at 1 Hz, health, temperature, trips and a real work order.
  */
@@ -94,7 +94,7 @@ test.describe('Fleet (09–11)', () => {
     for (const t of await rows.locator('td:nth-child(2)').allTextContents()) expect(['Ready', 'On route', 'Charging']).not.toContain(t);
     await expect(page.getByTestId('roster').locator(`a[href="/vehicles/${inc.vanId}"]`)).toHaveAttribute('data-status', 'critical');
     await shot(page, G, 'fleet-needs-attention-1440');
-    // 10 and 11 draw Next as active with one page only; ours is disabled there (design-lock), so its text is masked with the rest.
+    // 10 and 11 draw Next as active with one page only; ours is disabled there, so its text is masked with the rest.
     const n = await rows.count();
     await compareWithDesign(page, info, '10-fleet-needs-attention.png', { regions: (await fleetRegions(page, 403 + 53 * n)).slice(0, 5), masks: fleetMasks(page), maxRatio: 0.01 });
     await page.getByLabel('Search vehicles').fill(driver);

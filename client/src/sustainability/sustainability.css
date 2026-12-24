@@ -1,4 +1,4 @@
-/* Sustainability (Sustainability.dc.html) and its print page (design-lock §5.11). */
+/* Sustainability and its print page. */
 .gf-periods { display: flex; gap: 2px; padding: 3px; background: #ECEAE3; border-radius: 10px; }
 .gf-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 500; flex: none; box-sizing: border-box; }
 .gf-range { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

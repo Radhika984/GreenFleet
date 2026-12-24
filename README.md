@@ -75,9 +75,8 @@ create your dispatcher account and print a one-time set-password link in the ter
 
 - [`docs/requirements.md`](docs/requirements.md): requirement IDs and the traceability matrix.
 - [`docs/architecture.md`](docs/architecture.md) and [`docs/data-api.md`](docs/data-api.md): modules, collections, APIs, socket events, the MQTT ACL and the storage budget.
-- [`docs/design-lock.md`](docs/design-lock.md): how each screen and state maps to the design.
 - [`docs/decisions.md`](docs/decisions.md): decisions made along the way, with reasons.
-- [`docs/phase13-acceptance.md`](docs/phase13-acceptance.md): the final acceptance audit and test results.
+- [`docs/testing.md`](docs/testing.md): test types, latest results, browsers, the sweep and backtest, and what isn't tested.
 - [`docs/interview-notes.md`](docs/interview-notes.md): how to demo it and what to talk about.
 
 ## Data and licences

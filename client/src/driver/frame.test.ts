@@ -4,7 +4,7 @@ import { ahead, etaText, fitRoute, glide, inText, MIN_SPAN_M, toScreen, zoomFor,
 const W = 358;
 const H = 270;
 
-describe('driver map framing (design-lock §7.3)', () => {
+describe('driver map framing', () => {
   it('keeps every point of a route clear of the edges, the turn box and the ETA pill', () => {
     const routes: Pt[][] = [
       [[0, 0], [1600, 0]], [[0, 0], [0, 4000]], [[3000, 2000], [2500, 2600], [5200, 7000]], [[100, 100], [900, 160], [40, 2100]],

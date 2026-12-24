@@ -7,7 +7,7 @@ import { Logo } from '../shell/icons';
 import { CarbonHero, isPeriod, Method, ScoreCard, subtitle, type CarbonPeriod } from '../sustainability/parts';
 import '../fleet/fleet.css';
 
-/** The Sustainability report (design-lock §5.11): a print page of the same figures; "Save as PDF" makes the file. */
+/** The Sustainability report: a print page of the same figures; "Save as PDF" makes the file. */
 export function Report() {
   const { me } = useSession();
   const [query] = useSearchParams();

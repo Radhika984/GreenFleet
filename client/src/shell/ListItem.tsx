@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 
-/** Incident list item (Incident.dc.html; design-lock §1.4), reused by search and notifications (§5.1, §5.2). */
+/** Incident list item, reused by search and notifications. */
 
 export type Tone = 'critical' | 'watch' | 'ok' | 'charging' | 'accent' | 'moving' | 'depot' | 'neutral' | string;
 
@@ -33,7 +33,7 @@ interface Props {
   sub?: ReactNode;
   time?: string;
   selected?: boolean;
-  /** Unread notification rows use the "Why" table's row tint (§5.2). */
+  /** Unread notification rows use the "Why" table's row tint. */
   tint?: boolean;
   onClick?: () => void;
   onMouseEnter?: () => void;
@@ -41,7 +41,7 @@ interface Props {
   role?: string;
   ariaSelected?: boolean;
   titleAttr?: string;
-  /** One line with an ellipsis (search and notification rows, design-lock §6). The Incidents list wraps, as designed. */
+  /** One line with an ellipsis (search and notification rows). The Incidents list wraps, as designed. */
   ellipsis?: boolean;
 }
 

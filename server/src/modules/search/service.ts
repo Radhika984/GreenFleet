@@ -7,7 +7,7 @@ import type { Activity, Ingest, VanStatus } from '../telemetry/ingest.js';
 import { Van } from '../vans/model.js';
 
 /**
- * Search / Ctrl K (EXT-SH-04, design-lock §5.1): vans by code or plate (also the plate's digits:
+ * Search / Ctrl K (EXT-SH-04): vans by code or plate (also the plate's digits:
  * "4821" finds UP16 EV 4821), drivers by name, incidents by code. At most 8 rows: vans first,
  * then drivers, then incidents (newest first). Matching is case-insensitive "contains" on an
  * escaped literal, never a user-supplied pattern.
@@ -15,7 +15,7 @@ import { Van } from '../vans/model.js';
 
 export interface SearchRow {
   type: 'van' | 'driver' | 'incident';
-  /** The kind line (design-lock §5.1): "Vehicle", "Driver" or "Incident · {type}". */
+  /** The kind line: "Vehicle", "Driver" or "Incident · {type}". */
   kind: string;
   title: string;
   sub: string;

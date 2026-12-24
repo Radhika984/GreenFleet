@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { compareWithDesign, failUntilTryAgain, HEIGHT, incidentDetail as detail, layoutChecks, overheat, shot, signInDemo, useServerClock, WIDTHS, test, type Region } from './helpers';
 
 /**
- * Incidents (Incident.dc.html; screenshots 06, 07, 08): a real injected overheat, rerouted by
+ * Incidents (screenshots 06, 07, 08): a real injected overheat, rerouted by
  * Autopilot, on its own page; the override; the resolved list; every control. The seeded resolved
  * incidents (INC-2401 to 2405) are stable and carry the states that a live one passes in seconds.
  */
@@ -56,7 +56,10 @@ test.describe('Incidents (06–08)', () => {
     const sub = (await facts.filter({ hasText: 'Forecast' }).first().textContent())!;
     const m = /trend [+−](\d+\.\d)°C\/min( · demo time ×30)?$/.exec(sub);
     expect(m, `the forecast's trend line: ${sub}`).not.toBeNull();
-    expect(Number(m![1])).toBeLessThan(5);
+    // The pack is the mean of 12 modules; the injected fault heats the faulty one at 10 °C/min, its two neighbours
+    // at 8 and the other nine at 6, so the real rise starts at (10 + 2×8 + 9×6) / 12 = 6.7 °C/min and slows as
+    // cooling catches up; driving adds well under 1. A paced trend (the old bug) read 17.2.
+    expect(Number(m![1])).toBeLessThan(7.5);
     const chart = page.locator('svg[role="img"]').filter({ has: page.locator('[data-part="measured"]') });
     const read = () => chart.evaluate((svg) => {
       const pts = (p: string) => svg.querySelector(`[data-part="${p}"]`)!.getAttribute('points')!.split(' ').map((q) => q.split(',').map(Number));

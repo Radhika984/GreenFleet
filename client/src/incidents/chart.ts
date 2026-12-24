@@ -1,5 +1,5 @@
 /**
- * Geometry of the Incident chart (Incident.dc.html: viewBox 640 × 220, plot x 40–612, the limit at
+ * Geometry of the Incident chart (the design's viewBox 640 × 220, plot x 40–612, the limit at
  * y 56 and the lowest grid line at y 164). With the design's data (35–50 °C, 14:02–14:35) every
  * coordinate is the design's own; colder, hotter or shorter data stretch the same frame.
  */

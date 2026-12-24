@@ -8,7 +8,7 @@ import { SearchPalette } from './Search';
 import './shell.css';
 
 /**
- * Shared shell (design-lock §2): the 232 px sidebar from the sources, identical on every screen
+ * Shared shell: the 232 px sidebar from the sources, identical on every screen
  * except the active item. Below 792 px, where the design's flex-wrap puts the sidebar above the
  * content, it becomes a menu: the same logo block, Search button and items,
  * opened with a button in the Search button's style. No new visual style.

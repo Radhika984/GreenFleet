@@ -9,9 +9,9 @@ import { perMonth, tonnes } from '../sustainability/waterfall';
 import '../fleet/fleet.css';
 
 /**
- * Sustainability (Sustainability.dc.html; screenshots 18, 19; design-lock §3.7): net CO₂ from real km
+ * Sustainability (screenshots 18, 19): net CO₂ from real km
  * and kWh, the scenario sliders on the server's own factors (shared/carbon.ts), the scorecard and
- * the method. The report is a print page of the same parts (§5.11).
+ * the method. The report is a print page of the same parts.
  */
 
 function Scenario({ c }: { c: CarbonPeriod | null }) {

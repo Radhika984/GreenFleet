@@ -1,4 +1,4 @@
-/* Shell layout: values from the sources' <nav> and <main> (design-lock §1.8, §2). */
+/* Shell layout: values from the sources' <nav> and <main>. */
 .gf-root { min-height: 100vh; display: flex; flex-wrap: wrap; background: #F5F4EF; color: #14161A; font-family: var(--sans); font-size: 14px; }
 .gf-side { flex: 1 1 232px; max-width: 100%; box-sizing: border-box; padding: 16px 12px; background: #111317; color: #FFFFFF; display: flex; flex-direction: column; gap: 6px; }
 .gf-side-top { display: flex; align-items: center; gap: 8px; }
@@ -6,7 +6,7 @@
 .gf-spacer { flex: 1; min-height: 24px; }
 .gf-main { flex: 999 1 560px; min-width: 0; padding: 18px 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
 .gf-main.cmd { padding-bottom: 24px; }
-/* Incidents: its two columns carry their own padding (Incident.dc.html). */
+/* Incidents: its two columns carry their own padding. */
 .gf-main.flush { padding: 0; }
 .gf-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

@@ -1,5 +1,5 @@
 /**
- * Map area, depot and projection (CLAUDE.md §4, design-lock §7).
+ * Map area, depot and projection.
  * Projection: equirectangular, x scaled by cos(centre latitude); metres, origin at the
  * area's north-west corner, y pointing south (SVG orientation).
  */

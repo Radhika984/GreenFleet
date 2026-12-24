@@ -7,7 +7,7 @@ export interface ApiErrorBody {
   retryAfterS?: number;
 }
 
-/** "Can't reach GreenFleet" (CLAUDE.md §4 login messages): the request never got an answer. */
+/** "Can't reach GreenFleet": the request never got an answer. */
 export const UNREACHABLE = "Can't reach GreenFleet right now. Check your connection and try again.";
 
 export class ApiError extends Error {
@@ -21,7 +21,7 @@ export class ApiError extends Error {
 
 type Listener = () => void;
 const unauthorised = new Set<Listener>();
-/** Called on any 401 from a signed-in request, so the app can send the user to /login (design-lock §8.3). */
+/** Called on any 401 from a signed-in request, so the app can send the user to /login. */
 export function onUnauthorised(fn: Listener): () => void {
   unauthorised.add(fn);
   return () => unauthorised.delete(fn);

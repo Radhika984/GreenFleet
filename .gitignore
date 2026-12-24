@@ -24,3 +24,18 @@ blob-report/
 
 # In-memory MongoDB test folders (normally in %TEMP%, never in the repo)
 mongo-mem-*/
+
+# Working files kept locally, not part of the published project
+/CLAUDE.md
+/START-HERE.md
+/docs/master-prompt.md
+/docs/projects.pdf
+/docs/review-pre-phase8.md
+/docs/visual-review.md
+/docs/visual-review/
+/docs/design-lock.md
+/docs/phase7-api-test-report.md
+/docs/phase9-11-report.md
+/docs/phase13-acceptance.md
+/design/README.md
+/design/source/

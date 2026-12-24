@@ -28,7 +28,7 @@ export function filterRows(rows: VanRow[], tab: Tab, q: string): VanRow[] {
   return sortRows(rows).filter((v) => inTab(v, tab) && (!s || `${v.code} ${v.plate} ${v.driver ?? ''}`.toLowerCase().includes(s)));
 }
 
-/** The pill text: a van that stopped reporting says so (design-lock §5.9). */
+/** The pill text: a van that stopped reporting says so. */
 export const pillText = (v: VanRow): string => (v.stale ? (v.staleMin !== null ? `No data ${v.staleMin} min` : 'No data') : v.statusText);
 
 const cell = (v: string | number | null): string => {

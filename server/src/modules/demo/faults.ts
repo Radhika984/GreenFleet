@@ -10,7 +10,7 @@ import { DemoVan } from './model.js';
 export const DEMO_PACE = 30;
 
 /**
- * Injected demo faults (CLAUDE.md "Demo mode"). The server is the only sender of
+ * Injected demo faults. The server is the only sender of
  * `inject_fault`, so it knows which vans run an injected fault: incidents on those vans are
  * labelled `injected` ("Injected demo fault"). Faults and demo pacing are saved (`demoVans`), so
  * they survive a server restart, and re-applied after every simulator (re)initialisation, which

@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 /**
  * Phase 8 e2e: the real server on an in-memory MongoDB seeded from the cached OSM / OCM downloads
  * (server/test/e2e/stack.ts, port 4100), and Vite on 5174 proxying to it. Widths 390, 768 and
- * 1440 px are covered inside the specs (design-lock §1.8). Runs one worker: every spec shares one
+ * 1440 px are covered inside the specs. Runs one worker: every spec shares one
  * live simulation, as the hosted demo does.
  *
  * Browsers: Chromium while a screen is developed (`--project=chromium`); the

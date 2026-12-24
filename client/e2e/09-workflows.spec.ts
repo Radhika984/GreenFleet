@@ -37,8 +37,8 @@ test('a fault from detection to repair: rerouted, driven to the charger, resolve
   const inc = await overheat(page);
   let late = 0;
   await page.goto(`/incidents/${inc.code}`);
-  // The page follows the incident by itself, without a reload.
-  await expect(page.locator('[data-event="acknowledged"]')).toBeVisible({ timeout: 60_000 });
+  // The page follows the incident by itself, without a reload. The simulated driver confirms within 6–90 s.
+  await expect(page.locator('[data-event="acknowledged"]')).toBeVisible({ timeout: 100_000 });
   // An overheated van is slow (its BMS limits the power), and may have 12 km to go: minutes, even at 30×.
   // The arrival shown keeps up with it: never left behind by more than one check and its smallest step.
   const ahead = await page.evaluate(() => Date.now()) - Date.now(); // the server's clock

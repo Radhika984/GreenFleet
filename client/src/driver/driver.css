@@ -1,4 +1,4 @@
-/* Driver app (Driver.dc.html): exact at 390 × 844; full-bleed below 430 px, a centred phone column above (design-lock §3.9, L4). */
+/* Driver app: exact at 390 × 844; full-bleed below 430 px, a centred phone column above. */
 .dr-page { min-height: 100dvh; display: flex; justify-content: center; align-items: center; background: #EDEDED; }
 .dr { position: relative; width: 390px; height: min(844px, 100dvh); box-sizing: border-box; background: #F5F4EF; color: #14161A; font-family: var(--sans); font-size: 15px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 0 0 1px rgba(20, 22, 26, .12), 0 2px 8px rgba(20, 22, 26, .12); }
 @media (max-width: 430px) {

@@ -1,6 +1,6 @@
 /*
  * Foundations: tokens and the shared classes, copied from the <helmet><style> blocks of
- * design/source/*.dc.html (design-lock §1). Values are exact; nothing here is new styling.
+ * the design's HTML sources. Values are exact; nothing here is new styling.
  */
 @import '@fontsource/ibm-plex-sans/400.css';
 @import '@fontsource/ibm-plex-sans/500.css';
@@ -55,7 +55,7 @@ button { cursor: pointer; }
 .btn:hover { background: #F5F4EF; color: #14161A; }
 .btn.pri { background: #14161A; border-color: #14161A; color: #FFFFFF; }
 .btn.pri:hover { background: #2A2D33; color: #FFFFFF; }
-/* Disabled .btn (design-lock §1.4, as Fleet "Previous"). */
+/* Disabled .btn. */
 .btn:disabled, .btn[aria-disabled='true'] { color: #9AA0A8; background: #FFFFFF; border-color: #D5D1C6; cursor: default; }
 .btn.pri:disabled { color: #9AA0A8; background: #FFFFFF; border-color: #D5D1C6; }
 
@@ -71,7 +71,7 @@ button { cursor: pointer; }
 /* Success strip (03, 15). */
 .okstrip { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 9px; background: #E6F4EE; color: #13795B; font-size: 13px; font-weight: 500; box-sizing: border-box; }
 
-/* Login (Login.dc.html helmet). */
+/* Login (the Login design's helmet). */
 .login .fld { height: 44px; border-radius: 10px; border: 1px solid #D5D1C6; background: #FFFFFF; color: #14161A; padding: 0 12px; font-size: 14px; box-sizing: border-box; width: 100%; }
 .login .fld:focus { outline: none; border-color: #2347E6; box-shadow: 0 0 0 3px #DCE3FB; }
 .login .btn { display: flex; gap: 10px; height: 44px; padding: 0; border-radius: 10px; font-size: 14px; }
@@ -85,7 +85,7 @@ button { cursor: pointer; }
 }
 
 /* Login / Set password hero map (LoginHero). Side by side (>= 960 px) it fills the hero, as in
-   Login.dc.html. Stacked (< 960 px; ) the headline spans the hero, so the map is
+   the Login design. Stacked (< 960 px; ) the headline spans the hero, so the map is
    anchored below the headline (.gf-hero-anchor, the paragraph's box) and scaled (--w, the map's width)
    so the charger, the dashed route and the van markers (viewBox y 222-494) sit between the headline
    and the stats while the map still covers the hero (its drawing spans viewBox x -20..720, y -20..920).
@@ -119,5 +119,5 @@ button { cursor: pointer; }
 /* A text button in the design's link style ("Message driver" on the Command idle card, which acts in place). */
 .gf-link { padding: 0; border: 0; background: none; color: #2347E6; text-decoration: underline; font: inherit; cursor: pointer; }
 .gf-link:hover { color: #1B39C2; }
-/* Neutral note box (the Incident "Cost of the detour" box style): message panel with no driver (design-lock §5.4). */
+/* Neutral note box (the Incident "Cost of the detour" box style): message panel with no driver. */
 .notebox { padding: 10px 12px; border-radius: 10px; background: #F5F4EF; color: #4A505A; font-size: 13px; line-height: 1.45; }

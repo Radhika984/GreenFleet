@@ -1,4 +1,4 @@
-/* Settings (Settings.dc.html): section links, number fields and the rule cards; every section uses the same parts. */
+/* Settings: section links, number fields and the rule cards; every section uses the same parts. */
 .sn { display: block; height: 36px; line-height: 36px; padding: 0 10px; border-radius: 8px; color: #4A505A; text-decoration: none; font-size: 13px; }
 .sn:hover { color: #14161A; }
 .sn.on { background: #FFFFFF; color: #14161A; font-weight: 500; box-shadow: 0 0 0 1px #E6E3DB; }

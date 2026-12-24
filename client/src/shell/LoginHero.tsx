@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Logo } from './icons';
 
 /**
- * The dark hero of Login.dc.html, shared by Sign in and Set password. `children` are the three bottom figures.
+ * The dark hero of the Login design, shared by Sign in and Set password. `children` are the three bottom figures.
  * The headline and paragraph max-widths (424, 432 px) give the design's line breaks in IBM Plex
  * ("Catch the problem / before the driver does."; "…routes for / …small problems / before…"; owner,
  * 18 Dec 2026): measured in Plex, the lines fit at 401 and 422 px and the next word overflows at 453 and 442.

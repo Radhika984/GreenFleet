@@ -7,7 +7,7 @@ const SANS = "'IBM Plex Sans', system-ui, sans-serif";
 const MONO = "'IBM Plex Mono', ui-monospace, monospace";
 
 /**
- * The Command map card (Main.dc.html; design-lock §3.2, §7): real OpenStreetMap layers in the
+ * The Command map card: real OpenStreetMap layers in the
  * design's light cartographic style, "cover" framing, zoom ×1–×3.4 with clamped pan, vans
  * interpolated between the 1 Hz positions and rotated to heading, trails, chargers, the depot,
  * the reroute line and the critical van's tag. Strokes and markers keep their designed pixel size
@@ -18,7 +18,7 @@ export type Filter = 'all' | 'moving' | 'charging' | 'attention';
 
 export const VAN_COLOUR: Record<VanStatus, string> = { moving: '#14161A', charging: '#0B7C8C', depot: '#14161A', watch: '#D98A0B', critical: '#E8492F' };
 
-/** Opacity per marker group for a filter (Main.dc.html renderVals). */
+/** Opacity per marker group for a filter (the Command design's renderVals). */
 export function groupOpacity(f: Filter) {
   const show = (k: Filter) => (f === 'all' || f === k ? 1 : 0.15);
   return { moving: show('moving'), charging: show('charging'), attention: f === 'all' || f === 'attention' || f === 'moving' ? 1 : 0.15, route: f === 'charging' ? 0.15 : 1, depot: f === 'all' ? 1 : 0.15 };
@@ -64,10 +64,10 @@ const NSS = { vectorEffect: 'non-scaling-stroke' } as const;
 /**
  * Labels as designed (11/600, uppercase, letter-spacing 2.4): the river and OSM places (road names are
  * the Driver map's), ≤ 18 characters, overlaps dropped by priority with a gap that keeps the
- * design's sparse density (design-lock §6; the set shown is decided in Phase 8).
+ * design's sparse density (the set shown is decided in Phase 8).
  */
 function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number, number], cw: number, ch: number, overlays: Box[] = []) {
-  // Design density (Main.dc.html: 4 places and the river on the map): wide gaps, at most 6 places,
+  // Design density (the Command design: 4 places and the river on the map): wide gaps, at most 6 places,
   // and nothing under the overlays (filters on top, legend and attribution at the bottom).
   const GAP = 56;
   const MAX_PLACES = 6;
@@ -163,7 +163,7 @@ export function MapCard(p: Props) {
   const H = p.meta?.size.h ?? 1;
   const factors = useMemo(() => (p.meta?.zooms ?? []).map((z) => z.factor ?? 1), [p.meta]);
   const factor = factors[p.zoom] ?? 1;
-  const s = Math.max(size.w / W, size.h / H) * factor; // "cover" at ×1 (design-lock §7.2)
+  const s = Math.max(size.w / W, size.h / H) * factor; // "cover" at ×1
 
   // The area's top edge may come down as far as the filter bar's bottom, so a
   // charger at the top of the area can sit below the bar (on a phone "cover" leaves no other room).

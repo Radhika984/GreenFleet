@@ -30,7 +30,7 @@ export async function signInDemo(page: Page, role: 'dispatcher' | 'driver'): Pro
   expect(r.status(), await r.text()).toBe(200);
 }
 
-/** No horizontal page overflow (design-lock §1.8). */
+/** No horizontal page overflow. */
 export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
   expect(o.sw, `page is ${o.sw} px wide in a ${o.w} px window`).toBeLessThanOrEqual(o.w);
@@ -249,12 +249,12 @@ export async function compareWithDesign(
   return res;
 }
 
-/** Map palette (design-lock §7.4) for the map-tone comparison: each pixel goes to the nearest colour within 6. */
+/** Map palette for the map-tone comparison: each pixel goes to the nearest colour within 6. */
 export const MAP_PALETTE = { land: '#EEECE5', blocks: '#E6E3DA', parks: '#DDE7D3', water: '#C8DCE5', streets: '#FCFBF9', casing: '#D9D4C7' } as const;
 export type Tone = Record<keyof typeof MAP_PALETTE | 'other', number>;
 
 /**
- * The map's tone (CLAUDE.md §10 Phase 11 "compare the map area by style"): the share
+ * The map's tone: the share
  * of each map colour inside a box of the page and of a design screenshot, in percent. Real roads differ
  * from the design's, so the map is compared by how much land, block, park, water and street it shows.
  */

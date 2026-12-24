@@ -1,4 +1,4 @@
-/** Geometry of the two Vehicle charts (Vehicle.dc.html): the design's frames, fed with real data. */
+/** Geometry of the two Vehicle charts: the design's frames, fed with real data. */
 
 export interface HealthMonth { month: string; sohPct: number; fleetMedianPct: number | null }
 
@@ -57,5 +57,5 @@ export function tempChart(points: [number, number][], band: { lo: number; hi: nu
   return { lo, hi, mid: Math.round((lo + hi) / 2), y, labels, lines, last: points.length ? { x: x(last), y: y(points[points.length - 1]![1]) } : null };
 }
 
-/** The module heat-map fills (design-lock §3.5): green below 40 °C, amber to 43, red from 43. */
+/** The module heat-map fills: green below 40 °C, amber to 43, red from 43. */
 export const moduleFill = (c: number): string => (c >= 43 ? '#D83F26' : c >= 40 ? '#B07E22' : '#2F7D68');

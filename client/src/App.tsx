@@ -14,13 +14,13 @@ import { Report } from './pages/Report';
 import { Settings } from './pages/Settings';
 import { Driver } from './pages/Driver';
 
-/** Routes (CLAUDE.md §7). */
+/** Routes. */
 
-/** Signed-in dispatcher pages (`bare`: without the shell, for the print page). Drivers go to their app; signed-out users to /login (§8.3). */
+/** Signed-in dispatcher pages (`bare`: without the shell, for the print page). Drivers go to their app; signed-out users to /login. */
 function Dispatcher({ children, bare }: { children: ReactNode; bare?: boolean }) {
   const { me } = useSession();
   const loc = useLocation();
-  // While the session is being checked, the shell renders at once with "—" for the user (design-lock §8.1).
+  // While the session is being checked, the shell renders at once with "—" for the user.
   if (me === null) return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
   if (me?.user.role === 'driver') return <Navigate to="/driver" replace />;
   return bare ? <>{children}</> : <Shell>{children}</Shell>;

@@ -14,7 +14,7 @@ import type { IncidentDetail, IncidentItem, IncidentList } from '../incidents/ty
 import '../incidents/incidents.css';
 
 /**
- * Incidents (Incident.dc.html; screenshots 06–08; design-lock §3.3): the open / resolved list, and
+ * Incidents (screenshots 06–08): the open / resolved list, and
  * one incident's facts, chart, timeline and charger scores, all from the server. On narrow screens
  * the list and the incident are separate views (/incidents and /incidents/:id).
  */

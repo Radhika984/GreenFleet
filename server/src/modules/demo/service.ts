@@ -10,7 +10,7 @@ import type { DemoFaults } from './faults.js';
 import { DEMO_STATE_ID, DemoState } from './model.js';
 
 /**
- * Demo injection for the hosted demo (module ⑪; CLAUDE.md "Demo mode"; ).
+ * Demo injection for the hosted demo (module ⑪; ).
  * One simulation is shared by every visitor, so every rule is global, not per user:
  *
  * 1. Auto-inject, once per dispatcher sign-in, about 6 s after Command loads: only if no
@@ -30,7 +30,7 @@ import { DEMO_STATE_ID, DemoState } from './model.js';
  */
 
 export const DEMO_TARGET = 'EV-07';
-/** The design's hot module ("module 4", Vehicle.dc.html), index 3. */
+/** The design's hot module ("module 4" in the Vehicle design), index 3. */
 export const DEMO_MODULE = 3;
 export const AUTO_DELAY_MS = 6_000;
 export const AUTO_COOLDOWN_MS = 10 * 60_000;

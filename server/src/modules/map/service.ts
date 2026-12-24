@@ -8,7 +8,7 @@ import { Route } from '../ops/model.js';
 import { MAP_LAYERS, MapLayer } from './model.js';
 
 /**
- * The map (EXT-MAP-01…04; docs/data-api.md §6.3, design-lock §7): pre-projected, simplified SVG
+ * The map (EXT-MAP-01…04; docs/data-api.md §6.3): pre-projected, simplified SVG
  * geometry per zoom level from the seeded OpenStreetMap layers. The layers do not change until the
  * next seed, so each zoom is read once per process and served with a strong ETag.
  */

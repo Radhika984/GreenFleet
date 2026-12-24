@@ -34,7 +34,7 @@ export function getSocket(): Socket | null {
   return socket;
 }
 
-/** Live-connection state for the live pill (design-lock §8.3 "Reconnecting"). */
+/** Live-connection state for the live pill. */
 export function useConnected(): boolean {
   return useSyncExternalStore(
     (cb) => {
@@ -59,7 +59,7 @@ export function useSocketEvent<T>(event: string, handler: (payload: T) => void):
   }, [event]);
 }
 
-/** Runs `fn` on every (re)connect, so a page re-fetches its snapshot after the live connection returns (§8.3). */
+/** Runs `fn` on every (re)connect, so a page re-fetches its snapshot after the live connection returns. */
 export function useOnReconnect(fn: () => void): void {
   const ref = useRef(fn);
   ref.current = fn;

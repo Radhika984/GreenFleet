@@ -9,7 +9,7 @@ import '../fleet/fleet.css';
 import '../settings/settings.css';
 
 /**
- * Settings (Settings.dc.html; screenshots 20, 21; design-lock §3.8, §5.8): Alert rules as designed,
+ * Settings (screenshots 20, 21): Alert rules as designed,
  * and the other sections built from its cards, rows, fields and switches.
  */
 

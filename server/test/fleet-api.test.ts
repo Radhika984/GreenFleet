@@ -299,7 +299,7 @@ describe('GET /fleet/summary (EXT-CMD-14) and GET /vans (EXT-FLT-01…06)', () =
     for (const v of r.body) expect(['moving', 'charging', 'depot', 'watch', 'critical']).toContain(v.status);
   });
 
-  it('a van that stops reporting says for how long, in the table and on its page (design-lock §5.9)', async () => {
+  it('a van that stops reporting says for how long, in the table and on its page', async () => {
     const live = rt.ingest.vans.get('EV-03')!;
     const before = live.recvAt;
     const get = async () => ({

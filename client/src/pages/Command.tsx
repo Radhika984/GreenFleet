@@ -12,8 +12,8 @@ import { IconSun } from '../shell/icons';
 import '../command/command.css';
 
 /**
- * Command (Main.dc.html; screenshots 02–05; design-lock §3.2): the live map, the needs-attention
- * queue and the KPI row, all from live data. Demo mode (CLAUDE.md §4, no visible UI): the page tells
+ * Command (screenshots 02–05): the live map, the needs-attention
+ * queue and the KPI row, all from live data. Demo mode: the page tells
  * the server it opened (the once-per-sign-in auto-inject), and Shift + O injects the overheat fault
  * on the van selected on the map (default EV-07).
  */
@@ -70,7 +70,7 @@ export function Command() {
 
   useEffect(() => { if (me) setAutopilot((a) => a ?? me.org.autopilot); }, [me]);
 
-  // ---- snapshot (on load and on every reconnect, design-lock §8.3) ----
+  // ---- snapshot (on load and on every reconnect) ----
   const loadCards = useCallback(() => {
     api<AttentionCard[]>('/incidents/attention').then((c) => { setCards(c); setCardsFailed(false); }, () => setCardsFailed(true));
   }, []);

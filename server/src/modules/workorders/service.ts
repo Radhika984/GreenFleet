@@ -16,7 +16,7 @@ import { Van } from '../vans/model.js';
 import { WorkOrder, Workshop, WorkshopQueue } from './model.js';
 
 /**
- * Work orders (EXT-VEH-08, design-lock §3.5 screens 14–15, A9).
+ * Work orders (EXT-VEH-08).
  *
  * Draft: the next number (A9: shown as a preview, assigned atomically on create), the task
  * prefilled from the incident or the van's next predicted maintenance item, the org's

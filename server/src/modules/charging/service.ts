@@ -16,7 +16,7 @@ import { baseRate, intervalCost, splitCost } from './tariff.js';
 
 /**
  * Charging (module ⑧): the plan, the depot bays and the public hubs as the Charging screen
- * shows them (design-lock §3.6), the Smart scheduling switch and Settings › Charging policy.
+ * shows them, the Smart scheduling switch and Settings › Charging policy.
  *
  * The plan is re-made every quarter hour, when a van plugs in or unplugs, on an urgent stop,
  * and when the switch or the policy changes. Both plans are always computed, so the stats can

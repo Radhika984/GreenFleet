@@ -135,7 +135,7 @@ export class AuthService {
     return this.issue(u as UserLike, 'demo', false);
   }
 
-  /** OAuth: signs in an existing active user only (CLAUDE.md §4). Returns null when there is none. */
+  /** OAuth: signs in an existing active user only. Returns null when there is none. */
   async oauthLogin(
     provider: 'google' | 'microsoft',
     id: { subject: string; email: string | null; canLinkByEmail: boolean },

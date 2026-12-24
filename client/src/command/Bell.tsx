@@ -8,7 +8,7 @@ import { ListItem } from '../shell/ListItem';
 import type { NotificationRow } from './types';
 
 /**
- * Notifications bell (Main.dc.html; design-lock §5.2): the red dot while anything is unread, and a
+ * Notifications bell: the red dot while anything is unread, and a
  * card under the bell with the latest 8 events as Incident list-item rows (unread rows tinted),
  * "Mark all read", and a click that opens the event and marks it read.
  */

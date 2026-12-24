@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { printAdminLink } from '../src/seed/admin.js';
 
-/** CLAUDE.md §4: the admin set-password link goes to an interactive terminal only, never to logs or files. */
+/** The admin set-password link goes to an interactive terminal only, never to logs or files. */
 describe('printAdminLink (ADMIN_EMAIL)', () => {
   const link = { status: 'link' as const, url: 'http://localhost:5173/invite/secret-token-123', expiresAt: new Date('2030-03-20T00:00:00Z') };
   const tty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');

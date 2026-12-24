@@ -88,7 +88,7 @@ async function expectHero(page: Page, w: number) {
 
 const WRONG = "That email and password don't match. Try again, or use a demo account.";
 
-/** Sign out from the sidebar; on a phone it sits in the menu (design-lock §1.8), opened first. */
+/** Sign out from the sidebar; on a phone it sits in the menu, opened first. */
 async function signOut(page: Page) {
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav).toBeVisible(); // rendered first, so the check below sees the real layout
@@ -104,7 +104,7 @@ test.describe('Login (01, 01b)', () => {
     await expect(page.getByText('Try the demo')).toBeVisible(); // DEMO_MODE is on in the e2e stack
     const hero = await (await page.request.get('/api/public/login-hero')).json();
     // The latest real demo incident (the interview-demo test injects one first), else the latest
-    // seeded one, flagged as seeded (CLAUDE.md §4).
+    // seeded one, flagged as seeded.
     expect(hero.incidentCode).toMatch(/^INC-\d{4}$/);
     expect(typeof hero.seeded).toBe('boolean');
     await expect(page.getByTestId('hero-margin')).toContainText(`${hero.marginC.toFixed(1)}°C`);
@@ -244,7 +244,7 @@ test.describe('Set password (/invite/:token; not in the design)', () => {
   });
 });
 
-test.describe('Shell: sidebar, badge, search (design-lock §2, §5.1)', () => {
+test.describe('Shell: sidebar, badge, search', () => {
   test('sidebar: depot name, user, live open-incident badge, Fleet active on a vehicle page', async ({ page }) => {
     await signInDemo(page, 'dispatcher');
     await page.goto('/command');

@@ -16,7 +16,7 @@ import type { OsmElement, OsmNode, OsmPoint, OsmWay } from './overpass.js';
 import type { WikidataPlace } from './wikidata.js';
 
 /**
- * Map layers per zoom level (design-lock §7.2 and §7.4, D4).
+ * Map layers per zoom level.
  * Zoom factors ×1, ×1.5, ×2.25, ×3.4. At ×1 the 11.2 km area spans about 800 px, so one
  * screen pixel is about 14 m; the simplification tolerance is one screen pixel per level.
  */

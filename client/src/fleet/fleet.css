@@ -1,4 +1,4 @@
-/* Fleet and Vehicle (Fleet.dc.html, Vehicle.dc.html): shared table, hero and form styles, values from the sources. */
+/* Fleet and Vehicle: shared table, hero and form styles, values from the sources. */
 .gf-dark-hero { position: relative; overflow: hidden; background: #14161A; color: #FFFFFF; border-radius: 18px; padding: 22px 24px; display: flex; flex-direction: column; gap: 18px; }
 .btn.gf-on-dark { background: transparent; color: #FFFFFF; border-color: #3A3E46; }
 .btn.gf-on-dark:hover { background: #F5F4EF; color: #14161A; }

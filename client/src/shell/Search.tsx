@@ -5,7 +5,7 @@ import { IconSearch } from './icons';
 import { ListItem } from './ListItem';
 
 /**
- * Search / Ctrl K (design-lock §5.1): a centred white card with the Fleet search field and up to
+ * Search / Ctrl K: a centred white card with the Fleet search field and up to
  * 8 Incident list-item rows. ↑/↓ move, Enter opens, Esc or an outside click closes.
  */
 

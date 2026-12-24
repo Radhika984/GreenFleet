@@ -1,4 +1,4 @@
-/** The closed icon set (design-lock §1.5): paths copied from design/source. No new icon is drawn. */
+/** The closed icon set: paths copied from the design's sources. No new icon is drawn. */
 import type { CSSProperties } from 'react';
 
 interface P {

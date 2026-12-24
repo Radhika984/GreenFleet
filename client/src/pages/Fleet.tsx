@@ -12,7 +12,7 @@ import { IconSearch } from '../shell/icons';
 import '../fleet/fleet.css';
 
 /**
- * Fleet (Fleet.dc.html; screenshots 09–11; design-lock §3.4, §5.6): the roster of every van in its
+ * Fleet (screenshots 09–11): the roster of every van in its
  * live status colour, and the table with tabs, search, pages and CSV export. Add vehicle is an
  * inline panel between the two.
  */
