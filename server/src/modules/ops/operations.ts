@@ -96,7 +96,7 @@ interface OpsVan {
   routeKwhStart: number;
   bayN: number | null;
   /** Module ④: the charger a reroute is driving to (charges there on arrival). */
-  reroute: { kind: 'hub' | 'depot'; chargerId: string | null; powerKw: number } | null;
+  reroute: { kind: 'hub' | 'depot'; chargerId: string | null; powerKw: number; toPct?: number } | null;
   readyAt: number;
   /** When the van was last initialised: its position is known from the first telemetry after this. */
   initAt: number;
@@ -117,6 +117,8 @@ export interface RerouteOption {
   nodeId?: number;
   /** Go after this drop instead of now (low charge, EXT-CMD-09). */
   afterDrop?: { n: number; nodeId: number } | null;
+  /** The top-up the stop charges to (routing/detour.ts topUpPct); default the policy target. */
+  toPct?: number;
 }
 
 interface PendingReroute {
@@ -637,8 +639,9 @@ export class Operations {
 
   /**
    * Module ④ (EXT-RTE-03): sends the van along the optimizer's route to the chosen charger,
-   * replacing its current route; on arrival it charges there to the charging-policy target
-   * (a public hub, or a depot bay), then continues its remaining drops. Resolves once the
+   * replacing its current route; on arrival it charges there (a public hub, or a depot bay) to the
+   * stop's top-up (`toPct`, never above the charging-policy target), then continues its remaining
+   * drops. Resolves once the
    * route command is published.
    * Module ⑧: a depot stop reserves its bay at once (EXT-CHS-01 "reserved"); with `afterDrop`
    * (low charge, EXT-CMD-09) the van first delivers that drop, then takes the route from it.
@@ -673,7 +676,7 @@ export class Operations {
       from: live ? (this.d.planner.placeOf(live.x, live.y) ?? 'On the road') : 'On the road', to: opt.name, drops: [], trip: null, planId: null,
       targetId: opt.kind === 'hub' ? opt.chargerId : 'depot', createdBy, routeId, keepBay,
     });
-    ov.reroute = { kind: opt.kind, chargerId: opt.chargerId, powerKw: opt.powerKw };
+    ov.reroute = { kind: opt.kind, chargerId: opt.chargerId, powerKw: opt.powerKw, ...(opt.toPct !== undefined ? { toPct: opt.toPct } : {}) };
     ov.phase = 'to_charger';
     if (opt.kind === 'depot' && ov.bayN === null) await this.reserveBay(ov);
   }
@@ -735,6 +738,11 @@ export class Operations {
   /** Charging-policy target, % (Settings › Charging policy). */
   get chargeTargetPct(): number {
     return this.targetPct;
+  }
+
+  /** The depot's road node (a reroute stop's top-up counts the way back there). */
+  get depotNodeId(): number {
+    return this.depotNode;
   }
 
   /** Vans at the depot waiting for a bay (charger status, EXT-OCM-04). */
@@ -834,9 +842,10 @@ export class Operations {
           // Arrived at the chosen charger: plug in (a hub may queue the van; the simulator models it).
           const rr = ov.reroute;
           ov.reroute = null;
-          if (rr.kind === 'depot') return this.requestBay(ov);
+          // It charges what the stop was planned for (the top-up), never above the policy target.
+          if (rr.kind === 'depot') return this.requestBay(ov, rr.toPct);
           ov.phase = 'charging';
-          return this.cmd(ov.code, 'charge', { where: 'hub', chargerId: rr.chargerId!, powerKw: rr.powerKw, targetPct: this.targetPct });
+          return this.cmd(ov.code, 'charge', { where: 'hub', chargerId: rr.chargerId!, powerKw: rr.powerKw, targetPct: Math.min(this.targetPct, rr.toPct ?? this.targetPct) });
         }
         if (purpose === 'depot' || purpose === 'charge') {
           ov.phase = 'parked';

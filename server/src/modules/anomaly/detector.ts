@@ -67,7 +67,14 @@ interface Watch {
    * module ≥ 50 °C (then neither the baseline nor the β fit learns from it).
    */
   excessByMin: Map<number, { sum: number; n: number; loadSumD: number; loadSumC: number; loadN: number; mode: Mode; held: boolean }>;
-  temps: { t: number; c: number }[]; // last 5 min+ of 1 Hz pack temperature
+  /**
+   * Last 6 min of pack temperature on the van's own clock (`t` = van time, ms): each sample's clock gap ×
+   * its time scale. Under the demo's 30× pacing a clock second is 30 van seconds, so a fit on clock time
+   * would show a 30× steeper trend; the forecast is fitted here and its crossing converted back to the clock.
+   */
+  temps: { t: number; c: number }[];
+  /** The van's own clock (ms), advanced by clock gap × time scale. */
+  vanT: number;
   chart: [number, number][]; // 10 s points over 30 min
   heat: Episode;
   /** Pack at the guard with z below the rule's z: "High pack temperature" (warning). */
@@ -86,8 +93,11 @@ interface Watch {
     loadAdjC: number;
     beta: { drive: { value: number; source: 'van' | 'fleet' | 'none' }; charge: { value: number; source: 'van' | 'fleet' | 'none' }; r2: number | null };
     loadDiff: Load | null;
+    /** °C per minute of van time: the pack's real rate, also under demo pacing. */
     slopeCPerMin: number | null;
+    /** Clock time (ms) of the crossing, at the time scale in force. */
     forecastAt: number | null;
+    timeScale: number;
   } | null;
 }
 
@@ -155,7 +165,7 @@ export class Detector {
     let w = this.watches.get(v);
     if (!w) {
       w = {
-        cur: null, ewD: null, ewC: null, excessByMin: new Map(), temps: [], chart: [], heat: episode(), packHot: episode(), metric: { discharge: episode(), sagPerKw: episode() },
+        cur: null, ewD: null, ewC: null, excessByMin: new Map(), temps: [], vanT: 0, chart: [], heat: episode(), packHot: episode(), metric: { discharge: episode(), sagPerKw: episode() },
         warm: { since: null, endAt: 0, peakC: 0, maxZ: 0, below: 0, escalated: false },
         rule: { low_charge: false, idle: false, telemetry_delay: false }, last: null,
       };
@@ -188,6 +198,7 @@ export class Detector {
     const w = this.watch(v);
     const mode = modeOf(t.kw, t.spd); // this second's mode: discharge and sag
     const dtS = w.cur ? Math.min(5, (t.t - w.cur.t) / 1000) * t.ts : 0;
+    const vanGapMs = w.cur ? Math.max(0, t.t - w.cur.t) * t.ts : 0; // van time since the last sample
     const parts = loadParts(t.kw);
     w.ewD = ewKwStep(w.ewD, parts.d, dtS);
     w.ewC = ewKwStep(w.ewC, parts.c, dtS);
@@ -218,8 +229,9 @@ export class Detector {
     w.excessByMin.set(mStart, acc);
 
     // History for the forecast and the incident chart.
-    w.temps.push({ t: t.t, c: t.tp });
-    while (w.temps.length > 0 && w.temps[0]!.t < t.t - 6 * 60_000) w.temps.shift();
+    w.vanT += vanGapMs;
+    w.temps.push({ t: w.vanT, c: t.tp });
+    while (w.temps.length > 0 && w.temps[0]!.t < w.vanT - 6 * 60_000) w.temps.shift();
     const lastPoint = w.chart[w.chart.length - 1];
     if (!lastPoint || t.t - lastPoint[0] >= CHART_STEP_MS) w.chart.push([t.t, t.tp]);
     while (w.chart.length > 0 && w.chart[0]![0] < t.t - CHART_SPAN_MS) w.chart.shift();
@@ -239,9 +251,12 @@ export class Detector {
     const zt = xs ? { z: xs.stat.z(excess - loadAdj, 'packExcess'), source: xs.source } : { z: null, source: null };
     const zd = this.z(v, mode, 'discharge', dischargeOf(t.kw, t.spd));
     const zs = this.z(v, mode, 'sagPerKw', sagPerKwOf(live.sag, t.kw));
-    const fc = forecast(w.temps, limitC);
-    const crossSoon = fc.crossAt !== null && fc.crossAt - t.t <= windowMs;
-    w.last = { t: t.t, mode: tMode, z: { packExcess: zt.z, discharge: zd.z, sagPerKw: zs.z }, baseline: zt.source, medianC: med.medianC, excessC: excess, loadAdjC: loadAdj, beta: { drive: { value: bD.beta, source: bD.source }, charge: { value: bC.beta, source: bC.source }, r2: xs?.beta.r2 ?? null }, loadDiff, slopeCPerMin: fc.slopeCPerMin, forecastAt: fc.crossAt };
+    // Fitted on van time; the crossing goes back to the clock at this second's scale (1 except for a
+    // paced demo van, whose arrival is rescaled the same way).
+    const fcVan = forecast(w.temps, limitC);
+    const fc = { ...fcVan, crossAt: fcVan.crossAt === null ? null : t.t + (fcVan.crossAt - w.vanT) / t.ts };
+    const crossSoon = fcVan.crossAt !== null && fcVan.crossAt - w.vanT <= windowMs;
+    w.last = { t: t.t, mode: tMode, z: { packExcess: zt.z, discharge: zd.z, sagPerKw: zs.z }, baseline: zt.source, medianC: med.medianC, excessC: excess, loadAdjC: loadAdj, beta: { drive: { value: bD.beta, source: bD.source }, charge: { value: bC.beta, source: bC.source }, r2: xs?.beta.r2 ?? null }, loadDiff, slopeCPerMin: fc.slopeCPerMin, forecastAt: fc.crossAt, timeScale: t.ts };
 
     // ---- battery heat ------------------------------------------------------------------
     const zHot = zt.z !== null && zt.z >= ruleZ;
@@ -425,11 +440,11 @@ export class Detector {
   }
 
   /** The live chart series of a van: 10 s points over the last 30 min and the current forecast (Incident chart). */
-  series(v: string): { points: [number, number][]; forecastAt: number | null; trendCPerMin: number | null } | null {
+  series(v: string): { points: [number, number][]; forecastAt: number | null; trendCPerMin: number | null; timeScale: number } | null {
     const w = this.watches.get(v);
     if (!w?.last) return null;
-    const { forecastAt, slopeCPerMin } = w.last;
-    return { points: [...w.chart], forecastAt: forecastAt === null ? null : Math.round(forecastAt), trendCPerMin: slopeCPerMin === null ? null : r2(slopeCPerMin) };
+    const { forecastAt, slopeCPerMin, timeScale } = w.last;
+    return { points: [...w.chart], forecastAt: forecastAt === null ? null : Math.round(forecastAt), trendCPerMin: slopeCPerMin === null ? null : r2(slopeCPerMin), timeScale };
   }
 
   /**

@@ -51,6 +51,12 @@ test.describe('Incidents (06–08)', () => {
     await expect(facts.filter({ hasText: 'Driver acknowledged' }).first()).toContainText(/\d+\.\d s/, { timeout: 100_000 }); // the simulated driver takes 6–90 s
     // The forecast: made once the rise is long enough, then the dashed line ends on the 50 °C line.
     await expect(facts.filter({ hasText: 'Forecast' }).first()).toContainText(/50°C at \d\d:\d\d/, { timeout: 60_000 });
+    // The trend is the pack's real rate (°C per minute of van time), never the paced one: under demo time
+    // ×30 it read "+17.2°C/min". A forecast made at demo pace says so.
+    const sub = (await facts.filter({ hasText: 'Forecast' }).first().textContent())!;
+    const m = /trend [+−](\d+\.\d)°C\/min( · demo time ×30)?$/.exec(sub);
+    expect(m, `the forecast's trend line: ${sub}`).not.toBeNull();
+    expect(Number(m![1])).toBeLessThan(5);
     const chart = page.locator('svg[role="img"]').filter({ has: page.locator('[data-part="measured"]') });
     const read = () => chart.evaluate((svg) => {
       const pts = (p: string) => svg.querySelector(`[data-part="${p}"]`)!.getAttribute('points')!.split(' ').map((q) => q.split(',').map(Number));

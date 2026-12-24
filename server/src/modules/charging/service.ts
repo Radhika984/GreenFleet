@@ -242,7 +242,7 @@ export class ChargingService implements ChargingHooks {
    */
   async urgent(u: {
     vanCode: string; kind: 'hub' | 'depot'; chargerId: string | null; bayN: number | null; reason: 'heat' | 'low';
-    arriveAt: number; chargeMin: number; waitMin: number; powerKw: number; incidentCode: string;
+    arriveAt: number; chargeMin: number; waitMin: number; powerKw: number; incidentCode: string; toPct?: number;
   }): Promise<void> {
     const now = this.d.clock.now();
     await ChargingSession.updateMany({ vanId: u.vanCode, status: 'planned', urgent: true }, { $set: { status: 'cancelled' } });
@@ -257,7 +257,7 @@ export class ChargingService implements ChargingHooks {
     await ChargingSession.create({
       orgId: this.d.orgId, date: localDay(new Date(start)), vanId: u.vanCode, where, bayN: u.bayN, chargerId: u.chargerId,
       plannedStart: new Date(start), plannedEnd: new Date(start + u.chargeMin * 60_000), urgent: true, movable: false,
-      toPct: this.d.ops.chargeTargetPct, powerKw: u.powerKw, status: 'planned', source: 'urgent', reason: u.reason, incidentCode: u.incidentCode,
+      toPct: Math.min(this.d.ops.chargeTargetPct, u.toPct ?? this.d.ops.chargeTargetPct), powerKw: u.powerKw, status: 'planned', source: 'urgent', reason: u.reason, incidentCode: u.incidentCode,
       label, createdAt: now,
     });
     await this.publishBays();
@@ -586,7 +586,7 @@ export class ChargingService implements ChargingHooks {
         savingRs: saving,
         monthlyRs: saving * 30,
         peakKw: Math.round(cur.peakKw),
-        peakNote: this.smartOn ? 'spread across the day' : cur.peakAt !== null ? `all vans at ${hhmm(cur.peakAt)}` : 'no charging today',
+        peakNote: peakNoteFor(this.smartOn, s.peakKw, u.peakKw, cur.peakAt !== null ? hhmm(cur.peakAt) : null),
         peakAt: cur.peakAt !== null ? new Date(cur.peakAt).toISOString() : null,
         solarHoursPct: cur.kwh > 0 ? Math.round((cur.offPeak / cur.kwh) * 100) : 0,
         kwh: r1(cur.kwh),
@@ -825,6 +825,19 @@ export function costNoteFor(smart: boolean, savingRs: number): string {
   if (!smart) return 'unmanaged: everyone plugs in after shift';
   const fmt = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
   return savingRs > 0 ? `saves ${fmt(savingRs)} today · ≈ ${fmt(savingRs * 30)} a month` : 'no saving today against unmanaged';
+}
+
+/**
+ * The Peak depot load note (Charging stats). "spread across the day" only when the smart peak, in the
+ * whole kW the screen shows, is really below unmanaged: today's peak includes what
+ * already happened and urgent stops at the bays, so on some days smart cannot lower it.
+ */
+export function peakNoteFor(smart: boolean, smartKw: number, unmanagedKw: number, peakAt: string | null): string {
+  if (peakAt === null) return 'no charging today';
+  if (!smart) return `all vans at ${peakAt}`;
+  const below = Math.round(unmanagedKw) - Math.round(smartKw);
+  if (below > 0) return 'spread across the day';
+  return below === 0 ? `at ${peakAt} · same as unmanaged` : `at ${peakAt} · ${-below} kW above unmanaged`;
 }
 
 /** The hubs card caption from the sources of the hubs shown, e.g. "from OpenStreetMap · queue is estimated". */

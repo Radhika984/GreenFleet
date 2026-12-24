@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hourOf, pct, vanPlans, type PlanRow, showLabel } from './plan';
+import { fitLabel, hourOf, pct, vanPlans, type PlanRow } from './plan';
 
 const Z = 'Asia/Kolkata';
 const at = (day: number, hm: string) => new Date(`2030-03-${String(day).padStart(2, '0')}T${hm}:00+05:30`).toISOString();
@@ -35,8 +35,15 @@ describe('charging timeline (16: 06–22 h)', () => {
   });
 });
 
-describe('showLabel: no label cut to a stub at a bar end (visual review, 22 Dec 2026)', () => {
-  it('shows a label that fits its bar', () => { expect(showLabel(50, 30)).toBe(true); });
-  it('hides a label in a short bar it does not fit (the "Ba" case)', () => { expect(showLabel(20, 30)).toBe(false); expect(showLabel(41, 30)).toBe(false); });
-  it('a long bar keeps its long label, clipped as in the design', () => { expect(showLabel(60, 120)).toBe(true); });
+describe('fitLabel: a bar label is shown whole or not at all (visual reviews, 22 and 24 Dec 2026)', () => {
+  const w = (t: string) => t.length * 6; // 6 px a character
+  it('shows a label that fits its bar', () => { expect(fitLabel('Bay 6', 50, w)).toBe('Bay 6'); });
+  it('hides a label in a short bar it does not fit (the "Ba" case)', () => { expect(fitLabel('Bay 6', 20, w)).toBeNull(); expect(fitLabel('Bay 6', 41, w)).toBeNull(); });
+  it('a long label in a bar too short for it falls back to a whole part, never a cut one ("Sahibabad · he")', () => {
+    expect(fitLabel('Sahibabad · heat', 110, w)).toBe('Sahibabad · heat');
+    expect(fitLabel('Sahibabad · heat', 80, w)).toBe('Sahibabad');
+    expect(fitLabel('Sahibabad · heat', 40, w)).toBe('heat');
+    expect(fitLabel('Sahibabad · heat', 30, w)).toBeNull();
+    expect(fitLabel('Bay 3 · low', 50, w)).toBe('Bay 3');
+  });
 });

@@ -55,9 +55,20 @@ export function detourCost(
     fromNodeId: number; now: number; drops: readonly DropStop[]; via: { nodeId: number; stopMin: number };
     /** Module ⑧ (EXT-CMD-09): the stop comes after this many of the drops (default 0: now). */
     viaAfter?: number;
+    /**
+     * The stop the van was already going to make without the reroute: a van on its
+     * way to charge at the depot. The old chain goes there first, so the detour is only the extra time of
+     * the chosen stop, not the charge it was going to make anyway.
+     */
+    base?: { nodeId: number; stopMin: number } | null;
   },
 ): DetourResult | null {
-  const oldEtas = chain(graph, r.fromNodeId, r.now, r.drops);
+  let oldEtas: number[] | null;
+  if (r.base) {
+    const toBase = driveMin(graph, r.fromNodeId, r.base.nodeId);
+    if (toBase === null) return null;
+    oldEtas = chain(graph, r.base.nodeId, r.now + (toBase + r.base.stopMin) * 60_000, r.drops);
+  } else oldEtas = chain(graph, r.fromNodeId, r.now, r.drops);
   if (!oldEtas) return null;
   const k = Math.max(0, Math.min(r.viaAfter ?? 0, r.drops.length));
   // Up to the stop the ETAs are unchanged; then from the last drop before it (or the van) to the charger.
@@ -73,4 +84,30 @@ export function detourCost(
   const detourMs = r.drops.length > k ? newEtas[newEtas.length - 1]! - oldEtas[oldEtas.length - 1]! : leave - fromAt;
   const lateDrops = r.drops.filter((d, i) => newEtas[i]! > d.dueAt && oldEtas[i]! <= d.dueAt).length;
   return { oldEtas, newEtas, detourMin: Math.round(detourMs / 6_000) / 10, lateDrops };
+}
+
+/**
+ * The charge (%) a reroute stop tops up to: the energy for the drops still left
+ * after the stop and the way back to the depot, plus a reserve on arrival there, never above the
+ * charging-policy target. Before, every stop charged to the full target, so a low-charge stop at 14 %
+ * with 3 drops left showed "adds 160 min" and a heat reroute made every later drop late.
+ * A missing road falls back to the policy target (the old, safe behaviour).
+ */
+export function topUpPct(
+  graph: RoadGraph,
+  r: { fromNodeId: number; drops: readonly DropStop[]; depotNodeId: number; kwhPerKm: number; capacityKwh: number; reservePct: number; targetPct: number },
+): { toPct: number; km: number | null } {
+  let m = 0;
+  let at = r.fromNodeId;
+  for (const nodeId of [...r.drops.map((d) => d.nodeId), r.depotNodeId]) {
+    if (at !== nodeId) {
+      const p = graph.shortestPath(at, nodeId);
+      if (!p) return { toPct: r.targetPct, km: null };
+      m += p.lengthM;
+    }
+    at = nodeId;
+  }
+  const km = m / 1000;
+  const need = r.reservePct + ((km * r.kwhPerKm) / r.capacityKwh) * 100;
+  return { toPct: Math.min(r.targetPct, Math.ceil(need)), km: Math.round(km * 10) / 10 };
 }

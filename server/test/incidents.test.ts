@@ -283,6 +283,13 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
     expect(rt.ingest.vans.get('EV-07')!.derating).toBe(false);
     expect(seen.some((x) => x.event === 'incident:closed' && (x.payload as { id: string }).id === code)).toBe(true);
     expect(rt.incidents.attention('EV-07')).toBe(null);
+    // At the charger it tops up only what it still needs, never to the policy target:
+    // the session ends at the top-up, or at once when the van arrived with more than that.
+    const toPct = inc.facts!.toPct as number;
+    expect(toPct).toBeLessThan(rt.ops.chargeTargetPct);
+    expect(await until(async () => (await ChargingSession.findOne({ incidentCode: code, source: 'urgent' }).lean())?.status === 'done', 60_000, 500)).toBe(true);
+    const session = (await ChargingSession.findOne({ incidentCode: code, source: 'urgent' }).lean())!;
+    expect(session.toPct!).toBeLessThanOrEqual(Math.max(toPct, session.fromPct!) + 1);
     await timeScale('EV-07', 1);
     // Login hero: the real injected incident's margin and measured decision time.
     const hero = await request(app).get('/api/public/login-hero').expect(200);

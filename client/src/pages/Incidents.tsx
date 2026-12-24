@@ -70,6 +70,9 @@ function Facts({ i }: { i: IncidentDetail }) {
   const limit = num(f.limitC) ?? 50;
   const crossAt = num(f.forecastAt) ?? i.chart?.forecastAt ?? null;
   const trend = num(f.forecastAt) !== null ? num(f.trendCPerMin) : (i.chart?.trendCPerMin ?? num(f.trendCPerMin));
+  // The trend is per minute of van time (the pack's real rate); a forecast made while the van ran at
+  // demo pace says so, as its crossing time is on the clock at that pace (like the arrival).
+  const scale = num(f.forecastAt) !== null ? (num(f.timeScale) ?? 1) : (i.chart?.forecastScale ?? 1);
   const decision = num(f.decisionMs);
   const scored = num(f.candidatesScored) ?? i.candidates.length;
   const ack = num(f.ackMs);
@@ -79,7 +82,7 @@ function Facts({ i }: { i: IncidentDetail }) {
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
       <Fact {...caught(i)} />
       {i.type === 'battery_heat' && (
-        <Fact label="Forecast" value={crossAt !== null ? `${limit}°C at ${hhmm(crossAt, zone)}` : '—'} sub={trend !== null ? `trend ${trend >= 0 ? '+' : '−'}${Math.abs(trend).toFixed(1)}°C/min` : 'too early to forecast'} />
+        <Fact label="Forecast" value={crossAt !== null ? `${limit}°C at ${hhmm(crossAt, zone)}` : '—'} sub={trend !== null ? `trend ${trend >= 0 ? '+' : '−'}${Math.abs(trend).toFixed(1)}°C/min${scale > 1 ? ` · demo time ×${scale}` : ''}` : 'too early to forecast'} />
       )}
       {REROUTABLE.has(i.type) && (
         <>

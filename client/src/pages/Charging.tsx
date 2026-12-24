@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FROM_H, hourOf, HOURS, pct, showLabel, TO_H, vanPlans, type PlanRow } from '../charging/plan';
+import { FROM_H, hourOf, HOURS, pct, fitLabel, TO_H, vanPlans, type PlanRow } from '../charging/plan';
 import { textWidth } from '../command/place';
 import { ErrBox, useZone } from '../command/Queue';
 import { api, ApiError } from '../lib/api';
@@ -112,7 +112,7 @@ function Timeline({ plan, now }: { plan: Plan; now: number }) {
             <div key={v.code} data-plan={v.code} style={{ display: 'flex', alignItems: 'center', height: 34, borderBottom: '1px solid #F0EEE8', position: 'relative' }}>
               <div className="gf-plan-van">{v.code}</div>
               <div style={{ flex: 1, position: 'relative', height: 34 }}>
-                {v.bars.map((b) => <div key={b.key} className={`gf-bar ${b.kind}`} data-clip-ok title={b.title} style={{ left: `${b.left}%`, width: `${b.width}%` }}>{showLabel((b.width / 100) * trackW, textWidth(b.label, "400 11px 'IBM Plex Sans', system-ui, sans-serif", 5.9)) ? b.label : null}</div>)}
+                {v.bars.map((b) => <div key={b.key} className={`gf-bar ${b.kind}`} data-clip-ok title={b.title} style={{ left: `${b.left}%`, width: `${b.width}%` }}>{fitLabel(b.label, (b.width / 100) * trackW, (t) => textWidth(t, "400 11px 'IBM Plex Sans', system-ui, sans-serif", 5.9))}</div>)}
                 {v.outside && <span className="mono" style={{ position: 'absolute', [v.outside.side]: 0, top: 9, fontSize: 11, color: '#646A75' }}>{v.outside.text}</span>}
               </div>
             </div>

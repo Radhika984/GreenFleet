@@ -14,7 +14,10 @@ export interface ChartData {
   forecastAt: number | null;
   /** Set when the forecast was made after an early alarm; otherwise it was made at the detection. */
   forecastMadeAt?: number;
+  /** °C per minute of van time, the pack's real rate (also under demo pacing). */
   trendCPerMin?: number | null;
+  /** The van's time scale when that forecast was made (30 under demo pacing). */
+  forecastScale?: number;
 }
 
 export interface Scales {

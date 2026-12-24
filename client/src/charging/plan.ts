@@ -55,8 +55,13 @@ export function vanPlans(rows: PlanRow[], now: number, zone: string, order: stri
 }
 
 /**
- * Whether a bar shows its label: when the whole label fits, or when the bar is at least 60 px wide
- * (a long label is clipped inside a long bar, as in the design). A narrower bar shows none, so no
- * label is cut to "Ba" (visual review, 22 Dec 2026); its title still has the session.
+ * The label a bar shows: the longest of the whole label, its first part or its last part ("Sahibabad ·
+ * heat" → "Sahibabad" → "heat") that fits whole, with the bar's 6 px padding each side; otherwise none.
+ * No label is ever cut ("Ba", "Sahibabad · he": visual reviews of 22 and 24 Dec 2026); the bar's title
+ * still has the whole session.
  */
-export const showLabel = (barPx: number, labelPx: number): boolean => labelPx + 12 <= barPx || barPx >= 60;
+export function fitLabel(label: string, barPx: number, widthOf: (text: string) => number): string | null {
+  const parts = label.split(' · ');
+  const tries = parts.length > 1 ? [label, parts[0]!, parts[parts.length - 1]!] : [label];
+  return tries.find((t) => widthOf(t) + 12 <= barPx) ?? null;
+}

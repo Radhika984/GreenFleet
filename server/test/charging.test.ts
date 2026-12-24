@@ -16,7 +16,7 @@ import { Org } from '../src/models/org.js';
 import { User } from '../src/models/user.js';
 import { Bay, Charger } from '../src/modules/chargers/model.js';
 import { ChargingSession } from '../src/modules/charging/model.js';
-import { costNoteFor, hubContext } from '../src/modules/charging/service.js';
+import { costNoteFor, peakNoteFor, hubContext } from '../src/modules/charging/service.js';
 import { Incident, Push } from '../src/modules/incidents/model.js';
 import { DayPlan, Route } from '../src/modules/ops/model.js';
 import { Van } from '../src/modules/vans/model.js';
@@ -147,7 +147,9 @@ describe('the plan (EXT-CHS-02…04, EXT-TAR-03)', () => {
     expect(st.monthlyRs).toBe(st.savingRs * 30);
     expect(st.solarHoursPct).toBeGreaterThanOrEqual(0);
     expect(st.solarHoursPct).toBeLessThanOrEqual(100);
-    expect(st.peakNote).toBe('spread across the day');
+    // "spread across the day" only when smart's peak is really below unmanaged; the wordings: hubs.test.ts.
+    const peakAt = st.peakAt === null ? null : new Date(Date.parse(st.peakAt) + 5.5 * 3_600_000).toISOString().slice(11, 16);
+    expect(st.peakNote).toBe(peakNoteFor(true, st.peakKw, st.unmanaged.peakKw, peakAt));
     expect(st.tariff.baseRs).toBe(7.7);
     expect(Number.isInteger(st.savingRs)).toBe(true);
     expect(st.costNote).toBe(costNoteFor(true, st.savingRs)); // both wordings: hubs.test.ts
@@ -411,6 +413,12 @@ describe('a charging stop after the next drop (EXT-CMD-09)', () => {
     expect(r.body.incident.reroute.bayN).toBe(bay.n);
     const urgent = (await ChargingSession.findOne({ vanId: 'EV-03', urgent: true, status: 'planned' }).lean())!;
     expect(urgent).toMatchObject({ reason: 'low', incidentCode: inc.code, movable: false, source: 'urgent', label: `Bay ${bay.n} · low` });
+    // A top-up, not a charge to the policy target: what the drops left and the way
+    // back need, plus the reserve; the session and the incident agree (the rule itself: detour.test.ts).
+    const toPct = (await Incident.findById(inc._id).lean())!.facts.toPct as number;
+    expect(toPct).toBeGreaterThanOrEqual(15 + 5);
+    expect(toPct).toBeLessThan(rt.ops.chargeTargetPct);
+    expect(urgent.toPct).toBe(toPct);
     // The bay tile shows the van on its way.
     const tiles = await request(app).get('/api/charging/bays').set('Cookie', D()).expect(200);
     expect(tiles.body.bays.find((b: { n: number }) => b.n === bay.n)).toMatchObject({ state: 'reserved', vanCode: 'EV-03' });

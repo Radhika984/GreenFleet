@@ -15,7 +15,7 @@ import { DEMO_PACE, type DemoFaults } from '../demo/faults.js';
 import { DayPlan, Route } from '../ops/model.js';
 import type { Operations } from '../ops/operations.js';
 import type { Planner } from '../ops/planner.js';
-import { detourCost, type DropStop } from '../routing/detour.js';
+import { detourCost, topUpPct, type DropStop } from '../routing/detour.js';
 import { TRAVEL_TIME_FACTOR, type RoadGraph } from '../routing/graph.js';
 import type { ChargeOption, Hub, OptionsResult, RouteOptimizer } from '../routing/optimizer.js';
 import type { RuleStore } from '../rules/store.js';
@@ -89,7 +89,7 @@ export interface IncidentServiceDeps {
   /** Interval of the resolution check, ms (default 1000). */
   checkMs?: number;
   /** The detector's live series of a van: an open heat incident's chart goes on after the detection (Phase 8). */
-  series?: (code: string) => { points: [number, number][]; forecastAt: number | null; trendCPerMin: number | null } | null;
+  series?: (code: string) => { points: [number, number][]; forecastAt: number | null; trendCPerMin: number | null; timeScale?: number } | null;
   /** The bell (module ⑦): a row when an incident opens and when it resolves. Must not throw. */
   notify?: (n: NotifyInput) => Promise<void>;
   /** The charging plan (module ⑧): each reroute is an urgent session that never moves. */
@@ -107,9 +107,14 @@ export const PACE_NOTE = {
   off: { text: 'Demo time back to normal', sub: "The van's simulation runs in real time again." },
 } as const;
 
+/** Points above the low-charge threshold a reroute stop's top-up leaves on arrival back at the depot. */
+export const TOPUP_MARGIN_PCT = 5;
+
 export interface UrgentStop {
   vanCode: string; kind: 'hub' | 'depot'; chargerId: string | null; bayN: number | null; reason: 'heat' | 'low';
   arriveAt: number; chargeMin: number; waitMin: number; powerKw: number; incidentCode: string;
+  /** The top-up the stop charges to (default the policy target). */
+  toPct?: number;
 }
 
 /** A charging stop: now, or after the van's next drop (low charge, EXT-CMD-09). */
@@ -119,6 +124,8 @@ interface StopPlan {
   lateDrops: number | null;
   arriveAt: number;
   chargeMin: number;
+  /** The top-up the stop charges to: the drops left after it, the way back to the depot and the reserve. */
+  toPct: number;
 }
 
 interface OpenRef {
@@ -397,8 +404,9 @@ export class IncidentService {
   /**
    * Module ⑧ (EXT-CMD-09): where each option's stop goes. For low charge, after the van's next
    * drop on its current trip when the charge left still reaches the charger from there with the
-   * optimizer's minimum arrival charge; otherwise now. Heat stops are always now. The detour is
-   * the drops' new ETA chain with the stop in that place (EXT-INC-09).
+   * optimizer's minimum arrival charge; otherwise now. Heat stops are always now. Every stop charges
+   * only its top-up (routing/detour.ts topUpPct). The detour is the drops' new ETA chain with the stop
+   * in that place, its wait and that top-up (EXT-INC-09).
    */
   private async stopPlans(van: string, type: IncidentType, scored: OptionsResult, options: ChargeOption[]): Promise<Map<string, StopPlan>> {
     const out = new Map<string, StopPlan>();
@@ -406,32 +414,50 @@ export class IncidentService {
     const now = this.d.clock.now().getTime();
     const drops = await this.pendingDrops(van);
     let next: DropStop | undefined;
-    if (type === 'low_charge') {
-      const route = await Route.findOne({ v: van, active: true }, { purpose: 1, drops: 1 }).lean();
-      if (route?.purpose === 'drops') next = drops.find((dr) => route.drops.includes(dr.n));
-    }
+    const route = await Route.findOne({ v: van, active: true }, { purpose: 1, drops: 1 }).lean();
+    if (type === 'low_charge' && route?.purpose === 'drops') next = drops.find((dr) => route.drops.includes(dr.n));
     const target = this.d.ops.chargeTargetPct;
+    const capacity = live?.capacityKwh ?? 21.3;
+    const kwhPerKm = live?.kwhPerKm14d || this.d.ingest.kwhPerKmOf(van);
+    // The top-up's reserve: the low-charge threshold + 5 points on arrival back at
+    // the depot, so a topped-up van does not fall under the threshold again before its last drop.
+    const reservePct = (this.d.rules.get('low_charge').params.pct ?? 15) + TOPUP_MARGIN_PCT;
+    // A van already on its way to charge at the depot: without the reroute it would
+    // have charged there first, with the same top-up, so that charge is not counted as the detour's cost.
+    let base: { nodeId: number; stopMin: number } | null = null;
+    if (route?.purpose === 'charge' && live) {
+      const depot = this.d.ops.depotNodeId;
+      const p = this.d.graph.shortestPath(scored.fromNodeId, depot);
+      if (p) {
+        const arrival = live.last.soc - ((p.lengthM / 1000) * kwhPerKm / capacity) * 100;
+        const { toPct } = topUpPct(this.d.graph, { fromNodeId: depot, drops, depotNodeId: depot, kwhPerKm, capacityKwh: capacity, reservePct, targetPct: target });
+        base = { nodeId: depot, stopMin: (Math.max(0, toPct - arrival) / 100) * capacity / factors.depotBayPower.value * 60 };
+      }
+    }
     for (const opt of options) {
       const powerKw = await this.powerKw(opt);
-      const capacity = live?.capacityKwh ?? 21.3;
-      const chargeMin = (Math.max(0, target - opt.arrivalPct) / 100) * capacity / powerKw * 60;
       let afterDrop: StopPlan['afterDrop'] = null;
       let arriveAt = opt.arriveAt;
+      let arrivalPct = opt.arrivalPct;
       if (next && live) {
         const p1 = this.d.graph.shortestPath(scored.fromNodeId, next.nodeId);
         const p2 = this.d.graph.shortestPath(next.nodeId, opt.nodeId);
         if (p1 && p2) {
-          const kwhPerKm = live.kwhPerKm14d || this.d.ingest.kwhPerKmOf(van);
-          const arrivalPct = live.last.soc - (((p1.lengthM + p2.lengthM) / 1000) * kwhPerKm / capacity) * 100;
-          if (arrivalPct >= CHARGER_SEARCH.minArrivalPct) {
+          const viaDrop = live.last.soc - (((p1.lengthM + p2.lengthM) / 1000) * kwhPerKm / capacity) * 100;
+          if (viaDrop >= CHARGER_SEARCH.minArrivalPct) {
             afterDrop = { n: next.n, nodeId: next.nodeId };
             arriveAt = now + ((p1.durationS + p2.durationS) / TRAVEL_TIME_FACTOR + next.dwellS) * 1000;
+            arrivalPct = viaDrop;
           }
         }
       }
       const k = afterDrop ? drops.findIndex((dr) => dr.n === afterDrop!.n) + 1 : 0;
-      const detour = detourCost(this.d.graph, { fromNodeId: scored.fromNodeId, now, drops, via: { nodeId: opt.nodeId, stopMin: opt.waitMin + chargeMin }, viaAfter: k });
-      out.set(opt.optionId, { afterDrop, addsMin: detour ? Math.round(detour.detourMin) : null, lateDrops: detour ? detour.lateDrops : null, arriveAt, chargeMin });
+      // Only what the drops left after the stop and the way back to the depot need, plus the reserve:
+      // before, every stop charged to the policy target ("adds 160 min" at 14 % with 3 drops left).
+      const { toPct } = topUpPct(this.d.graph, { fromNodeId: opt.nodeId, drops: drops.slice(k), depotNodeId: this.d.ops.depotNodeId, kwhPerKm, capacityKwh: capacity, reservePct, targetPct: target });
+      const chargeMin = (Math.max(0, toPct - arrivalPct) / 100) * capacity / powerKw * 60;
+      const detour = detourCost(this.d.graph, { fromNodeId: scored.fromNodeId, now, drops, via: { nodeId: opt.nodeId, stopMin: opt.waitMin + chargeMin }, viaAfter: k, base });
+      out.set(opt.optionId, { afterDrop, addsMin: detour ? Math.round(detour.detourMin) : null, lateDrops: detour ? detour.lateDrops : null, arriveAt, chargeMin, toPct });
     }
     return out;
   }
@@ -452,7 +478,7 @@ export class IncidentService {
     // Where the stop goes (module ⑧): low charge after the next drop when the charge allows it.
     const stop = (await this.stopPlans(ref.vanId, ref.type, scored, [opt])).get(opt.optionId)!;
     const { routeId, bayN } = await this.d.ops.reroute(
-      ref.vanId, { kind: opt.kind, chargerId: opt.chargerId, name: opt.name, powerKw, path: opt.path, nodeId: opt.nodeId, afterDrop: stop.afterDrop }, createdBy,
+      ref.vanId, { kind: opt.kind, chargerId: opt.chargerId, name: opt.name, powerKw, path: opt.path, nodeId: opt.nodeId, afterDrop: stop.afterDrop, toPct: stop.toPct }, createdBy,
     );
     const decisionMs = performance.now() - t0;
     const now = this.d.clock.now();
@@ -486,6 +512,7 @@ export class IncidentService {
         'facts.candidatesScored': scored.options.length,
         'facts.decisionBy': actor.type === 'autopilot' ? 'autopilot' : 'dispatcher',
         'facts.chargeMin': Math.round(chargeMin),
+        'facts.toPct': stop.toPct,
         'facts.powerKw': powerKw,
         'facts.ackMs': null, 'facts.ackDevice': null,
         costs: { detourMin: detour ? Math.round(detour.detourMin) : null, lateDrops: detour ? detour.lateDrops : null },
@@ -512,7 +539,7 @@ export class IncidentService {
     // The charging plan: an urgent session that never moves (module ⑧).
     await this.d.charging?.urgent({
       vanCode: ref.vanId, kind: opt.kind, chargerId: opt.chargerId, bayN, reason: ref.type === 'battery_heat' ? 'heat' : 'low',
-      arriveAt, chargeMin, waitMin: opt.waitMin, powerKw, incidentCode: ref.code,
+      arriveAt, chargeMin, waitMin: opt.waitMin, powerKw, incidentCode: ref.code, toPct: stop.toPct,
     }).catch((err: unknown) => this.d.log.error('urgent charging session not stored', { code: ref.code, err }));
     this.d.log.info('incident reroute', { code: ref.code, van: ref.vanId, to: opt.name, by: createdBy, decisionMs: r1(decisionMs) });
     await this.paceOn(ref, now);
@@ -897,7 +924,7 @@ export class IncidentService {
     const set: Record<string, unknown> = { 'chart.points': mergeSeries(chart.points, s.points, new Date(inc!.detectedAt ?? now).getTime() + CHART_AFTER_MS) };
     if (chart.forecastAt !== null) ref.forecastSaved = true;
     else if (newForecast && !inc!.resolve?.faultCleared) {
-      Object.assign(set, { 'chart.forecastAt': s.forecastAt, 'chart.forecastMadeAt': now, 'chart.trendCPerMin': s.trendCPerMin });
+      Object.assign(set, { 'chart.forecastAt': s.forecastAt, 'chart.forecastMadeAt': now, 'chart.trendCPerMin': s.trendCPerMin, 'chart.forecastScale': s.timeScale ?? 1 });
       ref.forecastSaved = true;
     }
     await Incident.updateOne({ _id: ref.id }, { $set: set });

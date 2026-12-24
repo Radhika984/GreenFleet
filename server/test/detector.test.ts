@@ -162,6 +162,29 @@ describe('battery anomaly (FR-02, EXT-ANM-01)', () => {
     await s.detector.stop();
   });
 
+  it('under demo pacing (30×) the trend is the pack\'s real rate and the crossing is on the clock at that pace', async () => {
+    // The same pack heading for 62 °C (τ 8 min), 300 s of van time: at 1× in 300 clock seconds, at 30× in 10.
+    const heading = (vanS: number) => 62 - 32 * Math.exp(-vanS / 60 / 8);
+    const real = setup({ baseline: 'wide' });
+    for (let i = 1; i <= 300; i++) real.feed({ tp: heading(i) });
+    const atReal = real.detector.series(V)!;
+    const paced = setup({ baseline: 'wide' });
+    for (let i = 1; i <= 10; i++) paced.feed({ tp: heading(i * 30), ts: 30 });
+    const atPaced = paced.detector.series(V)!;
+
+    // Rate per minute of van time, as at 1× (a fit on clock time would give about 30× this).
+    expect(atReal.trendCPerMin!).toBeGreaterThan(0.5);
+    expect(Math.abs(atPaced.trendCPerMin! - atReal.trendCPerMin!)).toBeLessThan(0.05 * atReal.trendCPerMin!);
+    expect(atPaced.timeScale).toBe(30);
+    expect(atReal.timeScale).toBe(1);
+    // 50 °C at 8·ln(32/12) = 7.85 van minutes: 2.85 van minutes after the last sample.
+    const leftVanMs = (8 * Math.log(32 / 12) - 5) * 60_000;
+    expect(Math.abs(atReal.forecastAt! - (real.now() + leftVanMs))).toBeLessThanOrEqual(5_000);
+    expect(Math.abs(atPaced.forecastAt! - (paced.now() + leftVanMs / 30))).toBeLessThanOrEqual(1_000);
+    await real.detector.stop();
+    await paced.detector.stop();
+  });
+
   it('clears after 2 minutes back in range, and can raise again afterwards', async () => {
     const s = setup();
     for (let i = 0; i < DEBOUNCE_SAMPLES; i++) s.feed({ tp: 32 });

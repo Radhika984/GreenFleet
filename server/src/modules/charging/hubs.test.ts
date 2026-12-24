@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chargerSource, costNoteFor, hubAssumptionTitle, hubAssumptionsText, hubsCaption } from './service.js';
+import { chargerSource, costNoteFor, hubAssumptionTitle, peakNoteFor, hubAssumptionsText, hubsCaption } from './service.js';
 
 /** Each public hub shows its real source and licence; the caption names only the sources shown. */
 describe('public hub source and licence (EXT-CHS-05)', () => {
@@ -52,5 +52,15 @@ describe('the Energy cost note (EXT-CHS-04)', () => {
     expect(costNoteFor(true, 0)).toBe('no saving today against unmanaged');
     expect(costNoteFor(true, -40)).toBe('no saving today against unmanaged');
     expect(costNoteFor(false, 500)).toBe('unmanaged: everyone plugs in after shift');
+  });
+});
+
+describe('the Peak depot load note (EXT-CHS-04; )', () => {
+  it('"spread across the day" only when the smart peak is really below unmanaged', () => {
+    expect(peakNoteFor(true, 37, 59.2, '14:30')).toBe('spread across the day');
+    expect(peakNoteFor(true, 51.8, 51.9, '14:36')).toBe('at 14:36 · same as unmanaged'); // both read 52 kW
+    expect(peakNoteFor(true, 52, 44, '14:36')).toBe('at 14:36 · 8 kW above unmanaged');
+    expect(peakNoteFor(false, 30, 52, '18:15')).toBe('all vans at 18:15');
+    expect(peakNoteFor(true, 0, 0, null)).toBe('no charging today');
   });
 });
