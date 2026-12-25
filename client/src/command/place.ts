@@ -116,3 +116,20 @@ export function clearShift(
   }
   return { dx: best.dx, dy: best.dy };
 }
+
+/** Below this map width the van card is docked at the map's bottom: beside a van it would cover most of the map. */
+export const VAN_CARD_DOCK_W = 520;
+
+/**
+ * Where the van card (a click on a van) goes on a map mapW × mapH: beside the van at (x, y), on its
+ * right when that fits, else on its left, else slid along the map; vertically centred on the van and
+ * kept between `top` (below the filter bar) and the bottom margin. On a map narrower than
+ * VAN_CARD_DOCK_W it is docked across the bottom instead.
+ */
+export function vanCardPlace(x: number, y: number, w: number, h: number, mapW: number, mapH: number, top: number): { left: number; top: number; docked: boolean } {
+  if (mapW < VAN_CARD_DOCK_W) return { left: 14, top: Math.max(EDGE, mapH - 14 - h), docked: true };
+  const left = besideX(x, w, mapW, 22, 'right');
+  const lo = Math.max(EDGE, top);
+  const hi = mapH - EDGE - h;
+  return { left, top: hi < lo ? Math.max(EDGE, hi) : Math.min(Math.max(y - h / 2, lo), hi), docked: false };
+}

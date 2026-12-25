@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ErrBox, MessagePanel, OkStrip, useZone } from '../command/Queue';
 import type { VanStatus } from '../command/types';
+import { PILL } from '../shell/statusPill';
 import { api, ApiError } from '../lib/api';
 import { clockText, int } from '../lib/format';
 import { connectSocket, useOnReconnect, useSocketEvent } from '../lib/socket';
@@ -32,10 +33,6 @@ interface Order { code: string; task: string; workshop: string; slot: string; sl
 
 type Tab = 'overview' | 'trips' | 'maintenance';
 const TABS: [Tab, string][] = [['overview', 'Overview'], ['trips', 'Trips today'], ['maintenance', 'Maintenance']];
-const PILL: Record<VanStatus, [string, string, string]> = {
-  critical: ['#FDECE8', '#B4301A', '#E8492F'], watch: ['#FDF3E2', '#8A4D00', '#D98A0B'], moving: ['#F0F0EC', '#2A2D33', '#14161A'],
-  charging: ['#E3F4F6', '#0B6874', '#0B7C8C'], depot: ['#F0F0EC', '#4A505A', '#6B717C'],
-};
 const h2 = { margin: 0, fontSize: 15, fontWeight: 600 } as const;
 const between = { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 } as const;
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong.');

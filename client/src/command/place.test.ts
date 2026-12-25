@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { besideX, clearShift, EDGE, overlaps, placeCallout, textWidth, type Box } from './place';
+import { besideX, clearShift, EDGE, overlaps, placeCallout, textWidth, vanCardPlace, type Box } from './place';
 
 // A 600 px map; boxes 150 px wide; 20 px gap (the reroute-target label) or 14 px (the critical tag).
 describe('besideX: map callouts are never cut off by the map edge', () => {
@@ -146,5 +146,24 @@ describe('clearShift: no charger under the map overlays', () => {
     const cut = clearShift([[5, 300]], 17, [], lim, 4, map);
     expect(5 + cut.dx - 17).toBeGreaterThanOrEqual(0);
     expect(clearShift([[-100, 300]], 17, [], lim, 4, map)).toEqual({ dx: 0, dy: 0 });
+  });
+});
+
+describe('vanCardPlace: the van card sits beside the van and inside the map', () => {
+  it('goes on the van\'s right, centred on it', () => {
+    expect(vanCardPlace(300, 300, 248, 180, 900, 600, 64)).toEqual({ left: 322, top: 210, docked: false });
+  });
+
+  it('flips to the left near the right edge', () => {
+    expect(vanCardPlace(800, 300, 248, 180, 900, 600, 64).left).toBe(800 - 22 - 248);
+  });
+
+  it('stays below the filter bar and above the bottom edge', () => {
+    expect(vanCardPlace(300, 40, 248, 180, 900, 600, 64).top).toBe(64);
+    expect(vanCardPlace(300, 590, 248, 180, 900, 600, 64).top).toBe(600 - EDGE - 180);
+  });
+
+  it('is docked across the bottom on a phone-width map', () => {
+    expect(vanCardPlace(100, 100, 248, 180, 358, 560, 110)).toEqual({ left: 14, top: 560 - 14 - 180, docked: true });
   });
 });

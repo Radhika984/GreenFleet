@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Charger, Counts, MapLabel, MapLayers, MapMeta, Position, VanStatus } from './types';
 import { besideX, clearShift, EDGE, hits, placeCallout, textWidth, type Box } from './place';
 import { EvDefs } from '../shell/VanTop';
+import { VanCard } from './VanCard';
 
 const SANS = "'IBM Plex Sans', system-ui, sans-serif";
 const MONO = "'IBM Plex Mono', ui-monospace, monospace";
@@ -105,6 +106,30 @@ export function MapCard(p: Props) {
   const anims = useRef(new Map<string, Anim>());
   const [, setFrame] = useState(0);
   const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean } | null>(null);
+  // The van card: opened by a click on a van, closed by a click anywhere else (not a pan) or Escape.
+  // The selection (Shift + O's van) stays when it closes.
+  const [cardVan, setCardVan] = useState<string | null>(null);
+  const openCard = (id: string) => { p.onSelect(id); setCardVan(id); };
+  useEffect(() => {
+    if (!cardVan) return;
+    let down: { x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (t?.closest('[data-van-card], [data-van]')) return;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4) return; // the end of a pan
+      setCardVan(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCardVan(null); };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('click', onClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('click', onClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [cardVan]);
 
   useLayoutEffect(() => {
     const el = card.current;
@@ -251,7 +276,7 @@ export function MapCard(p: Props) {
   const vanUse = (id: string, pos: { x: number; y: number; h: number }, colour: string, scale = 1) => {
     const [x, y] = w2s(pos.x, pos.y);
     return (
-      <g key={id} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} style={{ cursor: 'pointer' }} data-van={id} onClick={() => p.onSelect(id)}>
+      <g key={id} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} style={{ cursor: 'pointer' }} data-van={id} onClick={() => openCard(id)}>
         <title>{id}</title>
         <use href="#ev" transform={`rotate(${(pos.h - 90).toFixed(1)})${scale !== 1 ? ` scale(${scale})` : ''}`} style={{ color: colour }} />
       </g>
@@ -378,7 +403,7 @@ export function MapCard(p: Props) {
             const rx = besideX(x, tagW, size.w, 14, 'right') - x;
             const ry = Math.max(EDGE - y, Math.min(-12, size.h - EDGE - 24 - y));
             return (
-              <g key={v.id} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} data-van={v.id} data-critical="" style={{ cursor: 'pointer' }} onClick={() => p.onSelect(v.id)}>
+              <g key={v.id} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} data-van={v.id} data-critical="" style={{ cursor: 'pointer' }} onClick={() => openCard(v.id)}>
                 <title>{v.id}</title>
                 <circle r="10" fill="none" stroke="#E8492F" strokeWidth="2"><animate attributeName="r" values="10;30" dur="1.8s" repeatCount="indefinite" /><animate attributeName="opacity" values="0.9;0" dur="1.8s" repeatCount="indefinite" /></circle>
                 <use href="#ev" transform={`rotate(${(v.pos.h - 90).toFixed(1)}) scale(1.3)`} style={{ color: VAN_COLOUR.critical }} />
@@ -412,6 +437,12 @@ export function MapCard(p: Props) {
         ))}
         <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><svg width="18" height="4" viewBox="0 0 18 4" aria-hidden="true"><path d="M0 2h18" stroke="#2347E6" strokeWidth="3" strokeDasharray="5 3" /></svg>Reroute</span>
       </div>
+      {cardVan && (() => {
+        const v = vans.find((x) => x.id === cardVan);
+        if (!v) return null;
+        const [x, y] = w2s(v.pos.x, v.pos.y);
+        return <VanCard code={cardVan} at={{ x, y }} map={size} top={topInset + 8} />;
+      })()}
       <div className="gf-map-attr" data-map-overlay="" style={{ position: 'absolute', right: 14, bottom: 14, fontSize: 11, color: '#646A75', background: 'rgba(255,255,255,.85)', padding: '3px 8px', borderRadius: 6 }}>{p.meta?.attribution ?? '© OpenStreetMap contributors'} · demo data</div>
     </section>
   );

@@ -22,6 +22,47 @@ async function setRules(r: APIRequestContext, change: (rule: Rule) => Rule) {
   expect(res.status(), await res.text()).toBe(200);
 }
 
+/** Clicks a van nothing is drawn over (vans can overlap at the depot), where it is; returns its code and the point. */
+async function clickVan(page: Page): Promise<string> {
+  const hit = await vanPoint(page);
+  await page.mouse.click(hit.x, hit.y);
+  return hit.id;
+}
+async function vanPoint(page: Page): Promise<{ id: string; x: number; y: number }> {
+  const hit = await page.locator('svg [data-van] use').evaluateAll((uses) => {
+    for (const u of uses) {
+      const r = u.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const g = u.closest('[data-van]')!;
+      if (g.contains(document.elementFromPoint(x, y)) && !g.hasAttribute('data-critical')) return { id: g.getAttribute('data-van')!, x, y };
+    }
+    return null;
+  });
+  expect(hit, 'a van nothing is drawn over').not.toBeNull();
+  return hit!;
+}
+/** A point of the map with nothing on it: no van, charger, depot, card or overlay. */
+async function emptyMapPoint(page: Page): Promise<{ x: number; y: number }> {
+  const p = await page.evaluate(() => {
+    const map = document.querySelector('section[aria-label="Live map"]')!.getBoundingClientRect();
+    for (let fy = 0.3; fy < 0.8; fy += 0.05) {
+      for (let fx = 0.1; fx < 0.9; fx += 0.05) {
+        const x = map.left + map.width * fx, y = map.top + map.height * fy;
+        const el = document.elementFromPoint(x, y);
+        if (!el || el.closest('[data-van], [data-van-card], [data-charger], [data-depot], [data-map-overlay], [data-target-label], button, a')) continue;
+        // and no van within 30 px (they move)
+        const near = [...document.querySelectorAll('svg [data-van] use')].some((u) => { const r = u.getBoundingClientRect(); return Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y) < 30; });
+        if (!near) return { x, y };
+      }
+    }
+    return null;
+  });
+  expect(p, 'an empty point of the map').not.toBeNull();
+  return p!;
+}
+interface VanFacts { code: string; plate: string; driver: { name: string } | null; socPct: number | null; packC: number | null }
+const rectOf = (page: Page, sel: string) => page.locator(sel).evaluate((e) => { const r = e.getBoundingClientRect(); return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }; });
+
 async function open(page: Page, width = 1440) {
   await signInDemo(page, 'dispatcher');
   await useServerClock(page);
@@ -488,22 +529,75 @@ test.describe('Command (02–05)', () => {
 
   test('Shift + O asks the server to inject the fault on the van selected on the map (DEMO_MODE; no visible UI)', async ({ page }) => {
     await open(page);
-    // A van nothing is drawn over (vans can overlap at the depot), clicked where it is.
-    const hit = await page.locator('svg [data-van] use').evaluateAll((uses) => {
-      for (const u of uses) {
-        const r = u.getBoundingClientRect();
-        const x = r.left + r.width / 2, y = r.top + r.height / 2;
-        const g = u.closest('[data-van]')!;
-        if (g.contains(document.elementFromPoint(x, y)) && !g.hasAttribute('data-critical')) return { id: g.getAttribute('data-van')!, x, y };
-      }
-      return null;
-    });
-    expect(hit).not.toBeNull();
-    const id = hit!.id;
-    await page.mouse.click(hit!.x, hit!.y);
+    const id = await clickVan(page);
     const req = page.waitForRequest((r) => r.url().endsWith('/api/demo/inject') && r.method() === 'POST');
     await page.keyboard.press('Shift+O');
     expect((await req).postDataJSON()).toEqual({ vanCode: id });
+  });
+
+  test('clicking a van opens its card beside it: code, plate, status, battery, pack, driver; Open vehicle opens its page', async ({ page }) => {
+    await open(page);
+    const hit = await vanPoint(page);
+    await page.mouse.click(hit.x, hit.y);
+    const card = page.getByRole('dialog', { name: `${hit.id} details` });
+    await expect(card).toBeVisible();
+    const van = await (await page.request.get(`/api/vans/${hit.id}`)).json() as VanFacts;
+    await expect(card).toContainText(van.plate);
+    await expect(card.getByTestId('van-card-status')).toBeVisible();
+    await expect(card.getByTestId('van-card-soc')).toHaveText(/^\d{1,3}%$/);
+    await expect(card.getByTestId('van-card-pack')).toHaveText(/^\d{1,2}\.\d°C$/);
+    await expect(card.getByTestId('van-card-driver')).toHaveText(van.driver?.name ?? 'none assigned');
+    // Beside the van, not over it, and wholly inside the map.
+    const c = await rectOf(page, `[data-van-card="${hit.id}"]`);
+    const m = await rectOf(page, 'section[aria-label="Live map"]');
+    expect(c.x0 >= m.x0 && c.x1 <= m.x1 && c.y0 >= m.y0 && c.y1 <= m.y1, 'the card is inside the map').toBe(true);
+    const at = await page.locator(`svg [data-van="${hit.id}"] use`).evaluate((u) => { const r = u.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    expect(at.x < c.x0 || at.x > c.x1, 'the card does not cover its van').toBe(true);
+    expect(Math.min(Math.abs(c.x0 - at.x), Math.abs(at.x - c.x1)), 'next to the van').toBeLessThan(40);
+    await shot(page, '2-command', 'van-card-1440', false);
+    await card.getByRole('link', { name: 'Open vehicle' }).click();
+    await expect(page).toHaveURL(new RegExp(`/vehicles/${hit.id}$`));
+    await expect(page.getByRole('heading', { name: hit.id, level: 1 })).toBeVisible();
+  });
+
+  test('a click elsewhere or Escape closes the card; the clicked van stays selected for Shift + O', async ({ page }) => {
+    await open(page);
+    const id = await clickVan(page);
+    const card = page.getByRole('dialog', { name: `${id} details` });
+    await expect(card).toBeVisible();
+    await card.click({ position: { x: 20, y: 12 } }); // inside the card: stays open
+    await expect(card).toBeVisible();
+    const empty = await emptyMapPoint(page);
+    await page.mouse.click(empty.x, empty.y);
+    await expect(card).toBeHidden();
+    const req = page.waitForRequest((r) => r.url().endsWith('/api/demo/inject') && r.method() === 'POST');
+    await page.keyboard.press('Shift+O');
+    expect((await req).postDataJSON()).toEqual({ vanCode: id });
+    await clickVan(page);
+    await expect(page.locator('[data-van-card]')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-van-card]')).toBeHidden();
+    // A click outside the map closes it too.
+    await clickVan(page);
+    await expect(page.locator('[data-van-card]')).toBeVisible();
+    await page.getByRole('heading', { name: 'Command', level: 1 }).click();
+    await expect(page.locator('[data-van-card]')).toBeHidden();
+  });
+
+  test('on a phone the van card is docked across the map, whole, with a 44 px button', { tag: ['@mobile'] }, async ({ page }) => {
+    await open(page, 390);
+    await page.locator('section[aria-label="Live map"]').scrollIntoViewIfNeeded();
+    const id = await clickVan(page);
+    const card = page.getByRole('dialog', { name: `${id} details` });
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId('van-card-soc')).toHaveText(/^\d{1,3}%$/);
+    const c = await rectOf(page, `[data-van-card="${id}"]`);
+    const m = await rectOf(page, 'section[aria-label="Live map"]');
+    expect(c.x0 >= m.x0 && c.x1 <= m.x1 && c.y0 >= m.y0 && c.y1 <= m.y1, 'the card is inside the map').toBe(true);
+    await layoutChecks(page, 390);
+    await shot(page, '2-command', 'van-card-390', false);
+    await card.getByRole('link', { name: 'Open vehicle' }).click();
+    await expect(page).toHaveURL(new RegExp(`/vehicles/${id}$`));
   });
 
   for (const w of WIDTHS) {

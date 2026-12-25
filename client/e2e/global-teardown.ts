@@ -18,7 +18,12 @@ export default async function globalTeardown(): Promise<void> {
     }
     await new Promise((ok) => setTimeout(ok, 1000)); // mongod lets go of its files
   }
-  const r = cleanUpRun({ sinceMs: since - 1000 }, 'e2e');
+  let r = cleanUpRun({ sinceMs: since - 1000 }, 'e2e');
+  // On a loaded machine mongod can hold its files a few seconds longer: try again for up to 15 s.
+  for (let end = Date.now() + 15_000; !process.env.GF_E2E_REUSE && r.remaining.length && Date.now() < end; ) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    r = cleanUpRun({ sinceMs: since - 1000 }, 'e2e');
+  }
   // A reused back end (GF_E2E_REUSE) keeps its database: its folder is in use and stays.
   if (!process.env.GF_E2E_REUSE && r.remaining.length) throw new Error(`${r.remaining.length} in-memory MongoDB folders from this run remain: ${r.remaining.join(', ')}`);
 }
