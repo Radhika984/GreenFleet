@@ -12,7 +12,7 @@ import { ensureDefaultRules } from '../modules/rules/model.js';
 import { vanProfiles } from './profiles.js';
 
 /**
- * Org, depot bays, workshops, users and the 30 vans (EXT-SIM-01, EXT-OCM-04).
+ * Org, depot bays, workshops, users and the 30 vans.
  * Idempotent: identity documents are created once ($setOnInsert) so later edits survive a
  * re-seed. Demo account passwords are re-hashed from .env each run.
  */

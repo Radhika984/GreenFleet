@@ -4,7 +4,7 @@
 .gf-range { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .gf-range input { width: 100%; accent-color: #2347E6; }
 /*
- * The design's slider, drawn explicitly so every browser shows it (visual review, 22 Dec 2026: this
+ * The design's slider, drawn explicitly so every browser shows it (found in review: this
  * Chromium drew accent-color thumbs grey): 14 px #2347E6 thumb; 8 px track, #EFEFEF with a #B2B2B2
  * line, filled #2347E6 up to the thumb (values measured on 18-sustainability.png).
  */

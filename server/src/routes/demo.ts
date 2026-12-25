@@ -7,7 +7,7 @@ import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.j
 import { DEMO_TARGET, type DemoService } from '../modules/demo/service.js';
 
 /**
- * Module ⑪ (docs/data-api.md §6.8): Shift + O on Command. Mounted only when DEMO_MODE=true, so
+ * Shift + O on Command (docs/api.md §6.7). Mounted only when DEMO_MODE=true, so
  * otherwise the path answers 404 like any unknown one. D = dispatcher.
  */
 

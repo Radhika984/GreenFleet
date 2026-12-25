@@ -5,27 +5,27 @@ export { IST_OFFSET_MS, localDay, localMidnight };
 import { DAY_MS, SERVICE_INTERVAL_DAYS, type VanProfile } from './profiles.js';
 
 /**
- * Seeded history (EXT-STO-02, C3). Everything here is flagged `seeded: true` and is a
+ * Seeded history. Everything here is flagged `seeded: true` and is a
  * deterministic simulation, not measured data:
  * - 13 months of per-van daily aggregates and fleet daily totals (carbon from the cited
- *   factors, consumption-based per C5),
+ * factors, consumption-based),
  * - monthly battery health (SoH) and cycle counts,
  * - service, tyre-rotation and battery heat events,
  * - 31 days of the slim per-minute series (pack temperature, discharge, voltage sag)
- *   used by the backtest (30 scored days after a 24 h warm-up; ), with the
+ * used by the backtest (30 scored days after a 24 h warm-up), with the
  *   abnormal episodes behind the events above and their ground-truth labels, plus normal
  *   variation (see `planEpisodes`). The pack
  *   temperature comes from the simulator's own battery model (same physics as live), and
  *   about a third of the shifts include a public-hub charging session entered straight from
  *   driving and left by driving off (or parking for lunch), so the detector's driving and
- *   charging βs are learnt in every mode from the first start.
+ * charging βs are learnt in every mode from the first start.
  * Climate normals and habit ranges are seed assumptions.
  */
 
 export const SHIFT_HOURS = { start: 8, end: 20 } as const; // local, end exclusive
 export const SLIM_DAYS = 31;
 export const TYRE_ROTATION_KM = 10_000;
-export const REAL_EVENT_C = 46; // backtest "real heat event" threshold (data-api §7)
+export const REAL_EVENT_C = 46; // backtest "real heat event" threshold (api §7)
 
 /** Approximate monthly mean daily max/min air temperature, Ghaziabad (°C). Assumption. */
 const CLIMATE: [number, number][] = [
@@ -51,7 +51,7 @@ export interface FleetDailyRow {
 }
 export interface HealthRow { v: string; m: string; soh: number; cycles: number; seeded: true }
 export interface EventRow { v: string; type: 'battery_warm' | 'tyre_rotation' | 'service' | 'heat_event'; at: Date; data: Record<string, unknown>; seeded: true }
-/** Fleet air per minute for the seeded shift hours (module ⑩): the air the minutes were generated with. */
+/** Fleet air per minute for the seeded shift hours: the air the minutes were generated with. */
 export interface AirBucket { h: Date; a: number[]; expireAt: Date; seeded: true }
 export interface MinuteBucket { v: string; h: Date; n: number; slim: { t: number[]; kw: number[]; sag: number[] }; expireAt: Date; seeded: true }
 /**
@@ -78,7 +78,7 @@ export interface History {
   vanUpdates: VanUpdate[];
 }
 
-/** Abnormal (labelled) severities: severe and warm as before, mild new in module ⑩. */
+/** Abnormal (labelled) severities: severe, warm and mild. */
 export type AbnormalKind = 'severe' | 'warm' | 'mild';
 export interface Episode {
   startMin: number; // minutes after shift start
@@ -103,7 +103,7 @@ export const episodeLengthMin = (e: Pick<Episode, 'riseMin' | 'extraC'>) => e.ri
  * - normal variation (a pack warming in the sun at a drop or a hot loading bay; not a fault, no
  *   label): NORMAL.rate of van-days, NORMAL.baseC plus an exponential tail with mean
  *   NORMAL.tailC, so it often reaches z 2.5, sometimes 3.0 and rarely 3.5.
- * Severe and warm keep the rates and ranges they had before module ⑩.
+ * Severe and warm keep their original rates and ranges; mild ones were added for the backtest.
  * The episodes have their own random stream per van-day, so they never shift the other seeded values.
  */
 export const MILD = { rate: 0.015, minC: 1.1, maxC: 1.9 } as const;
@@ -152,7 +152,7 @@ export interface HubSession {
   durMin: number;
 }
 
-/** Charging power at a hub in the seeded history: the approved 7.4 kW assumption. */
+/** Charging power at a hub in the seeded history: the 7.4 kW assumption. */
 export const SEED_HUB_KW = HUB_POWER_WHEN_UNKNOWN_KW.value;
 const LUNCH = { start: 300, end: 340 }; // 13:00–13:40
 const LEAD_MIN = 15; // driving into and out of a hub session
@@ -347,7 +347,7 @@ export function generateHistory(today: Date, profiles: VanProfile[]): History {
     out.vanUpdates.push({ code: p.code, odoKmAtSeed: r1(odo), service: { lastServiceAt, lastServiceKm, lastTyreRotationKm: lastRotation } });
   }
 
-  // Fleet daily totals from the van rows (carbon: consumption-based, C5).
+  // Fleet daily totals from the van rows (carbon: consumption-based).
   const byDay = new Map<string, VanDailyRow[]>();
   for (const row of out.vanDaily) byDay.set(row.d, [...(byDay.get(row.d) ?? []), row]);
   const dieselPerKm = dieselKgPerKm();

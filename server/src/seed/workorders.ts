@@ -25,8 +25,8 @@ import { woCode } from '../modules/workorders/service.js';
  */
 
 /**
- * The seeded orders end at WO-0192, so the first live order is always WO-0193, as in the design
- *. They are numbered backwards from it: how many there are depends on the
+ * The seeded orders end at WO-0192, so the first live order is always WO-0193, as in the design.
+ * They are numbered backwards from it: how many there are depends on the
  * seed date (services, tyre rotations and heat events inside the 13 months), so numbering forward
  * from a fixed WO-0068 reached WO-0192 only on some dates.
  */

@@ -1,5 +1,5 @@
 /**
- * The Playwright back end (Phase 8): the real server on an in-memory MongoDB replica set, seeded by
+ * The Playwright back end: the real server on an in-memory MongoDB replica set, seeded by
  * the real seed from the cached OpenStreetMap and Open Charge Map downloads in server/data/ (git-
  * ignored; run `npm run seed` once to create them), with DEMO_MODE on, the simulator in process
  * and a fixed clock, so every run starts from the same state. Not a test file; started by
@@ -40,6 +40,7 @@ import { seedAdmin } from '../../src/seed/admin.js';
 import { Org } from '../../src/models/org.js';
 import { Incident } from '../../src/modules/incidents/model.js';
 import { DEMO_STATE_ID, DemoState } from '../../src/modules/demo/model.js';
+import { DESIGN_START } from '../../src/modules/ops/operations.js';
 import { airTempC, SIM, startSimulator, type Simulator } from '@greenfleet/simulator';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -93,7 +94,7 @@ await runSeed({
   ocmPois: (JSON.parse(readFileSync(ocmFile, 'utf8')) as { pois: never[] }).pois,
   demo: E2E_DEMO,
 });
-// A test-only set-password link (a made-up address, never the owner's ADMIN_EMAIL) for the Set password page tests.
+// A test-only set-password link (a made-up address, never the real ADMIN_EMAIL) for the Set password page tests.
 const org = (await Org.findOne({}, { _id: 1 }).lean())!;
 // Several, so the test can run again against a back end that is kept running (GF_E2E_REUSE).
 const adminInviteUrls: string[] = [];
@@ -149,6 +150,8 @@ const controlPort = Number(process.env.GF_E2E_CONTROL_PORT ?? port + 1);
 const IDLE_CHANCE = SIM.idleChance;
 /** A module this far above what the van's 8-minute load explains is leftover fault heat. */
 const HEAT_MARGIN_C = 3;
+/** The demo van's charge after a reset, at least: its seeded start, from which it can always leave on a trip. */
+const DEMO_MIN_SOC = DESIGN_START['EV-07']!.soc;
 interface WatchView { ewD: number | null; ewC: number | null; cur: { t: number } | null; temps: unknown[]; chart: unknown[] }
 const watches = () => (runtime!.detector as unknown as { watches: Map<string, WatchView> }).watches;
 /** What each module settles at under the van's 8-minute average load (the simulator's own model). */
@@ -219,6 +222,13 @@ const demoReset = async () => {
   }
   const hot = vans().map((v) => ({ van: v.code, over: overC(v.code) })).filter((v) => v.over > HEAT_MARGIN_C);
   if (hot.length > 0) throw new Error(`clean van state: heat left in ${JSON.stringify(hot)}`);
+  // The demo van must be able to leave on a trip when a test injects on it: 30× incidents in earlier
+  // tests drain it, and below a trip's energy the injection waits 2 minutes and gives up.
+  const demoVan = sim!.vans.get('EV-07');
+  if (demoVan && demoVan.battery.soc < DEMO_MIN_SOC - 1) {
+    log.warn('e2e: demo van charge restored', { van: 'EV-07', socPct: Math.round(demoVan.battery.soc), toPct: DEMO_MIN_SOC });
+    demoVan.battery.soc = DEMO_MIN_SOC;
+  }
   return { ...out, cooled };
 };
 const control = createServer((req, res) => {

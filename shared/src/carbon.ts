@@ -1,14 +1,14 @@
 /**
- * Module ⑨: net carbon, the scenario and the scorecard (FR-04, EXT-CO2-01…04, EXT-SUS-03/04).
+ * Net carbon, the scenario and the scorecard.
  * Pure functions on the cited factors (config/factors.ts), shared by the server (the API) and the
  * client (the scenario sliders move without a round trip).
  *
- * Energy model (owner decision C5, "all-in kWh/km"): the EV side is the battery energy the
+ * Energy model ("all-in kWh/km"): the EV side is the battery energy the
  * period's km used (all-in kWh/km, auxiliaries included), taken back to the grid through the
  * charger efficiency and the T&D losses. Every kWh is grid electricity at the CEA factor,
  * whenever it was charged: the 09:00–16:00 "solar hours" are a cheaper tariff, not solar
  * generation, so moving charging into them changes cost, never CO₂.
- * Negative results stay negative (EXT-CO2-04); rounding is half-even, never up-biased.
+ * Negative results stay negative; rounding is half-even, never up-biased.
  */
 import { FACTOR_STATUS_TEXT, dieselKgPerKm, factors, gridKgForKwh, type FactorStatus } from './config/factors.js';
 
@@ -50,7 +50,7 @@ export const SCENARIO = {
 } as const;
 
 /**
- * "What would move the number" (EXT-SUS-03): the period's net CO₂ (kg) if a share of the depot's
+ * "What would move the number": the period's net CO₂ (kg) if a share of the depot's
  * charging came from rooftop PV (modelled here as zero-emission, a what-if only: no PV exists)
  * and the grid emitted `gridFactor` t/MWh instead of the cited factor. Same km, same kWh.
  */
@@ -59,7 +59,7 @@ export function scenarioNetKg(o: { km: number; dieselKgPerKm: number; evKgPerKm:
   return (o.dieselKgPerKm - ev) * o.km;
 }
 
-// ---- scorecard (requirements §5, approved) ------------------------------------------------------
+// ---- scorecard (api §11) ------------------------------------------------------
 
 export type ScoreKey = 'energy' | 'solarHours' | 'clean' | 'idle';
 
@@ -107,7 +107,7 @@ export const SCORE_METHOD: Record<ScoreKey, { basis: ScoreBasis; note: string }>
 };
 
 /**
- * The grade is a fleet scorecard (the approved formula, requirements §5), not a CO₂ figure: no
+ * The grade is a fleet scorecard (the formula in api §11), not a CO₂ figure: no
  * tonne on the Sustainability page depends on it or on any of its metrics.
  */
 export const SCORECARD_NOTE =
@@ -141,7 +141,7 @@ export function scorecard(i: { kwhPerKm: number; offPeakShare: number; cleanShar
   return { grade, mean: roundHalfEven(mean, 2), metrics, lever: { key: low.key, text: LEVER[low.key] }, note: SCORECARD_NOTE };
 }
 
-// ---- "How we count it" (EXT-CO2-03, EXT-SUS-05) --------------------------------------------------
+// ---- "How we count it" --------------------------------------------------
 
 export interface MethodCard {
   label: string;

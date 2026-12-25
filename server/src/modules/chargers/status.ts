@@ -7,7 +7,7 @@ import type { Ingest } from '../telemetry/ingest.js';
 import { Bay, Charger } from './model.js';
 
 /**
- * Live charger state for the optimizer (EXT-OCM-02/04).
+ * Live charger state for the optimizer.
  * - Public hubs: connectors, free connectors and the queue of other drivers, from the
  *   simulator every 10 s. The public data (OpenStreetMap here; Open Charge Map has none in the
  *   area) has no live state, so these are simulated and every
@@ -95,7 +95,7 @@ export class ChargerStatus implements ChargerStatusSource {
   }
 }
 
-/** The real public chargers as optimizer hubs (EXT-OCM-01/03): never invented. */
+/** The real public chargers as optimizer hubs: never invented. */
 export async function loadHubs(): Promise<Hub[]> {
   const docs = await Charger.find({}, { _id: 1, displayName: 1, nodeId: 1, powerKw: 1 }).lean();
   return docs.map((c) => ({ id: String(c._id), name: c.displayName, nodeId: c.nodeId, powerKw: c.powerKw ?? null }));

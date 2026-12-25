@@ -27,7 +27,7 @@ function msg(id: string, t: number, over: Partial<Telemetry> = {}): Telemetry {
   return { v: 1, id, t, lat, lon, hdg: 90, spd: 36, soc: 60, tp: 32, mt: Array.from({ length: 12 }, () => 32), kw: 6, volt: 320, odo: 1000, ts: 1, ...over };
 }
 
-describe('telemetry ingest (EXT-SIM-02, data-api §2.3)', () => {
+describe('telemetry ingest (api §2.3)', () => {
   const clock = fixedClock(new Date(T0));
   let bus: Bus;
   let ingest: Ingest;
@@ -68,7 +68,7 @@ describe('telemetry ingest (EXT-SIM-02, data-api §2.3)', () => {
     expect(bucket.slim!.t[0]).toBe(Math.round((30 + 0.295) * 10));
     expect(bucket.slim!.kw[0]).toBe(60);
     expect(bucket.slim!.sag[0]).toBeNull(); // no OCV fit yet: sag is unknown, not zero
-    expect(bucket.expireAt.getTime()).toBe(T0 + 31 * 86_400_000); // SLIM_RETENTION_DAYS: 30 scored days + the warm-up day (module ⑩)
+    expect(bucket.expireAt.getTime()).toBe(T0 + 31 * 86_400_000); // SLIM_RETENTION_DAYS: 30 scored days + the warm-up day
     expect(SLIM_RETENTION_DAYS).toBe(31);
 
     const hour = (await TelemetryHour.findOne({ v: 'EV-07', h: new Date(T0) }).lean())!;

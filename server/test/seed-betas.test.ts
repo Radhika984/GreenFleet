@@ -9,7 +9,7 @@ import { vanProfiles } from '../src/seed/profiles.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * on a freshly seeded database every van has usable driving and charging
+ * On a freshly seeded database every van has usable driving and charging
  * βs in every thermal mode from the first start; no mode falls back to β = 0. The seeded
  * minutes include drive → hub charge → drive (or park) sessions with the simulator's physics.
  */

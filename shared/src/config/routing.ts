@@ -1,5 +1,5 @@
 /**
- * Route optimizer constants (module ④; data-api §7 and decision C8, approved 8 Dec 2026).
+ * Route optimizer constants (api §7).
  * The "Why" table caption shows the weights only, as designed.
  */
 export const CHARGER_SCORE = {
@@ -24,7 +24,7 @@ export const CHARGER_SEARCH = {
   minNear: 3,
   /** Options arriving below this state of charge are unreachable and excluded. */
   minArrivalPct: 5,
-  /** Estimated wait per queued driver, divided by the connectors (data-api §7). */
+  /** Estimated wait per queued driver, divided by the connectors (api §7). */
   minutesPerQueued: 25,
 } as const;
 
@@ -54,7 +54,7 @@ export interface ScoreParts {
   score: number;
 }
 
-/** Charger score (EXT-RTE-02): reproducible from the stored inputs. */
+/** Charger score: reproducible from the stored inputs. */
 export function chargerScore(i: ScoreInput): ScoreParts {
   const c = CHARGER_SCORE;
   const distance = clamp01(1 - i.distanceKm / c.distanceKm);
@@ -66,8 +66,8 @@ export function chargerScore(i: ScoreInput): ScoreParts {
 }
 
 /**
- * Estimated wait in minutes (EXT-OCM-02, labelled "estimated"): 0 when a connector is free on
- * arrival; otherwise (queue + 1) × 25 min ÷ connectors. data-api §7 says queue × 25 ÷
+ * Estimated wait in minutes (labelled "estimated"): 0 when a connector is free on
+ * arrival; otherwise (queue + 1) × 25 min ÷ connectors. api §7 says queue × 25 ÷
  * connectors; with no connector free and nobody queued that gave 0 min although the van must
  * wait for a session to end, so the van itself is counted in the queue.
  */

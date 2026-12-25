@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dropsThatFit } from './operations.js';
 
-describe('demo dispatch: a trip shortened to the drops its charge covers (decisions D-001)', () => {
+describe('demo dispatch: a trip shortened to the drops its charge covers', () => {
   const kwh = (m: number) => (m / 1000) * 0.2; // 0.2 kWh/km
 
   it('keeps every drop when the whole trip and the way back fit', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { carbonOf, demoTimeNote, methodCards, roundHalfEven, scenarioNetKg, scorecard } from './carbon.js';
 import { chargingCostInr, dieselKgPerKm, factors, gridKgForKwh } from './config/factors.js';
 
-describe('net carbon (EXT-CO2-01, 02, 04)', () => {
+describe('net carbon', () => {
   it('diesel side = km ÷ 22 × (2.68 + WTT); grid side = kWh ÷ 0.90 ÷ (1 − 0.1763) × 0.675', () => {
     const c = carbonOf(1000, 140);
     // Hand calculation: 1000 ÷ 22 × 3.30409 = 150.186 kg; 140 ÷ 0.9 ÷ 0.8237 × 0.675 = 127.474 kg.
@@ -80,7 +80,7 @@ describe('solar-hours share is a cost metric, not a carbon benefit', () => {
   });
 });
 
-describe('scenario (EXT-SUS-03)', () => {
+describe('scenario', () => {
   // The design's inputs (19): 64,200 km, 0.149 kg/km diesel, 0.126 kg/km EV at 0.675 t/MWh.
   const design = { km: 64_200, dieselKgPerKm: 0.149, evKgPerKm: 0.126 };
   it('30 % rooftop solar with the design inputs → 3.90 t, 2.6× today', () => {
@@ -102,7 +102,7 @@ describe('scenario (EXT-SUS-03)', () => {
   });
 });
 
-describe('scorecard (EXT-SUS-04, requirements §5)', () => {
+describe('scorecard (api §11)', () => {
   it('the design inputs (80, 71, 0, 90) give a mean of 60.25 ⇒ B, biggest lever clean energy', () => {
     const s = scorecard({ kwhPerKm: 0.14, offPeakShare: 0.71, cleanShare: 0, idlePct: 6 });
     expect(s.metrics.map((m) => m.score)).toEqual([80, 71, 0, 90]);
@@ -123,7 +123,7 @@ describe('scorecard (EXT-SUS-04, requirements §5)', () => {
   });
 });
 
-describe('"How we count it" from config (EXT-CO2-03)', () => {
+describe('"How we count it" from config', () => {
   it('renders the design\'s four cards with values and status labels', () => {
     expect(methodCards()).toEqual([
       { label: 'Grid emission factor', value: '0.675 t CO₂/MWh', status: 'verified', statusText: 'Verified', source: 'CEA CO₂ Baseline Database v22.0' },

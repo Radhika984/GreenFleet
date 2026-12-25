@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { backtestText, score, type Alert, type LabelRun } from './backtest.js';
 
 /** The info-box sentence follows the design's three examples (Settings 20, 21) from computed numbers. */
-describe('backtest text (EXT-SET-02, design 20 / 21)', () => {
+describe('backtest text (design 20 / 21)', () => {
   it('reproduces the design sentences from the design numbers', () => {
     expect(backtestText({ alerts: 11, falseAlarms: 6, realEvents: 3, missed: 0, late: 0, minMarginC: 7.1 }, 50)).toBe('11 alerts, 6 of them false alarms. Drivers would learn to ignore it.');
     expect(backtestText({ alerts: 4, falseAlarms: 1, realEvents: 3, missed: 0, late: 0, minMarginC: 5.4 }, 50)).toBe('4 alerts, 1 false alarm. Every real heat event caught at least 5°C before 50°C.');

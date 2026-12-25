@@ -1,9 +1,9 @@
 import { Schema, model } from 'mongoose';
 
 /**
- * Per-minute hour buckets (docs/data-api.md §2.3). Values are scaled int32 (×10).
- * `full` is removed after 14 days; the document expires 31 days after its hour (Q12; 31 since module ⑩).
- * Seeded buckets (C3) carry seeded: true and only the slim series.
+ * Per-minute hour buckets (docs/api.md §2.3). Values are scaled int32 (×10).
+ * `full` is removed after 14 days; the document expires 31 days after its hour (the backtest's 30 days plus a warm-up day).
+ * Seeded buckets carry seeded: true and only the slim series.
  */
 const telemetryMinSchema = new Schema(
   {
@@ -27,7 +27,7 @@ telemetryMinSchema.index({ h: 1 });
 export const TelemetryMin = model('TelemetryMin', telemetryMinSchema, 'telemetryMin');
 
 /**
- * Fleet air temperature per minute (module ⑩), one hour bucket per hour: the median of the
+ * Fleet air temperature per minute, one hour bucket per hour: the median of the
  * vans' ambient sensors (°C ×10). Air is shared by the whole fleet, so it is kept once, not per
  * van. The backtest uses it for the hot-day guard and forecast target (max(45, air + 14) and
  * max(50, air + 17)), as live does. Kept as long as the slim series (31 days). Seeded hours
@@ -169,7 +169,7 @@ telemetryRawSchema.index({ v: 1, t: 1 });
 telemetryRawSchema.index({ t: 1 }, { expireAfterSeconds: 3600 });
 export const TelemetryRaw = model('TelemetryRaw', telemetryRawSchema, 'telemetryRaw');
 
-/** Per van per hour (kept, C2). Written with $inc once a minute. */
+/** Per van per hour (kept). Written with $inc once a minute. */
 const telemetryHourSchema = new Schema(
   {
     v: { type: String, required: true },

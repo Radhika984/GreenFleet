@@ -26,7 +26,7 @@ import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑧ end to end on the real simulator: the charging plan (smart and unmanaged), the
+ * End to end on the real simulator: the charging plan (smart and unmanaged), the
  * switch and the policy re-planning for real, the simulator following the plan, the bay tiles,
  * the public hubs, the socket events and the cover van for a work order.
  */
@@ -139,7 +139,7 @@ describe('access', () => {
   });
 });
 
-describe('the plan (EXT-CHS-02…04, EXT-TAR-03)', () => {
+describe('the plan', () => {
   it('stores the smart plan, shows today’s rows and computes cost, peak and solar share with the saving', async () => {
     const r = await request(app).get('/api/charging/plan').set('Cookie', D()).expect(200);
     expect(r.body.smart).toBe(true);
@@ -204,9 +204,9 @@ describe('the plan (EXT-CHS-02…04, EXT-TAR-03)', () => {
   });
 });
 
-describe('Smart scheduling switch (EXT-CHS-03): re-plans for real, audited, followed by the simulator', () => {
-  // EV-09 (no driver, 46 % on a bay) covers both branches of "follows its planned slot" on every run (owner,
-  // 14 Dec 2026): parked before the slot, plugged in when the slot comes. A 50 % target makes its need one
+describe('Smart scheduling switch: re-plans for real, audited, followed by the simulator', () => {
+  // EV-09 (no driver, 46 % on a bay) covers both branches of "follows its planned slot" on every run:
+  // parked before the slot, plugged in when the slot comes. A 50 % target makes its need one
   // short visit, so that charge also ends inside the test.
   it('a van without a driver stays parked before its planned slot (07:00 IST, the solar window ahead)', async () => {
     await request(app).put('/api/charging-policy').set('Cookie', D()).send({ ...POLICY, targetPct: 50 }).expect(200);
@@ -290,7 +290,7 @@ const POLICY = { targetPct: 100, preferSolar: true, maxBays: 8, maxKw: 59.2 };
 const nextSlot = (code: string) =>
   ChargingSession.findOne({ vanId: code, status: 'planned', source: 'plan', dispatchedAt: null }).sort({ plannedStart: 1 }).lean();
 
-describe('Charging policy (EXT-SET-09)', () => {
+describe('Charging policy', () => {
   it('validates, saves, audits, sets the charge target and re-plans', async () => {
     const g = await request(app).get('/api/charging-policy').set('Cookie', D()).expect(200);
     expect(g.body).toEqual({ targetPct: 100, preferSolar: true, maxBays: 8, maxKw: 59.2 });
@@ -316,7 +316,7 @@ describe('Charging policy (EXT-SET-09)', () => {
   });
 });
 
-describe('bays and hubs (EXT-CHS-01, EXT-CHS-05)', () => {
+describe('bays and hubs', () => {
   it('shows the 8 bays with live progress, the counts and the tariff text', async () => {
     const r = await request(app).get('/api/charging/bays').set('Cookie', D()).expect(200);
     expect(r.body.bays).toHaveLength(8);
@@ -376,9 +376,9 @@ describe('bays and hubs (EXT-CHS-01, EXT-CHS-05)', () => {
   });
 });
 
-describe('a charging stop after the next drop (EXT-CMD-09)', () => {
+describe('a charging stop after the next drop', () => {
   it('Approve plan on a low-charge incident for a van on a delivery trip: the depot bay is held at once, the stop comes after its next drop', async () => {
-    // EV-03 starts at 58 % on the road, on a delivery trip. The low-charge detection is the one module ③
+    // EV-03 starts at 58 % on the road, on a delivery trip. The low-charge detection is the one
     // emits (the real one needs a van below 15 % with drops left, which EV-03 is not); the rest is the real
     // pipeline: the incident, its options, Approve plan, the push, the charging plan and the van.
     expect(await until(async () => {
@@ -445,7 +445,7 @@ describe('a charging stop after the next drop (EXT-CMD-09)', () => {
   }, 120_000);
 });
 
-describe('cover van (EXT-VEH-09)', () => {
+describe('cover van', () => {
   it('EV-09 (ready at the depot) covers EV-07’s usual morning drops; none when no van qualifies', async () => {
     // EV-07's delivered drops yesterday 08:00–10:00 (its usual morning) and their route km.
     const y = localDay(new Date(nowMs() - 86_400_000));

@@ -7,7 +7,7 @@ import { baseRate, intervalCost, offPeakRate, splitCost } from './tariff.js';
 const ist = (day: string, hhmm: string) => new Date(`2026-12-${day}T${hhmm}:00+05:30`).getTime();
 const H = 3_600_000;
 
-describe('tariff over intervals (EXT-TAR-01, EXT-TAR-03)', () => {
+describe('tariff over intervals', () => {
   it('1 kWh at 10:00 costs 0.8 × base; at 17:00 it costs the base rate', () => {
     // 1 kW for one hour inside, then outside the solar window.
     expect(intervalCost(ist('14', '10:00'), ist('14', '11:00'), 1).costRs).toBeCloseTo(0.8 * 7.7, 9);
@@ -76,7 +76,7 @@ const shift = (t: number) => {
 const worker = (code: string, soc: number, workKw = 1.8): SchedVan => ({ code, capacityKwh: 21.3, soc, workKw, works: shift, endTargetPct: 100 });
 const parked = (code: string, soc: number): SchedVan => ({ code, capacityKwh: 21.3, soc, workKw: 0, works: () => false, endTargetPct: 100 });
 
-describe('scheduler (EXT-CHS-03, EXT-CHS-04)', () => {
+describe('scheduler', () => {
   it('smart: a van parked off shift within 2 points of the target has drifted, not run short; below that it charges to the full target', () => {
     // 23:00: the parked auxiliary load takes about half a point a night off a van charged to 90 %.
     const now = ist('14', '23:00');
@@ -306,7 +306,7 @@ describe('scheduler (EXT-CHS-03, EXT-CHS-04)', () => {
   });
 });
 
-describe('smart is never worse than unmanaged (property, )', () => {
+describe('smart is never worse than unmanaged (property)', () => {
   /** Seeded generator (mulberry32): the same states on every run. */
   const rng = (seed: number) => () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -362,7 +362,7 @@ describe('smart is never worse than unmanaged (property, )', () => {
         const u = planCharging({ ...inp, mode: 'unmanaged' });
         const label = `case ${c}: smart ${peakOf(s).toFixed(2)} kW, unmanaged ${peakOf(u).toFixed(2)} kW, short ${hard(inp, s)} vs ${hard(inp, u)}`;
         expectOrder(inp, s, u, label);
-        // A higher peak only buys fewer vans short (the approved exception).
+        // A higher peak only buys fewer vans short (the one exception to lowest peak first).
         if (peakOf(s) > peakOf(u) + 1e-6) excused++;
         // Within the policy limit: bays and kW (fixed sessions hold their bays in both plans).
         for (let i = 0; i < s.depotKw.length; i++) expect(s.baysUsed[i]!, label).toBeLessThanOrEqual(Math.max(inp.bays, u.baysUsed[i]!));
@@ -380,7 +380,7 @@ describe('smart is never worse than unmanaged (property, )', () => {
   }
 
   it('06:00, before the shift: smart never leaves more vans short of the 08:00 target than unmanaged (short first, then peak, then cost)', () => {
-    // the search left 26 vans short where unmanaged left 25 (most vans cannot reach 100 %
+    // The search left 26 vans short where unmanaged left 25 (most vans cannot reach 100 %
     // by 08:00 from here). Its tie-break served the emptiest van first, spending the bays before 08:00 on
     // vans that could not make it; now the van nearest to its shift-start target goes first.
     const rnd = rng(606);

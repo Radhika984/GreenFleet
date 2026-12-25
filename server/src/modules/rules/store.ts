@@ -3,7 +3,7 @@ import { AlertRule, DEFAULT_RULES, type RuleDef, type RuleKey } from './model.js
 
 /**
  * In-memory view of the org's alert rules, reloaded from the database every 30 s and on
- * demand (M10 calls reload() after Save). Missing rules fall back to the defaults.
+ * demand (the rules service calls reload() after Save). Missing rules fall back to the defaults.
  */
 export class RuleStore {
   private rules = new Map<RuleKey, RuleDef>(DEFAULT_RULES.map((r) => [r.key, r]));
@@ -38,7 +38,7 @@ export class RuleStore {
     return this.rules.get(key)!;
   }
 
-  /** Test helper and M10 preview: replace a rule in memory. */
+  /** Test helper and preview: replace a rule in memory. */
   set(rule: RuleDef): void {
     this.rules.set(rule.key, rule);
   }

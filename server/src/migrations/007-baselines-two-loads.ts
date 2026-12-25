@@ -2,7 +2,7 @@ import type { MigrationDef } from '../db/migrations.js';
 import { Baseline } from '../modules/anomaly/model.js';
 
 /**
- * Module ③ fix D: the load adjustment fits two βs, one on the driving
+ * The load adjustment fits two βs, one on the driving
  * load and one on the charging load. The saved one-load fits don't carry over, so the saved
  * baselines are removed and rebuilt once from the minute history at the next start.
  */

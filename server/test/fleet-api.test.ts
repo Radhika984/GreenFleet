@@ -29,8 +29,8 @@ import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Phase 7: the organization, fleet, vans, map, chargers and Driver app endpoints
- * (docs/data-api.md §6.2, §6.3, §6.7) end to end on the real runtime and simulator: success,
+ * The organization, fleet, vans, map, chargers and Driver app endpoints
+ * (docs/api.md §6.2, §6.3, §6.7) end to end on the real runtime and simulator: success,
  * validation, authorisation (dispatcher / driver / own van / read-only), persistence, audits and
  * the values computed from live telemetry and stored history.
  */
@@ -210,7 +210,7 @@ describe('validation', () => {
   });
 });
 
-describe('GET /org and PATCH /org (EXT-SET-04)', () => {
+describe('GET /org and PATCH /org', () => {
   it('returns the name, the depot with its road snap and the time zone', async () => {
     const r = await request(app).get('/api/org').set('Cookie', D()).expect(200);
     expect(r.body).toMatchObject({ name: 'Test fleet', timeZone: 'Asia/Kolkata', depot: { name: 'Test depot' } });
@@ -233,7 +233,7 @@ describe('GET /org and PATCH /org (EXT-SET-04)', () => {
     await request(app).patch('/api/org').set('Cookie', D()).send({ timeZone: 'Asia/Kolkata' }).expect(200);
   });
 
-  it('sets and clears the dispatch number (Call dispatch, EXT-DRV-05)', async () => {
+  it('sets and clears the dispatch number (Call dispatch)', async () => {
     const r = await request(app).patch('/api/org').set('Cookie', D()).send({ dispatchPhone: '+91 120 400 0000' }).expect(200);
     expect(r.body.dispatchPhone).toBe('+91 120 400 0000');
     expect((await Org.findById(world.orgId).lean())!.dispatchPhone).toBe('+91 120 400 0000');
@@ -261,7 +261,7 @@ describe('GET /org and PATCH /org (EXT-SET-04)', () => {
   });
 });
 
-describe('GET /fleet/summary (EXT-CMD-14) and GET /vans (EXT-FLT-01…06)', () => {
+describe('GET /fleet/summary and GET /vans', () => {
   it('summarises the live fleet: counts, KPIs, health median and vans due for service', async () => {
     const r = await request(app).get('/api/fleet/summary').set('Cookie', D()).expect(200);
     const b = r.body;
@@ -326,7 +326,7 @@ describe('GET /fleet/summary (EXT-CMD-14) and GET /vans (EXT-FLT-01…06)', () =
   });
 });
 
-describe('GET /vans/:code and its tabs (EXT-VEH-01…07)', () => {
+describe('GET /vans/:code and its tabs', () => {
   it('returns the header, live stats, 12 modules with the hottest, and the odometer', async () => {
     const r = await request(app).get('/api/vans/EV-07').set('Cookie', D()).expect(200);
     const v = r.body;
@@ -444,7 +444,7 @@ describe('GET /vans/:code and its tabs (EXT-VEH-01…07)', () => {
   });
 });
 
-describe('map and chargers (EXT-MAP-01…04, EXT-OCM-02)', () => {
+describe('map and chargers', () => {
   it('meta: the area, the projection, its size in metres and the depot', async () => {
     const r = await request(app).get('/api/map/meta').set('Cookie', DR()).expect(200);
     expect(r.body.bbox).toEqual({ s: AREA.s, w: AREA.w, n: AREA.n, e: AREA.e });
@@ -513,7 +513,7 @@ describe('map and chargers (EXT-MAP-01…04, EXT-OCM-02)', () => {
   }, 30_000);
 });
 
-describe('Driver app (EXT-DRV-01…07)', () => {
+describe('Driver app', () => {
   it('messages: only those sent to the van\'s current driver (a replacement driver never sees the previous one\'s)', async () => {
     await request(app).post('/api/messages').set('Cookie', D()).send({ vanCode: 'EV-07', text: 'For Arjun only.' }).expect(200);
     const view = async () => (await request(app).get('/api/driver/state?van=EV-07').set('Cookie', D()).expect(200)).body.messages as { text: string }[];
@@ -598,7 +598,7 @@ describe('Driver app (EXT-DRV-01…07)', () => {
   });
 });
 
-describe('PATCH /org moves the depot (Q9): snapped to a road, bays move with it, the live pipeline follows', () => {
+describe('PATCH /org moves the depot: snapped to a road, bays move with it, the live pipeline follows', () => {
   it('moves the depot inside the area, snaps it, re-places parked vans and audits it', async () => {
     const target = gid(3, 3);
     const xy = rt.graph.xyOf(target);

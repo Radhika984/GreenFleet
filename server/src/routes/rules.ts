@@ -7,7 +7,7 @@ import { User } from '../models/user.js';
 import type { Sensitivity } from '../modules/rules/backtest.js';
 import type { RuleInput, RulesService } from '../modules/rules/service.js';
 
-/** Module ⑩ (docs/data-api.md §6.2): Settings › Alert rules, backtest, Integrations. D = dispatcher. */
+/** Settings › Alert rules, backtest, Integrations (docs/api.md §6.2). D = dispatcher. */
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -15,7 +15,7 @@ const wrap =
     fn(req, res).then((body) => (body === undefined ? undefined : res.json(body)), next);
   };
 
-/** Ranges (requirements §4; the rule model enforces the same). */
+/** Ranges (api §10; the rule model enforces the same). */
 const zValue = z.union([z.literal(2.5), z.literal(3), z.literal(3.5)]);
 const params = z.strictObject({
   z: zValue.optional(),
@@ -34,7 +34,7 @@ const rule = z.strictObject({
   audience: z.enum(['dispatcher', 'all_dispatchers']).optional(),
   params,
 }).refine((r) => r.key !== 'telemetry_delay' || r.params.min === undefined || r.params.min <= 60, {
-  // requirements §4: telemetry delay 1–60 min (idle, which shares the field, allows 1–120).
+  // api §10: telemetry delay 1–60 min (idle, which shares the field, allows 1–120).
   message: 'Use 1 to 60 minutes.', path: ['params', 'min'],
 });
 export const rulesBody = z.strictObject({ rules: z.array(rule).min(1).max(4) });

@@ -38,7 +38,7 @@ export const RoadEdge = model('RoadEdge', roadEdgeSchema, 'roadEdges');
 
 export const MAP_LAYERS = ['blocks', 'parks', 'water', 'river', 'major', 'minor', 'labels'] as const;
 
-/** Pre-projected, simplified SVG geometry per zoom level (D4). Each document < 1 MB. */
+/** Pre-projected, simplified SVG geometry per zoom level. Each document < 1 MB. */
 const mapLayerSchema = new Schema(
   {
     zoom: { type: Number, required: true, min: 0, max: 3 },

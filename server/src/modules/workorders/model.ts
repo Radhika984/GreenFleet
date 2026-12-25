@@ -11,7 +11,7 @@ const workshopSchema = new Schema(
 workshopSchema.index({ orgId: 1, name: 1 }, { unique: true });
 export const Workshop = model('Workshop', workshopSchema, 'workshops');
 
-/** Work orders (EXT-VEH-08; docs/data-api.md §2.4). Numbered WO-0001… from the `WO` counter (A9). */
+/** Work orders (docs/api.md §2.4). Numbered WO-0001… from the `WO` counter. */
 const workOrderSchema = new Schema(
   {
     orgId: { type: Schema.Types.ObjectId, ref: 'Org', required: true },
@@ -44,7 +44,7 @@ const workOrderSchema = new Schema(
 );
 workOrderSchema.index({ code: 1 }, { unique: true });
 workOrderSchema.index({ vanId: 1, createdAt: -1 });
-// Kept one year (docs/data-api.md §3), except seeded history, which the seed owns.
+// Kept one year (docs/api.md §3), except seeded history, which the seed owns.
 workOrderSchema.index({ createdAt: 1 }, { expireAfterSeconds: 365 * 86400, partialFilterExpression: { seeded: false } });
 export const WorkOrder = model('WorkOrder', workOrderSchema, 'workOrders');
 

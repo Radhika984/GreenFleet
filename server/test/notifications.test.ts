@@ -8,7 +8,7 @@ import { NotificationService, type NotifyInput } from '../src/modules/notificati
 import { clearDb, startTestDb } from './mongo.js';
 
 /**
- * Module ⑩: the Alert rules' "Who hears about it" (EXT-SET-04, Q4). "Driver and on-duty
+ * The Alert rules' "Who hears about it". "Driver and on-duty
  * dispatcher" sends the bell row to the dispatchers signed in with the app open; when none is,
  * to every dispatcher. "Driver, dispatcher and fleet manager" sends it to every dispatcher.
  */
@@ -41,7 +41,7 @@ beforeEach(async () => {
   emitted.length = 0;
 });
 
-describe('notification audience (EXT-SET-04, Q4)', () => {
+describe('notification audience', () => {
   it('"on-duty dispatcher": only the dispatchers with the app open see it, live and in the bell', async () => {
     onDuty = [asha, asha];
     await svc.notify(n('dispatcher'));
@@ -68,11 +68,11 @@ describe('notification audience (EXT-SET-04, Q4)', () => {
     await svc.notify(n());
     expect(emitted.map((e) => e.room)).toEqual(['org', 'org']);
     for (const u of [asha, ravi]) expect((await svc.list(u)).items).toHaveLength(2);
-    // Stored as "everyone" (to: null), like the rows written before module ⑩.
+    // Stored as "everyone" (to: null), like rows written before audiences existed.
     expect((await Notification.find().lean()).map((d) => d.to)).toEqual([null, null]);
   });
 
-  it('rows written before module ⑩ (no `to`) stay visible to every dispatcher', async () => {
+  it('rows written before audiences existed (no `to`) stay visible to every dispatcher', async () => {
     await Notification.collection.insertOne({ orgId, kind: 'work_order', refType: 'work_order', refId: 'WO-0193', title: 'Work order', sub: 'x', tone: 'accent', href: '/fleet', at: clock.now(), readBy: [] });
     expect((await svc.list(meera)).unread).toBe(1);
   });

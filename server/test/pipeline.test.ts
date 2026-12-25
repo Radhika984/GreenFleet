@@ -20,7 +20,7 @@ import { HUB_POWER_WHEN_UNKNOWN_KW } from '@greenfleet/shared';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ② end to end: simulator → MQTT (aedes, ACL) → ingest → MongoDB, operations →
+ * End to end: simulator → MQTT (aedes, ACL) → ingest → MongoDB, operations →
  * commands → simulator, and socket.io out to a dispatcher, for ~15 s of real time.
  */
 
@@ -65,9 +65,9 @@ beforeAll(async () => {
   db = await startTestDb();
   await syncAllIndexes(createMemoryLogger());
   world = await seedWorld();
-  // Module ②'s rules: vans charge as they return (unmanaged). Smart scheduling (module ⑧) has its own test.
+  // Operations rules: vans charge as they return (unmanaged). Smart scheduling has its own test.
   await Org.updateOne({ _id: world.orgId }, { $set: { 'smartCharging.enabled': false } });
-  // Two public chargers on the grid (module ④): real-shaped records, unknown power.
+  // Two public chargers on the grid: real-shaped records, unknown power.
   for (const [i, node] of [gid(6, 6), gid(10, 3)].entries()) {
     const nd = rt0Node(node);
     await Charger.create({
@@ -107,7 +107,7 @@ afterAll(async () => {
   await db?.stop();
 }, 60_000);
 
-describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.io)', () => {
+describe('pipeline (simulator → MQTT → ingest → ops → socket.io)', () => {
   it('initialises every van and receives 1 Hz telemetry from all of them', async () => {
     expect(await until(() => rt.ingest.vans.size === world.vans.length, 10_000)).toBe(true);
     const p = rt.pipeline();
@@ -136,12 +136,12 @@ describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.
     expect(await until(async () => (await Bay.countDocuments({ state: 'charging' })) === 2, 15_000)).toBe(true);
     expect(await until(() => rt.ingest.counts().charging === 2, 10_000)).toBe(true);
     expect(rt.ops.phases()['EV-16']).toBe('charging');
-    // EXT-SIM-03: never two vans in one bay, never one van in two bays.
+    // Never two vans in one bay, never one van in two bays.
     const taken = (await Bay.find({ vanId: { $ne: null } }).lean()).map((b) => String(b.vanId));
     expect(new Set(taken).size).toBe(taken.length);
   }, 40_000);
 
-  it('adds a new van to the running simulation within 10 s (EXT-SIM-05)', async () => {
+  it('adds a new van to the running simulation within 10 s', async () => {
     await Van.create({
       orgId: world.orgId, code: 'EV-31', plate: 'UP16 T 9999', model: 'Tata Ace EV', capacityKwh: 21.3,
       driverId: new Types.ObjectId(), inServiceSince: new Date(), odoKmAtSeed: 0,
@@ -188,7 +188,7 @@ describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.
     }
 
     // A device-token phone acknowledges a push for its own van only; the device name comes from
-    // its token, not the payload; the first confirmation is the timed one (module ⑤).
+    // its token, not the payload; the first confirmation is the timed one.
     await Push.create({ pushId: 'p-1', vanId: 'EV-03', kind: 'message', sentAt: clock.now() });
     await Push.create({ pushId: 'p-2', vanId: 'EV-07', kind: 'message', sentAt: clock.now() });
     const phone = client({ auth: { deviceToken: DEVICE, vanCode: 'EV-03', device: 'test phone' } });
@@ -247,7 +247,7 @@ describe('module ② pipeline (simulator → MQTT → ingest → ops → socket.
   }, 30_000);
 });
 
-describe('module ④: the van drives the chosen route to a real charger (EXT-RTE-03)', () => {
+describe('the van drives the chosen route to a real charger', () => {
   it('the simulator reports every hub at start-up and on reconnect, not only every 10 s', async () => {
     // Start-up: recorded in beforeAll, from the runtime's start until the first van reported.
     expect(hubsAtFirstVan).toBe(2);

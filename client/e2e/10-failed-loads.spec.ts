@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { failUntilTryAgain, HEIGHT, layoutChecks, signInDemo, test, useServerClock, WIDTHS } from './helpers';
 
 /**
- * Phase 11: a failed load says so in the design's error box, "Try again" recovers, and the state keeps the
+ * A failed load says so in the design's error box, "Try again" recovers, and the state keeps the
  * layout at every width. (Login, Incidents, Fleet and Charging hubs: in their own specs.)
  */
 const LOADS: { name: string; path: string; api: string; text: string | RegExp; role?: 'driver' }[] = [

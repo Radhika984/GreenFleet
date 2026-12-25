@@ -14,8 +14,8 @@ import { HealthMonthly } from '../telemetry/model.js';
 import { Van } from '../vans/model.js';
 
 /**
- * Driver app (EXT-DRV-01…07; docs/data-api.md §6.7): the Now, Today and My van tabs for one van.
- * A driver sees their own van; a dispatcher may open any van read-only (Q3).
+ * Driver app (docs/api.md §6.7): the Now, Today and My van tabs for one van.
+ * A driver sees their own van; a dispatcher may open any van read-only.
  * The route shown is the real road path from the van's position to its current target (the
  * charger of an active reroute, else the next drop, else the depot), with the turn instruction
  * from the OSM street names (routing/instruction.ts).
@@ -170,7 +170,7 @@ export class DriverService {
     };
   }
 
-  /** Today tab (EXT-DRV-05): the van's drops from its active plan, and the charging stop if one is on its way. */
+  /** Today tab: the van's drops from its active plan, and the charging stop if one is on its way. */
   async today(code: string) {
     const plan = await DayPlan.findOne({ v: code, state: 'active' }, { drops: 1, shift: 1 }).sort({ 'shift.start': -1 }).lean();
     const drops = plan?.drops ?? [];

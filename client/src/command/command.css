@@ -1,5 +1,5 @@
 /* Command: only rearrangements for narrow screens and touch sizes (the
-   responsive rule; ). No new visual styles. */
+   responsive rule). No new visual styles. */
 
 .gf-map { container-type: inline-size; }
 

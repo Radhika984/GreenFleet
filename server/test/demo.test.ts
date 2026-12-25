@@ -15,7 +15,7 @@ import {
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑪ rules for the hosted demo, on a real MongoDB with a fixed clock:
+ * Rules for the hosted demo, on a real MongoDB with a fixed clock:
  * the global cooldowns (10 min auto, 2 min Shift + O), no injection while an overheating incident
  * is open, the 2-minute wait for the van to drive, one injection for simultaneous requests, the
  * daily 03:00 reset, and demo faults surviving a restart and a simulator reconnect.
@@ -112,7 +112,7 @@ async function make(o: { at?: Date; driving?: () => boolean; dispatch?: (code: s
 const login = (jti: string) =>
   Login.create({ jti, userId: new Types.ObjectId(), method: 'demo', remember: false, createdAt: T0, expiresAt: new Date(T0.getTime() + 3_600_000) });
 
-describe('auto-inject on sign-in (EXT-DEMO-01)', () => {
+describe('auto-inject on sign-in', () => {
   it('the defaults are the agreed ones', () => {
     expect([AUTO_DELAY_MS, AUTO_COOLDOWN_MS, KEY_COOLDOWN_MS, WAIT_DRIVING_MS]).toEqual([6_000, 600_000, 120_000, 120_000]);
     expect(DEMO_TARGET).toBe('EV-07');
@@ -192,7 +192,7 @@ describe('one global cooldown', () => {
   });
 });
 
-describe('only while the van is driving (EXT-DEMO-05)', () => {
+describe('only while the van is driving', () => {
   it('an idle van is waited for; it is injected as soon as it drives; a second request meanwhile is refused', async () => {
     const gate = { open: false };
     let polls = 0;
@@ -297,7 +297,7 @@ describe('EV-07 kept on delivery trips', () => {
   });
 });
 
-describe('an injection is a new episode (decisions D-002)', () => {
+describe('an injection is a new episode', () => {
   it('after the fault is in, the van\'s old heat alarm is released; a refused request releases nothing', async () => {
     const order: string[] = [];
     let heat = false;
@@ -426,7 +426,7 @@ describe('daily demo reset at 03:00 IST', () => {
   });
 });
 
-describe('demo faults survive a server restart and a simulator reconnect (EXT-DEMO-06)', () => {
+describe('demo faults survive a server restart and a simulator reconnect', () => {
   function rig() {
     const bus = new Bus();
     const sent: { van: string; cmd: Cmd }[] = [];

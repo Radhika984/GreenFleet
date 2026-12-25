@@ -14,10 +14,10 @@ import { DayPlan, Route } from './model.js';
 import type { Planner } from './planner.js';
 
 /**
- * Fleet operations (EXT-SIM-03): the server is the dispatcher of the simulated world.
+ * Fleet operations: the server is the dispatcher of the simulated world.
  * It sends each van its start state, its delivery trips, the way back to the depot and
- * a depot bay; the simulator only drives what it is told. Later modules take over parts
- * of this through hooks: M5 (low charge, reroutes, approvals) and M8 (the charging plan).
+ * a depot bay; the simulator only drives what it is told. Incidents (low charge, reroutes,
+ * approvals) and the charging plan take over parts of this through hooks.
  *
  * Simulation assumptions (OPS constants), flagged in the report:
  * - around-the-clock operation (one shift plan after another) so the demo works at any hour;
@@ -39,8 +39,8 @@ export const OPS = {
 
 /**
  * DEMO_MODE only: the demo van (EV-07) stays on delivery trips, so the
- * sign-in auto-inject finds it driving within seconds, as in the design. Demo assumptions, in
- * docs/decisions.md:
+ * sign-in auto-inject finds it driving within seconds, as in the design.
+ * Demo assumptions:
  * - always on shift (shift hours do not park it);
  * - a short hand-over at each drop (`dwellS`) and no random idle there;
  * - it heads back to charge earlier (`reservePct`), so when a dispatcher signs in while it charges
@@ -95,15 +95,15 @@ interface OpsVan {
   routeId: string | null;
   routeKwhStart: number;
   bayN: number | null;
-  /** Module ④: the charger a reroute is driving to (charges there on arrival). */
+  /** The charger a reroute is driving to (charges there on arrival). */
   reroute: { kind: 'hub' | 'depot'; chargerId: string | null; powerKw: number; toPct?: number } | null;
   readyAt: number;
   /** When the van was last initialised: its position is known from the first telemetry after this. */
   initAt: number;
   chain: Promise<void>;
-  /** Module ⑧: the SoC its next charge stops at (a planned top-up), else the policy target. */
+  /** The SoC its next charge stops at (a planned top-up), else the policy target. */
   chargeTo: number | null;
-  /** Module ⑧ (EXT-CMD-09): a reroute that starts after the van delivers drop `afterDrop.n`. */
+  /** A reroute that starts after the van delivers drop `afterDrop.n`. */
   pending: PendingReroute | null;
 }
 
@@ -115,7 +115,7 @@ export interface RerouteOption {
   path: { points: [number, number][]; speeds: number[]; lengthM: number; durationS: number };
   /** The charger's road node (needed for a stop after a drop). */
   nodeId?: number;
-  /** Go after this drop instead of now (low charge, EXT-CMD-09). */
+  /** Go after this drop instead of now (low charge). */
   afterDrop?: { n: number; nodeId: number } | null;
   /** The top-up the stop charges to (routing/detour.ts topUpPct); default the policy target. */
   toPct?: number;
@@ -128,7 +128,7 @@ interface PendingReroute {
 }
 
 /**
- * Module ⑧: the charging plan, as operations sees it. With Smart scheduling on, a van tops up
+ * The charging plan, as operations sees it. With Smart scheduling on, a van tops up
  * when its planned session is due; with it off, vans charge as before (unmanaged).
  */
 export interface ChargingHooks {
@@ -283,7 +283,7 @@ export class Operations {
   }
 
   /**
-   * EXT-SIM-05: a van added in Fleet (M7) joins the running simulation at the depot, fully
+   * A van added in Fleet joins the running simulation at the depot, fully
    * charged (assumption: new vans are delivered charged), without a restart.
    */
   async addVan(code: string): Promise<void> {
@@ -319,7 +319,7 @@ export class Operations {
   }
 
   /**
-   * Settings › Organization moved the depot (Q9: inside the area, snapped to a road; the bays move
+   * Settings › Organization moved the depot (inside the area, snapped to a road; the bays move
    * with it). Vans at the old depot (parked, waiting for a bay or on a bay) are placed at the new
    * one with their charge and odometer and take their next job from there; a van on the road
    * goes to the new depot at its next decision. Returns the vans moved.
@@ -335,7 +335,7 @@ export class Operations {
       if (!live) continue;
       // Driving to the old depot (to park, to charge, or a reroute to a depot bay): the same trip,
       // now to the new depot. Without this a van arrived at the old spot and plugged in or parked
-      // there; an off-duty van stayed there for good (independent review before Phase 8).
+      // there; an off-duty van stayed there for good (found in review).
       const toDepot = ov.phase === 'to_depot' || (ov.phase === 'to_charger' && ov.reroute?.kind === 'depot');
       if (toDepot || ov.pending?.opt.kind === 'depot') {
         redirected.push(ov.code);
@@ -425,7 +425,7 @@ export class Operations {
   }
 
   /**
-   * An off-duty van at the depot charges as the charging policy says (module ⑧): with Smart
+   * An off-duty van at the depot charges as the charging policy says: with Smart
    * scheduling, in its planned slot (claimed under the plan's bay cap); unmanaged, at once when it
    * is more than 5 points below the target. The same rule for vans without a driver and for a
    * driver back after the shift, so overnight slots are used in shift mode too.
@@ -515,7 +515,7 @@ export class Operations {
       kept.push({ dr, lenM: p.lengthM, durS: p.durationS / TRAVEL_TIME_FACTOR + dwellOf(dr.parcels) });
       prev = dr.nodeId;
     }
-    // Smart scheduling (module ⑧): a top-up planned before this trip would end comes first.
+    // Smart scheduling: a top-up planned before this trip would end comes first.
     if (!o.leaveNow && this.charging?.smart() && legs.length > 0) {
       const due = await this.charging.takeDue(ov.code, this.d.clock.now().getTime(), durationS * 1000);
       if (due) {
@@ -527,7 +527,7 @@ export class Operations {
         return false;
       }
     }
-    // Enough charge for this trip and the way back, with the reserve? (M5 replaces this with the low-charge rule.)
+    // Enough charge for this trip and the way back, with the reserve? (Incidents add the low-charge rule on top.)
     let back = this.d.graph.shortestPath(prev, this.depotNode);
     let needKwh = this.kwhFor(ov.code, lengthM + (back?.lengthM ?? 0));
     const reservePct = o.reservePct ?? (demo ? DEMO_KEEP.reservePct : OPS.reservePct);
@@ -607,7 +607,7 @@ export class Operations {
     r: {
       purpose: 'drops' | 'depot' | 'charge' | 'reroute'; legs: Leg[]; lengthM: number; durationS: number; from: string; to: string; drops: number[]; trip: number | null; planId: Types.ObjectId | null;
       targetId?: string | null; createdBy?: string;
-      /** Module ⑧: a pre-assigned id (a reroute after a drop) and keeping a reserved bay. */
+      /** A pre-assigned id (a reroute after a drop) and keeping a reserved bay. */
       routeId?: string; keepBay?: boolean;
     },
   ): Promise<string> {
@@ -638,13 +638,13 @@ export class Operations {
   }
 
   /**
-   * Module ④ (EXT-RTE-03): sends the van along the optimizer's route to the chosen charger,
+   * Sends the van along the optimizer's route to the chosen charger,
    * replacing its current route; on arrival it charges there (a public hub, or a depot bay) to the
    * stop's top-up (`toPct`, never above the charging-policy target), then continues its remaining
    * drops. Resolves once the
    * route command is published.
-   * Module ⑧: a depot stop reserves its bay at once (EXT-CHS-01 "reserved"); with `afterDrop`
-   * (low charge, EXT-CMD-09) the van first delivers that drop, then takes the route from it.
+   * A depot stop reserves its bay at once ("reserved"); with `afterDrop`
+   * (low charge) the van first delivers that drop, then takes the route from it.
    */
   async reroute(code: string, opt: RerouteOption, createdBy: string): Promise<{ routeId: string; bayN: number | null }> {
     const ov = this.vans.get(code);
@@ -696,12 +696,12 @@ export class Operations {
     await this.sendReroute(ov, pr.opt, pr.routeId, pr.createdBy, { points: p.points, speeds: p.speeds, lengthM: p.lengthM, durationS: p.durationS });
   }
 
-  /** Module ⑧: the van's charging plan hooks (set once the charging service exists). */
+  /** The van's charging plan hooks (set once the charging service exists). */
   setCharging(h: ChargingHooks | null): void {
     this.charging = h;
   }
 
-  /** Settings › Charging policy (module ⑧): the target the next charges stop at. */
+  /** Settings › Charging policy: the target the next charges stop at. */
   setTargetPct(pct: number): void {
     this.targetPct = pct;
   }
@@ -745,7 +745,7 @@ export class Operations {
     return this.depotNode;
   }
 
-  /** Vans at the depot waiting for a bay (charger status, EXT-OCM-04). */
+  /** Vans at the depot waiting for a bay (charger status). */
   waitingForBay(): number {
     return [...this.vans.values()].filter((v) => v.phase === 'waiting_bay').length;
   }
@@ -757,7 +757,7 @@ export class Operations {
 
   /**
    * Starts charging on the bay reserved for the van, else the lowest free working bay, or waits
-   * for one. `toPct`: a planned top-up's target (module ⑧), else the policy target.
+   * for one. `toPct`: a planned top-up's target, else the policy target.
    */
   private async requestBay(ov: OpsVan, toPct?: number): Promise<void> {
     if (toPct !== undefined) ov.chargeTo = toPct;
@@ -794,7 +794,7 @@ export class Operations {
     return { ...prev, state: 'charging' as const, vanId: ov.id };
   }
 
-  /** Holds the lowest free bay for a van on its way to charge (EXT-CHS-01 "reserved"). */
+  /** Holds the lowest free bay for a van on its way to charge ("reserved"). */
   private async reserveBay(ov: OpsVan): Promise<void> {
     if (ov.bayN !== null) return;
     const bay = await Bay.findOneAndUpdate(
@@ -828,7 +828,7 @@ export class Operations {
           { $set: { 'drops.$.status': 'delivered', 'drops.$.deliveredAt': now } },
         );
         await this.syncDrops(ov.code);
-        // A low-charge stop planned after this drop (EXT-CMD-09) starts now.
+        // A low-charge stop planned after this drop starts now.
         if (ov.pending?.opt.afterDrop?.n === n) await this.sendPending(ov);
         return;
       }

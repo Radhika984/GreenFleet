@@ -16,21 +16,20 @@ import { Van } from '../vans/model.js';
 import { WorkOrder, Workshop, WorkshopQueue } from './model.js';
 
 /**
- * Work orders (EXT-VEH-08).
+ * Work orders.
  *
- * Draft: the next number (A9: shown as a preview, assigned atomically on create), the task
+ * Draft: the next number (shown as a preview, assigned atomically on create), the task
  * prefilled from the incident or the van's next predicted maintenance item, the org's
  * workshops, and the "When" slots:
  *   - "After today's shift (hh:mm)": the last pending drop's due time of the van's active
  *     delivery plan + 30 min to return, rounded up to the quarter hour; without an active plan,
  *     the 20:00 shift end. Offered only while it is ahead.
  *   - "Tomorrow 08:00": the next shift start.
- * The cover van ("covers its drops", EXT-VEH-09) comes from the charging scheduler (module ⑧)
+ * The cover van ("covers its drops") comes from the charging scheduler
  * for the chosen slot; null (no line) when the van has no drops then or no van qualifies.
  *
  * Create: in one transaction the number from the `WO` counter, the order, the workshop's in-app
- * queue entry and the audit record; then a push to the driver's app (kind work_order), a bell row; from a driver report, the report is resolved and linked
- *.
+ * queue entry and the audit record; then a push to the driver's app (kind work_order), a bell row; from a driver report, the report is resolved and linked.
  */
 
 export const TASK_FOR_INCIDENT: Record<string, string> = {
@@ -85,7 +84,7 @@ export class WorkOrderService {
       emit: (room: string, event: string, payload: unknown) => void;
       notify?: (n: NotifyInput) => Promise<void>;
       resolveReport?: (code: string, woCode: string, by: { id: string; name: string }) => Promise<void>;
-      /** Module ⑧: the cover van for the slot (EXT-VEH-09). */
+      /** The cover van for the slot. */
       cover?: (vanCode: string, slotAt: number) => Promise<{ vanCode: string; drops: number; offRoadH: number } | null>;
     },
   ) {}
@@ -153,7 +152,7 @@ export class WorkOrderService {
 
     const cover = this.d.cover ? await this.d.cover(input.vanCode, new Date(slot.at).getTime()) : null;
 
-    // A9 + owner (13 Dec 2026): the number, the order, the workshop queue entry and the audit are
+    // The number, the order, the workshop queue entry and the audit are
     // one transaction, so a failed save never skips a number.
     const createdAt = this.d.clock.now();
     const driver = van.driverId ? await User.findById(van.driverId, { name: 1 }).lean() : null;

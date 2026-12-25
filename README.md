@@ -22,7 +22,7 @@ scheduler, carbon accounting, and the web and driver apps.
 | Driver app | A mobile web app: alert card, route on real streets with turn instructions, Start navigation, report a problem. |
 
 Screens: Sign in, Command (live map), Incidents, Fleet, Vehicle, Charging, Sustainability, Settings and
-the Driver app. They follow the approved design in [`design/`](design/), checked by Playwright
+the Driver app. They follow the design in [`design/`](design/), checked by Playwright
 screenshot comparisons at 390, 768 and 1440 px.
 
 ## Screenshots
@@ -73,11 +73,10 @@ create your dispatcher account and print a one-time set-password link in the ter
 
 ## Documentation
 
-- [`docs/requirements.md`](docs/requirements.md): requirement IDs and the traceability matrix.
-- [`docs/architecture.md`](docs/architecture.md) and [`docs/data-api.md`](docs/data-api.md): modules, collections, APIs, socket events, the MQTT ACL and the storage budget.
-- [`docs/decisions.md`](docs/decisions.md): decisions made along the way, with reasons.
+- [`docs/architecture.md`](docs/architecture.md): workspaces, topology, server, simulator and client structure.
+- [`docs/api.md`](docs/api.md): REST API, socket events, MQTT topics and ACL, collections, storage budget and business rules.
+- [`docs/design-decisions.md`](docs/design-decisions.md): the main engineering decisions and why they were made.
 - [`docs/testing.md`](docs/testing.md): test types, latest results, browsers, the sweep and backtest, and what isn't tested.
-- [`docs/interview-notes.md`](docs/interview-notes.md): how to demo it and what to talk about.
 
 ## Data and licences
 

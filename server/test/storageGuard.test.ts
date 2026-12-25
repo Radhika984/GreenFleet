@@ -43,7 +43,7 @@ async function seed() {
   await col('audits').insertOne({ action: 'seed', at: new Date() });
 }
 
-describe('storage guard (G1)', () => {
+describe('storage guard', () => {
   it('above 85 % deletes only the oldest per-minute buckets until ≤ 80 %, then logs and audits', async () => {
     await seed();
     const used = await getUsageMb();

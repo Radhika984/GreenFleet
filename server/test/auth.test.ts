@@ -22,7 +22,7 @@ import { startRealtime } from '../src/realtime/io.js';
 import { OAUTH_COOKIE } from '../src/routes/auth.js';
 import { clearDb, startTestDb } from './mongo.js';
 
-/** Module ⑥: sign-in, sessions, limits, roles, sign-out, OAuth (mocked provider) and invites. */
+/** Sign-in, sessions, limits, roles, sign-out, OAuth (mocked provider) and invites. */
 
 const SECRET = 'x'.repeat(48);
 const ORIGIN = 'http://localhost:5173';
@@ -105,7 +105,7 @@ beforeEach(async () => {
   ids = { disp: disp._id.toString(), drv: drv._id.toString(), orgId: org._id.toString() };
 });
 
-describe('email + password (EXT-AUTH-01, 09)', () => {
+describe('email + password', () => {
   it('signs in, sets an httpOnly SameSite=Lax cookie, records the jti, and /me works', async () => {
     const { app } = build();
     const res = await login(app, 'Demo.Dispatch@test.local ', PW);
@@ -140,7 +140,7 @@ describe('email + password (EXT-AUTH-01, 09)', () => {
     expect(res.body.user).toMatchObject({ role: 'driver', vanId: 'EV-07', initials: 'AV' });
   });
 
-  it('wrong password, unknown email, invited user: the same 401 with the owner\'s wording', async () => {
+  it('wrong password, unknown email, invited user: the same 401 with the designed wording', async () => {
     const { app } = build();
     await User.create({ orgId: ids.orgId, email: 'new@test.local', name: 'New Person', role: 'dispatcher', status: 'invited', passwordHash: await bcrypt.hash(PW, COST) });
     for (const [email, pw] of [['demo.dispatch@test.local', 'nope-nope'], ['nobody@test.local', PW], ['new@test.local', PW]] as const) {
@@ -166,7 +166,7 @@ describe('email + password (EXT-AUTH-01, 09)', () => {
   });
 });
 
-describe('sign-in rate limits (EXT-AUTH-02)', () => {
+describe('sign-in rate limits', () => {
   it('5 failures per email+IP per 5 min, then 429 "Too many attempts…" even with the right password', async () => {
     const { app } = build();
     for (let i = 0; i < 5; i++) expect((await login(app, 'demo.dispatch@test.local', 'wrong-pw', '10.1.1.1')).status).toBe(401);
@@ -216,7 +216,7 @@ describe('sign-in rate limits (EXT-AUTH-02)', () => {
   });
 });
 
-describe('demo accounts (EXT-AUTH-04)', () => {
+describe('demo accounts', () => {
   it('with DEMO_MODE the demo buttons sign in to the .env accounts', async () => {
     const { app } = build({ demo: true });
     const d = await request(app).post('/api/auth/demo').send({ role: 'dispatcher' }).expect(200);
@@ -250,7 +250,7 @@ describe('demo accounts (EXT-AUTH-04)', () => {
   });
 });
 
-describe('roles (EXT-AUTH-03, EXT-DRV-10)', () => {
+describe('roles', () => {
   it('a driver gets 403 on dispatcher APIs; a dispatcher\'s Driver view is read-only', async () => {
     const { app } = build();
     const drv = cookiePair(sessionCookie(await login(app, 'demo.driver@test.local', PW))!);
@@ -271,7 +271,7 @@ describe('roles (EXT-AUTH-03, EXT-DRV-10)', () => {
   });
 });
 
-describe('a broken URL (Phase 10)', () => {
+describe('a broken URL', () => {
   it('is the caller\'s mistake (400), not a logged server error (500)', async () => {
     const { app, log } = build();
     const res = await request(app).get('/api/invites/%E0%A4%A');
@@ -281,7 +281,7 @@ describe('a broken URL (Phase 10)', () => {
   });
 });
 
-describe('live connection and session expiry (Phase 10)', () => {
+describe('live connection and session expiry', () => {
   it('a socket is closed when its session expires, not left open', async () => {
     const http = createServer();
     const ingest = { positions: () => [], vanUpdate: () => null, counts: () => ({}) } as unknown as Ingest;
@@ -304,7 +304,7 @@ describe('live connection and session expiry (Phase 10)', () => {
   });
 });
 
-describe('sign out (EXT-AUTH-11)', () => {
+describe('sign out', () => {
   let http: Server;
   afterAll(() => new Promise<void>((r) => (http ? http.close(() => r()) : r())));
 
@@ -368,7 +368,7 @@ function msIdToken(c: Record<string, unknown>): string {
   return `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc(claims)}.sig`;
 }
 
-describe('OAuth (EXT-AUTH-05, 06; mocked provider)', () => {
+describe('OAuth (mocked provider)', () => {
   type Call = { url: string; body?: string; auth?: string };
   const provider = (info: Record<string, unknown>, calls: Call[], tokenOk = true): typeof fetch =>
     (async (input: string | URL | Request, init?: RequestInit) => {
@@ -541,7 +541,7 @@ describe('OAuth (EXT-AUTH-05, 06; mocked provider)', () => {
   });
 });
 
-describe('team and invites (EXT-SET-08, Q8)', () => {
+describe('team and invites', () => {
   it('a dispatcher invites a driver; the one-time link sets a password, activates and signs in', async () => {
     const { app } = build();
     const disp = cookiePair(sessionCookie(await login(app, 'demo.dispatch@test.local', PW))!);
@@ -617,7 +617,7 @@ describe('driver replacement', () => {
   });
 });
 
-describe('owner admin account (ADMIN_EMAIL)', () => {
+describe('admin account (ADMIN_EMAIL)', () => {
   it('seeds an active dispatcher with no password, a one-time link that sets it, and Google works first', async () => {
     const { seedAdmin, nameFromEmail } = await import('../src/seed/admin.js');
     const { Types } = await import('mongoose');

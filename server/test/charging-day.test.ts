@@ -14,7 +14,7 @@ import type { Ingest } from '../src/modules/telemetry/ingest.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑧: a full simulated day on an accelerated clock, like the sweep.
+ * A full simulated day on an accelerated clock, like the sweep.
  *
  * Real: the charging service (a new plan every 15 simulated minutes and after every plug-in or
  * unplug, the planned sessions stored in MongoDB, isDue / takeDue, the sessions the vans make, and
@@ -231,7 +231,7 @@ async function runDay(smart: boolean): Promise<DayResult> {
   return { kw, morning: morning!, night: night!, minSoc, bayMinutesMax };
 }
 
-describe('a full simulated day of the charging service (EXT-CHS-03, EXT-CHS-04)', () => {
+describe('a full simulated day of the charging service', () => {
   const midnight = localMidnight(DAY).getTime();
   const at = (iso: string | null) => (iso === null ? NaN : Date.parse(iso));
   let smart: DayResult;

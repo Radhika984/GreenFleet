@@ -29,25 +29,25 @@ export interface AppDeps {
   version: string;
   startedAt?: number;
   health?: Partial<HealthDeps>;
-  /** General API limit per IP per minute (docs/data-api.md §8). */
+  /** General API limit per IP per minute (docs/api.md §8). */
   apiLimitPerMin?: number;
-  /** Session check for the authenticated API (module ⑥ adds revocation). */
+  /** Session check for the authenticated API (with revocation). */
   auth?: AuthOptions;
-  /** The incident service, once the runtime is up (module ⑤). */
+  /** The incident service, once the runtime is up. */
   incidents?: () => IncidentService | null;
-  /** Sign-in, OAuth, invites and the team list (module ⑥). Needs `auth`. */
+  /** Sign-in, OAuth, invites and the team list. Needs `auth`. */
   authRoutes?: Omit<AuthRouterDeps, 'auth' | 'log' | 'isProd' | 'clientOrigin'>;
-  /** Module ⑦ services, once the runtime is up. */
+  /** Messages, notifications, search and work orders, once the runtime is up. */
   work?: () => WorkServices | null;
-  /** Module ⑧: the charging service, once the runtime is up. */
+  /** The charging service, once the runtime is up. */
   charging?: () => ChargingService | null;
-  /** Module ⑨: carbon, scenarios, scorecard. */
+  /** Carbon, scenarios, scorecard. */
   carbon?: () => CarbonService | null;
-  /** Module ⑩: alert rules, backtest, integrations. */
+  /** Alert rules, backtest, integrations. */
   rules?: () => RulesService | null;
-  /** Module ⑪: demo injection. Given only when DEMO_MODE=true (otherwise /api/demo/* is 404). */
+  /** Demo injection. Given only when DEMO_MODE=true (otherwise /api/demo/* is 404). */
   demo?: () => DemoService | null;
-  /** Phase 7: organization, fleet, vans, map, chargers and the Driver app. */
+  /** Organization, fleet, vans, map, chargers and the Driver app. */
   fleet?: () => FleetServices | null;
   /** Overrides 'trust proxy' (tests use it to vary the client IP). */
   trustProxy?: boolean | number;

@@ -16,9 +16,9 @@ import { vanProfiles } from '../src/seed/profiles.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑨ on the database: GET /carbon for the three periods over the seeded 13-month history
+ * On the database: GET /carbon for the three periods over the seeded 13-month history
  * (the seed's own generator) plus today's live totals, GET /carbon/today, negative results, and
- * the owner's rule that charging in the 09:00–16:00 tariff window changes cost, never CO₂.
+ * the rule that charging in the 09:00–16:00 tariff window changes cost, never CO₂.
  */
 
 const SECRET = 'test-jwt-secret-'.padEnd(40, 'x');
@@ -66,7 +66,7 @@ const sumOf = (rows: typeof history.fleetDaily) => ({
   offPeak: rows.reduce((a, r) => a + r.kwhOffPeak, 0),
 });
 
-describe('GET /carbon (FR-04, EXT-SUS-01, 02)', () => {
+describe('GET /carbon', () => {
   it('last month: the seeded February 2030, carbon from the summed km and kWh with the cited factors', async () => {
     const res = await request(app).get('/api/carbon?period=last').set('Cookie', D).expect(200);
     const feb = history.fleetDaily.filter((r) => r.d.startsWith('2030-02'));
@@ -114,7 +114,7 @@ describe('GET /carbon (FR-04, EXT-SUS-01, 02)', () => {
     expect(res.body.km).toBe(Math.round(s.km + 72.5));
   });
 
-  it('keeps a negative net negative (EXT-CO2-04) and has no scorecard for a period without km', async () => {
+  it('keeps a negative net negative and has no scorecard for a period without km', async () => {
     // February with a grid side larger than the diesel side: 0.2 kWh/km.
     await FleetDaily.deleteMany({ d: /^2030-02/ });
     await FleetDaily.insertMany(Array.from({ length: 28 }, (_, i) => ({
@@ -162,7 +162,7 @@ describe('GET /carbon (FR-04, EXT-SUS-01, 02)', () => {
   });
 });
 
-describe('GET /carbon/today (EXT-CMD-13)', () => {
+describe('GET /carbon/today', () => {
   it('is today\'s net from the live totals, negative when the grid side is larger', async () => {
     const res = await request(app).get('/api/carbon/today').set('Cookie', D).expect(200);
     const c = carbonOf(72.5, 10);

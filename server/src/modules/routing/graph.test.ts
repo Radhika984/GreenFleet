@@ -3,7 +3,7 @@ import { rng } from '@greenfleet/shared';
 import { gid, gridInput, ORIGIN } from '../../../test/fixtures/world.js';
 import { MinHeap, RoadGraph } from './graph.js';
 
-describe('road graph routing (EXT-RTE-01)', () => {
+describe('road graph routing', () => {
   const g = new RoadGraph(gridInput(14, 120, { oneways: true }));
 
   it('A* finds the same shortest length as Dijkstra on random pairs', () => {

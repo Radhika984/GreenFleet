@@ -1,5 +1,5 @@
 /**
- * Cited constants (docs/data-api.md §1). Every number the product shows or computes with
+ * Cited constants (docs/api.md §1). Every number the product shows or computes with
  * comes from here, with its source and an honest status label. The Sustainability
  * "How we count it" cards render from these entries.
  *
@@ -61,14 +61,14 @@ export const factors = {
     unit: 'kg CO₂/l',
     label: 'Diesel tailpipe',
     source:
-      'Owner brief. Cross-check: DESNZ 2025 Fuels, diesel (100% mineral) = 2.66155 kg CO₂e/l',
+      'Project assumption. Cross-check: DESNZ 2025 Fuels, diesel (100% mineral) = 2.66155 kg CO₂e/l',
     status: 'secondary',
   },
   dieselEconomy: {
     value: 22,
     unit: 'km/l',
     label: 'Diesel van economy (Tata Ace diesel)',
-    source: 'Owner brief, Tata Ace diesel',
+    source: 'Project assumption, Tata Ace diesel',
     status: 'secondary',
   },
   dieselWellToTank: {
@@ -80,7 +80,7 @@ export const factors = {
     url: 'https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2025',
     status: 'verified',
     note:
-      'Owner decision C1 (8 Dec 2026): the 100% mineral diesel row is used instead of the UK average biofuel blend (0.61101), because Indian diesel is essentially unblended. This gives 0.150 kg/km instead of the design placeholder 0.149.',
+      'The 100% mineral diesel row is used instead of the UK average biofuel blend (0.61101), because Indian diesel is essentially unblended. This gives 0.150 kg/km instead of the design placeholder 0.149.',
   },
   tariffBase: {
     value: 7.7,
@@ -91,7 +91,7 @@ export const factors = {
     url: 'https://www.dvvnl.org/UploadFiles/tariffPlan/Press%20English_FY%202026-27.pdf',
     status: 'verified',
     note:
-      'Owner decision C4: the depot is treated as an LMV-11(3) LT connection (assumption). Public-hub sessions are costed at the same rate (assumption), because operators’ prices are not published in the public charger data (OpenStreetMap; Open Charge Map has no station in the area).',
+      'The depot is treated as an LMV-11(3) LT connection (assumption). Public-hub sessions are costed at the same rate (assumption), because operators’ prices are not published in the public charger data (OpenStreetMap; Open Charge Map has no station in the area).',
   },
   solarRebate: {
     value: 0.2,
@@ -131,7 +131,7 @@ export const factors = {
     source: 'No rooftop PV or green-power tariff at the depot is modelled, so all charging is grid electricity',
     status: 'assumption',
     note:
-      'Owner rule (14 Dec 2026): the 09:00–16:00 tariff window is cheaper grid power, not solar generation, so it does not count here. The Sustainability scenario slider models rooftop PV as a what-if only.',
+      'The 09:00–16:00 tariff window is cheaper grid power, not solar generation, so it does not count here. The Sustainability scenario slider models rooftop PV as a what-if only.',
   },
   likelyAvoidedCost: {
     value: 15000,

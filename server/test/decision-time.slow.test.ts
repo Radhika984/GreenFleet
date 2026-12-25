@@ -15,8 +15,8 @@ import { startTestDb } from './mongo.js';
 /**
  * The 2 s bound on the measured decision time (detection → reroute sent), the time the Login hero
  * shows. A wall-clock bound fails only under machine load, so it lives in the slow suite, which runs
- * its files one at a time (vitest.slow.config.ts) and never alongside the 30-van tests or the sweep
- *. The normal suite only checks that the time is recorded. The measurement
+ * its files one at a time (vitest.slow.config.ts) and never alongside the 30-van tests or the sweep.
+ * The normal suite only checks that the time is recorded. The measurement
  * itself is never changed or padded.
  */
 

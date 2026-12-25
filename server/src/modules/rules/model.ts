@@ -1,8 +1,8 @@
 import { Schema, model, type Types } from 'mongoose';
 
 /**
- * Alert rules (docs/data-api.md §2.1, EXT-ANM-03, Q7). Thresholds are read by the detector
- * (module ③); the Settings › Alert rules API and audit come in module ⑩.
+ * Alert rules (docs/api.md §2.1). Thresholds are read by the detector;
+ * Settings › Alert rules edits them, audited.
  */
 export const RULE_KEYS = ['battery_heat', 'low_charge', 'idle', 'telemetry_delay'] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
@@ -14,7 +14,7 @@ export interface RuleParams {
   windowMin?: number; // battery_heat: forecast window 5–60 min
   guardC?: number; // battery_heat: absolute guard, pack °C that alarms whatever the z
   // battery_heat, hot days: guard = max(guardC, air + guardAirC),
-  // forecast target = max(limitC, air + limitAirC). Module ⑩'s hot-day backtest tuned them:
+  // forecast target = max(limitC, air + limitAirC). The hot-day backtest tuned them:
   // guardAirC 14, limitAirC 17 confirmed.
   guardAirC?: number;
   limitAirC?: number;
@@ -32,7 +32,7 @@ export interface RuleDef {
 
 /**
  * Hot-day guard offset: guard = max(45 °C, air + GUARD_AIR_C) (was 12). Reason:
- * module ⑩'s hot-day backtest (packs about 40 °C) gave 117 "High pack temperature" warnings at
+ * the hot-day backtest (packs about 40 °C) gave 117 "High pack temperature" warnings at
  * air + 12 °C and 22 at air + 14 °C, with every real heat event (9 of 9) still caught; the
  * forecast target stays at air + 17 °C (air + 19 °C missed 3 of 9). Re-measured after the
  * replay's first-minute fix and the labelled seed (15 Dec 2026): 100 → 0 warnings (seed of

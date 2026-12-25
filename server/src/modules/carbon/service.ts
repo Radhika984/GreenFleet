@@ -6,12 +6,12 @@ import type { Ingest } from '../telemetry/ingest.js';
 import { FleetDaily } from '../telemetry/model.js';
 
 /**
- * Module ⑨ (FR-04): net carbon for the Sustainability periods, the scenario inputs, the scorecard
- * and today's figure for the Command KPI (EXT-CMD-13).
+ * Net carbon for the Sustainability periods, the scenario inputs, the scorecard
+ * and today's figure for the Command KPI.
  *
  * Sources: `fleetDaily` (the seeded 13-month history, flagged seeded, and the live days the
  * ingest writes) for past days, and the ingest's live totals for today. km and kWh are summed
- * first and the carbon is computed once from the sums (shared/carbon.ts: C5 all-in kWh/km, cited
+ * first and the carbon is computed once from the sums (shared/carbon.ts: all-in kWh/km, cited
  * factors, every kWh grid electricity; negative stays negative; half-even rounding).
  */
 
@@ -45,7 +45,7 @@ export interface CarbonPeriod {
   dieselT: number;
   gridT: number;
   netT: number;
-  /** Scenario inputs (EXT-SUS-03): the client moves the sliders with shared/scenarioNetKg. */
+  /** Scenario inputs: the client moves the sliders with shared/scenarioNetKg. */
   scenario: { km: number; dieselKgPerKm: number; evKgPerKm: number };
   scorecard: Scorecard | null;
   factors: MethodCard[];
@@ -58,7 +58,7 @@ export interface CarbonPeriod {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 export class CarbonService {
-  /** `demoPace`: DEMO_MODE's pacing of injected incident vans (module ⑪), declared in the methodology. */
+  /** `demoPace`: DEMO_MODE's pacing of injected incident vans, declared in the methodology. */
   constructor(private readonly d: { clock: Clock; ingest: Pick<Ingest, 'vans'>; demoPace?: number }) {}
 
   /** The org-local date range of a period, today included where it applies. */
@@ -139,7 +139,7 @@ export class CarbonService {
     return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   }
 
-  /** GET /carbon?period= (EXT-SUS-01…05, EXT-CO2-01…04). */
+  /** GET /carbon?period=. */
   async period(period: Period): Promise<CarbonPeriod> {
     const r = this.range(period);
     const t = await this.totals(r.from, r.to);
@@ -167,7 +167,7 @@ export class CarbonService {
     };
   }
 
-  /** Command's "CO₂ avoided today" (EXT-CMD-13): today's net, kg (negative stays negative). */
+  /** Command's "CO₂ avoided today": today's net, kg (negative stays negative). */
   today(): { km: number; kwh: number; dieselKg: number; gridKg: number; netKg: number } {
     const t = this.todayTotals();
     const c = carbonOf(t.km, t.kwh);

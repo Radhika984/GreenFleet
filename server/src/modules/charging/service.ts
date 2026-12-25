@@ -15,7 +15,7 @@ import { CHARGE_MODEL, SLOT_MS, chargeFor, chargeMinutes, planCharging, type Fix
 import { baseRate, intervalCost, splitCost } from './tariff.js';
 
 /**
- * Charging (module ⑧): the plan, the depot bays and the public hubs as the Charging screen
+ * Charging: the plan, the depot bays and the public hubs as the Charging screen
  * shows them, the Smart scheduling switch and Settings › Charging policy.
  *
  * The plan is re-made every quarter hour, when a van plugs in or unplugs, on an urgent stop,
@@ -237,7 +237,7 @@ export class ChargingService implements ChargingHooks {
   }
 
   /**
-   * An incident's reroute (module ⑤): an urgent session that never moves. A new one replaces the
+   * An incident's reroute: an urgent session that never moves. A new one replaces the
    * van's earlier urgent stop that it has not reached.
    */
   async urgent(u: {
@@ -470,7 +470,7 @@ export class ChargingService implements ChargingHooks {
 
   // ---- views ---------------------------------------------------------------------------------------
 
-  /** Today's cost, peak and share charged in the solar-hours tariff window (grid energy at the cheaper rate) for one mode (EXT-CHS-04, EXT-TAR-03). */
+  /** Today's cost, peak and share charged in the solar-hours tariff window (grid energy at the cheaper rate) for one mode. */
   private async todayStats(mode: 'smart' | 'unmanaged', now: number) {
     const st = this.state!;
     const r = mode === 'smart' ? st.smart : st.unmanaged;
@@ -558,7 +558,7 @@ export class ChargingService implements ChargingHooks {
     return cost(st.unmanaged) - cost(st.smart) + (stored(st.smart) - stored(st.unmanaged)) * baseRate();
   }
 
-  /** GET /charging/plan (EXT-CHS-02…04). */
+  /** GET /charging/plan. */
   async plan() {
     if (!this.state) await this.replan('view');
     const st = this.state!;
@@ -614,7 +614,7 @@ export class ChargingService implements ChargingHooks {
     };
   }
 
-  /** GET /charging/bays (EXT-CHS-01): the 8 bay tiles and the header counts. */
+  /** GET /charging/bays: the 8 bay tiles and the header counts. */
   async bays() {
     const docs = await Bay.find({ orgId: this.d.orgId }).sort({ n: 1 }).lean();
     const now = this.d.clock.now().getTime();
@@ -656,7 +656,7 @@ export class ChargingService implements ChargingHooks {
   }
 
   /**
-   * Public hubs (EXT-CHS-05): the real stations from the seed with the simulated queue. Each hub carries
+   * Public hubs: the real stations from the seed with the simulated queue. Each hub carries
    * its own source and licence: in this area Open Charge Map has none, so all three
    * are OpenStreetMap records (ODbL); the caption names the sources of the hubs shown, never a fixed one.
    */
@@ -666,7 +666,7 @@ export class ChargingService implements ChargingHooks {
   }
 
   /**
-   * GET /chargers (Command map markers, EXT-OCM-02): every real hub with its live, estimated
+   * GET /chargers (Command map markers): every real hub with its live, estimated
    * state and the context line of the hub cards ('EV-07 arriving 14:38', '~18 min wait', 'EV-16 charging').
    */
   async chargers() {
@@ -714,7 +714,7 @@ export class ChargingService implements ChargingHooks {
 
   // ---- switch and policy ---------------------------------------------------------------------------
 
-  /** PUT /charging/smart (EXT-CHS-03): re-plans for real, audited. */
+  /** PUT /charging/smart: re-plans for real, audited. */
   async setSmart(enabled: boolean, actor: Actor) {
     const at = this.d.clock.now();
     const before = this.smartOn;
@@ -741,7 +741,7 @@ export class ChargingService implements ChargingHooks {
     return { ...this.policy };
   }
 
-  /** PUT /charging-policy (EXT-SET-09): audited; the plan is re-made with it. */
+  /** PUT /charging-policy: audited; the plan is re-made with it. */
   async setPolicy(p: Policy, actor: Actor): Promise<Policy> {
     const bays = await Bay.countDocuments({ orgId: this.d.orgId });
     if (p.maxBays > bays) throw new AppError(400, 'VALIDATION', `The depot has ${bays} bays.`, { maxBays: `The depot has ${bays} bays.` });
@@ -758,10 +758,10 @@ export class ChargingService implements ChargingHooks {
     return this.getPolicy();
   }
 
-  // ---- cover van (EXT-VEH-09) ------------------------------------------------------------------------
+  // ---- cover van ------------------------------------------------------------------------
 
   /**
-   * A van that can do this van's drops while it is at the workshop (data-api §7): at the depot,
+   * A van that can do this van's drops while it is at the workshop (api §7): at the depot,
    * no drops of its own then (no driver), with SoC × range ≥ 1.2 × the drops' route km at the
    * slot (the plan's forecast SoC when the slot is inside it). Highest SoC wins. Null when there
    * are no drops to cover or no van qualifies.

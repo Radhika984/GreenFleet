@@ -30,7 +30,7 @@ import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑪ end to end with DEMO_MODE on, on the real simulator, broker and pipeline: two
+ * End to end with DEMO_MODE on, on the real simulator, broker and pipeline: two
  * dispatchers open Command at the same moment → one real injection on EV-07 (while it drives) →
  * the detector and Autopilot run unchanged → demo time 30× on EV-07 only, marked in the timeline,
  * the policy line and the methodology → Shift + O refused while the incident is open → a simulator

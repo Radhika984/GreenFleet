@@ -1,5 +1,5 @@
 /**
- * Anomaly statistics (docs/data-api.md §7, EXT-ANM-01/02).
+ * Anomaly statistics (docs/api.md §7).
  *
  * Baseline: exponentially weighted mean and variance of per-minute values, half-life 3 days
  * of minutes (4,320 samples). Until a statistic has seen that many samples it behaves as a
@@ -13,9 +13,9 @@ export type Mode = 'drive' | 'charge' | 'idle';
 export const MODES: readonly Mode[] = ['drive', 'charge', 'idle'];
 
 /**
- * The three monitored signals (EXT-ANM-01), normalised so driving style is not an anomaly:
+ * The three monitored signals, normalised so driving style is not an anomaly:
  * - packExcess: pack temperature minus the fleet median pack temperature at that moment,
- *   in the same mode, °C. All vans share the same air, so this removes
+ * in the same mode, °C. All vans share the same air, so this removes
  *   the effect of weather and time of day; the absolute 45 °C guard and the 50 °C forecast
  *   cover a problem that affects the whole fleet;
  * - discharge: discharge rate per km, kWh/km, while driving at ≥ 10 km/h;
@@ -37,7 +37,7 @@ export function sagPerKwOf(sagV: number | null, kw: number): number | null {
   return sagV !== null && kw >= SAG_MIN_KW ? sagV / kw : null;
 }
 
-/** A z is only computed once a baseline has this many minutes (data-api §7). */
+/** A z is only computed once a baseline has this many minutes (api §7). */
 export const MIN_BASELINE_N = 120;
 
 /**
@@ -49,7 +49,7 @@ export const SD_FLOOR: Readonly<Record<Metric, number>> = { packExcess: 0.5, dis
 /** Fewer vans than this in a mode → the median of all reporting vans is used. */
 export const MIN_MODE_VANS = 5;
 /**
- * Join hysteresis (module ⑩ investigation, 14 Dec 2026; proposed): a mode group becomes the
+ * Join hysteresis: a mode group becomes the
  * comparison group only after it has held at least 5 vans for the pack's thermal time constant;
  * below 5 the comparison is all reporting vans at once, as before. Reason: when the 5th van joins,
  * the reference switches from all vans to the group in one second (median temperature and median
@@ -89,7 +89,7 @@ export function median(xs: readonly number[]): number | null {
 /**
  * Fleet median pack temperature for a mode: over the vans in that mode, or over all of them
  * when fewer than MIN_MODE_VANS are in it. With load averages on every van, also the group's
- * medians of the driving and charging load (fix D).
+ * medians of the driving and charging load.
  */
 export function fleetMedian(
   vans: readonly { tp: number; mode: Mode; ld?: number; lc?: number }[],
@@ -123,8 +123,8 @@ export function loadParts(kw: number): Load {
 }
 
 /**
- * Load adjustment (two loads since 12 Dec, fix D). A van working harder
- * than its comparison group runs a warmer pack, which is normal (M3 run 8: EV-22 at 55 km/h,
+ * Load adjustment (two loads since 12 Dec). A van working harder
+ * than its comparison group runs a warmer pack, which is normal (live run 8: EV-22 at 55 km/h,
  * 5.5 kW against a median 2.5 kW, was 3.4 °C above the median and raised a false alarm). The
  * z is taken on
  *   excess − β_drive · ΔL_drive − β_charge · ΔL_charge,
@@ -251,7 +251,7 @@ export class LoadFit {
   }
 
   static from(o: Partial<ReturnType<LoadFit['toJSON']>> | null | undefined): LoadFit {
-    // A saved one-load fit (before fix D) has no `md`: start afresh (migration 007 also clears them).
+    // A saved one-load fit (from before the two-load fit) has no `md`: start afresh (migration 007 also clears them).
     if (!o || o.md === undefined) return new LoadFit();
     return new LoadFit(o.md, o.mc ?? 0, o.my ?? 0, o.cdd ?? 0, o.cdc ?? 0, o.ccc ?? 0, o.cdy ?? 0, o.ccy ?? 0, o.cyy ?? 0, o.n ?? 0);
   }
@@ -263,7 +263,7 @@ export function betaUsable(f: PartFit): boolean {
 }
 
 /**
- * Thermal mode (M3): pack temperature has memory, so the van's mode for comparing pack
+ * Thermal mode: pack temperature has memory, so the van's mode for comparing pack
  * temperatures comes from its load averaged over the pack's thermal time constant (8 min,
  * as the simulator and the seeded history), not from this second's load. A van that has just
  * stopped at a drop is still thermally "driving" until its pack has had time to cool.
@@ -329,7 +329,7 @@ export class EwStat {
 }
 
 /**
- * Forecast (EXT-ANM-02; first-order since 12 Dec 2026, owner-approved): least-squares slope of
+ * Forecast (first-order since 12 Dec 2026): least-squares slope of
  * pack temperature over the last 5 minutes (the trend shown), and a first-order approach to a
  * steady state with the pack's thermal time constant τ (8 min): T(t) = T∞ − A·e^(−t/τ),
  * fitted by least squares of T on u = e^(−(t − now)/τ) over the same 5 minutes (intercept

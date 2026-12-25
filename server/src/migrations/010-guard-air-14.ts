@@ -4,7 +4,7 @@ import type { MigrationDef } from '../db/migrations.js';
 import { AlertRule, GUARD_AIR_C } from '../modules/rules/model.js';
 
 /**
- * Module ⑩: the hot-day guard becomes max(45 °C, air + 14 °C) (was air + 12).
+ * The hot-day guard becomes max(45 °C, air + 14 °C) (was air + 12).
  * The hot-day backtest gave 117 "High pack temperature" warnings at air + 12 °C and 22 at
  * air + 14 °C with every real heat event still caught (re-measured on the labelled seed: 100 → 0
  * and 124 → 0, see rules/model.ts GUARD_AIR_C). Saved battery_heat rules still on the old

@@ -10,7 +10,7 @@ import type { NotifyInput } from '../notifications/service.js';
 import { Van } from './model.js';
 
 /**
- * Add vehicle (EXT-FLT-07, EXT-SIM-05) and the driver list for its select.
+ * Add vehicle and the driver list for its select.
  * The van gets the next EV number, starts at the depot fully charged (ops assumption) and joins
  * the running simulation at once (`cmd add_van`). Audited; a bell row.
  */

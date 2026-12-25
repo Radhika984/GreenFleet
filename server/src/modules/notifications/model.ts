@@ -1,7 +1,7 @@
 import { Schema, model } from 'mongoose';
 
 /**
- * Bell notifications (EXT-CMD-06; docs/data-api.md §2.4). One document per event for the
+ * Bell notifications (docs/api.md §2.4). One document per event for the
  * org; `readBy` holds the dispatchers who have read it. Kept 30 days (TTL).
  */
 const notificationSchema = new Schema(
@@ -21,7 +21,7 @@ const notificationSchema = new Schema(
     at: { type: Date, required: true },
     readBy: { type: [Schema.Types.ObjectId], default: [] },
     /**
-     * Who sees it (module ⑩, Alert rules "Who hears about it", Q4): null = every dispatcher;
+     * Who sees it (Alert rules "Who hears about it"): null = every dispatcher;
      * otherwise the dispatchers on duty (signed in, with the app open) when it happened.
      */
     to: { type: [Schema.Types.ObjectId], default: null },

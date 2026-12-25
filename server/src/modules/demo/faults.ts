@@ -6,7 +6,7 @@ import type { CmdSink } from '../ops/operations.js';
 import type { DemoLabels } from '../rules/labels.js';
 import { DemoVan } from './model.js';
 
-/** Demo pacing of an injected incident's van from reroute to close (EXT-DEMO-04). */
+/** Demo pacing of an injected incident's van from reroute to close. */
 export const DEMO_PACE = 30;
 
 /**
@@ -14,7 +14,7 @@ export const DEMO_PACE = 30;
  * `inject_fault`, so it knows which vans run an injected fault: incidents on those vans are
  * labelled `injected` ("Injected demo fault"). Faults and demo pacing are saved (`demoVans`), so
  * they survive a server restart, and re-applied after every simulator (re)initialisation, which
- * resets its vans (EXT-DEMO-06, ).
+ * resets its vans.
  */
 export class DemoFaults {
   private readonly active = new Map<string, { module: number; since: number }>();
@@ -31,7 +31,7 @@ export class DemoFaults {
       /** Resolves when a fleet re-initialisation in progress has finished. */
       initialised: () => Promise<void>;
       now: () => number;
-      /** Ground-truth labels for the backtest (module ⑩): opened at injection, closed when cleared. */
+      /** Ground-truth labels for the backtest: opened at injection, closed when cleared. */
       labels?: DemoLabels;
       /** The live pill (`demo:pace`, design lock §5.10). */
       emit?: (room: string, event: string, payload: unknown) => void;
@@ -113,7 +113,7 @@ export class DemoFaults {
   }
 
   /**
-   * Demo pacing (EXT-DEMO-04): the simulator runs only this van at `scale` (30 from the reroute
+   * Demo pacing: the simulator runs only this van at `scale` (30 from the reroute
    * of an injected incident to its close, 1 = normal). Saved, re-applied after a re-init, and
    * announced on `demo:pace` for the live pill.
    */

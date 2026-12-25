@@ -10,7 +10,7 @@ export interface BusEvents {
   driverAck: [{ pushId: string; device: string; vanCode: string; at: Date }];
   /** One finished minute of a van (ingest → baselines). */
   minute: [{ v: string; start: number; tp: number; kw: number; sag: number | null; spd: number }];
-  /** Anomaly or rule detection opened / cleared (module ③ → incidents in module ⑤). */
+  /** Anomaly or rule detection opened / cleared (turned into incidents by the incident service). */
   detection: [Detection];
   detectionCleared: [{ kind: DetectionKind; v: string; at: number; reason: string }];
 }

@@ -7,7 +7,7 @@ import { User } from '../models/user.js';
 import type { ChargingService, Policy } from '../modules/charging/service.js';
 
 /**
- * Module ⑧ (docs/data-api.md §6): the Charging screen and Settings › Charging policy.
+ * The Charging screen and Settings › Charging policy (docs/api.md §6.6).
  * D = dispatcher. The switch and the policy are audited and re-plan at once.
  */
 

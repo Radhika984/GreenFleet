@@ -10,25 +10,25 @@ import type { Baselines } from './baselines.js';
 import { ModeGroupSettle, dischargeOf, ewKwStep, fleetMedian, forecast, loadParts, modeOf, sagPerKwOf, thermalModeOf, type Load, type Metric, type Mode } from './stats.js';
 
 /**
- * Anomaly detection and forecast (module ③; FR-02, EXT-ANM-01…04, data-api §7).
+ * Anomaly detection and forecast (api §7).
  *
  * On every 1 Hz sample: z of the pack's excess over the fleet median pack temperature (same
  * mode; all reporting vans when fewer than 5 are in it), of discharge per km and of sag per kW,
  * against the van's own baseline for the current mode (the fleet's until the van has 120
  * minutes), and the 5-minute temperature trend. A battery heat detection opens when, for 10
  * consecutive seconds, z ≥ the rule's z or the forecast crosses the limit within the rule's
- * window. A pack at the absolute guard (max(45 °C, air + 14 °C); 12 until 15 Dec 2026) or above with z below the
- * rule's z opens a separate "High pack temperature" detection (`pack_hot`, warning; owner,
- * 12 Dec 2026): the guard is a safety limit on the actual temperature, so a fleet-wide problem
+ * window. A pack at the absolute guard (max(45 °C, air + 14 °C)) or above with z below the
+ * rule's z opens a separate "High pack temperature" detection (`pack_hot`, warning):
+ * the guard is a safety limit on the actual temperature, so a fleet-wide problem
  * still alarms, but a pack that is hot only because it works hard on a hot day is not a fault.
  * Threshold rules (low charge, idle, telemetry delayed) open at their boundary.
- * Detections go on the bus; module ⑤ turns them into incidents.
+ * Detections go on the bus; the incident service turns them into incidents.
  */
 
 export const DEBOUNCE_SAMPLES = 10; // 10 consecutive 1 Hz samples
 export const CLEAR_Z = 2.0; // an episode ends after 2 min below this (and no forecast crossing)
 export const CLEAR_SAMPLES = 120;
-export const WARM_Z = 2.5; // "battery warm" episodes (predicted maintenance, data-api §7)
+export const WARM_Z = 2.5; // "battery warm" episodes (predicted maintenance, api §7)
 export const WARM_MIN_MS = 60_000;
 export const CHART_STEP_MS = 10_000;
 export const CHART_SPAN_MS = 30 * 60_000;
@@ -55,8 +55,8 @@ interface Watch {
   /** Latest sample (pack °C, thermal mode, 8-min loads), for the fleet median. */
   cur: { t: number; tp: number; mode: Mode; ld: number; lc: number } | null;
   /**
-   * Driving kW and charging kW, each averaged over the thermal time constant (fix D, owner
-   * 12 Dec 2026). Their difference is the signed average (the thermal mode), their sum the
+   * Driving kW and charging kW, each averaged over the thermal time constant.
+   * Their difference is the signed average (the thermal mode), their sum the
    * |kW| average; each is a load for the load adjustment, with its own β.
    */
   ewD: number | null;
@@ -206,7 +206,7 @@ export class Detector {
     w.cur = { t: t.t, tp: t.tp, mode: tMode, ld: w.ewD, lc: w.ewC };
     const med = this.median(tMode, t.t);
     const excess = t.tp - med.medianC;
-    // Load adjustment (two loads, fix D): the excess explained by higher
+    // Load adjustment (two loads): the excess explained by higher
     // 8-min driving or charging loads than the comparison group's medians is normal; z is
     // taken on what is left.
     const loadDiff: Load | null = med.medianLoad === null ? null : { d: w.ewD - med.medianLoad.d, c: w.ewC - med.medianLoad.c };
@@ -307,7 +307,7 @@ export class Detector {
       }
     }
 
-    // ---- high pack temperature (guard with z below the rule's z; ) --------
+    // ---- high pack temperature (guard with z below the rule's z) --------
     // A safety limit on the actual temperature, a warning: the pack really is hot, but its z
     // says it is normal for its load and the fleet (e.g. a hard drive on a 38 °C day, or the
     // whole fleet at a depot with failed cooling). It is not opened while a heat alarm is.
@@ -467,7 +467,7 @@ export class Detector {
   }
 
   /**
-   * A demo injection starts a new episode on this van (decisions D-002): an alarm still held from an
+   * A demo injection starts a new episode on this van: an alarm still held from an
    * earlier one (its incident already closed, e.g. by the daily demo reset, the pack still cooling)
    * ends silently, so the injected fault opens a new incident. Without this an injection while the
    * old alarm was still clearing opened no incident. Returns whether an alarm was open.

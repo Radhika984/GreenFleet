@@ -10,9 +10,9 @@ import type { FleetService } from '../modules/fleet/service.js';
 import type { MapService } from '../modules/map/service.js';
 
 /**
- * Organization, fleet, vans, map, chargers and the Driver app (docs/data-api.md §6.2, §6.3, §6.7).
+ * Organization, fleet, vans, map, chargers and the Driver app (docs/api.md §6.2, §6.3, §6.7).
  * D = dispatcher, Dr = driver. A driver may read their own van and its Driver app; a dispatcher
- * opens any van's Driver app read-only (Q3).
+ * opens any van's Driver app read-only.
  */
 
 export interface FleetServices {
@@ -42,7 +42,7 @@ export function fleetRouter(deps: { auth: AuthOptions; services: () => FleetServ
     return s;
   };
 
-  // ---- Organization (EXT-SET-07; dispatch number EXT-DRV-05) ----
+  // ---- Organization (dispatch number) ----
   r.get('/org', D, validate({ query: noQuery }), wrap(async () => svc().fleet.org()));
   r.patch(
     '/org',
@@ -55,7 +55,7 @@ export function fleetRouter(deps: { auth: AuthOptions; services: () => FleetServ
           name: z.string().trim().min(1).max(80).optional(),
           depot: z.strictObject({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) }).optional(),
           timeZone: z.string().trim().min(1).max(64).optional(),
-          // Call dispatch (EXT-DRV-05); empty or null clears it (the button is then disabled).
+          // Call dispatch; empty or null clears it (the button is then disabled).
           dispatchPhone: z.union([z.literal(''), z.null(), z.string().trim().regex(/^\+?[0-9][0-9 ()-]{5,18}$/, 'Use a phone number like +91 120 400 0000.')]).optional(),
         })
         .refine((b) => Object.keys(b).length > 0, { message: 'Nothing to change' }),
@@ -66,11 +66,11 @@ export function fleetRouter(deps: { auth: AuthOptions; services: () => FleetServ
     }),
   );
 
-  // ---- Fleet (EXT-CMD-13, EXT-FLT-01…06) ----
+  // ---- Fleet ----
   r.get('/fleet/summary', D, validate({ query: noQuery }), wrap(async () => svc().fleet.summary()));
   r.get('/vans', D, validate({ query: noQuery }), wrap(async () => svc().fleet.vans()));
 
-  // ---- Vehicle (EXT-VEH-01…07) ----
+  // ---- Vehicle ----
   r.get(
     '/vans/:code',
     any,
@@ -123,7 +123,7 @@ export function fleetRouter(deps: { auth: AuthOptions; services: () => FleetServ
     wrap(async (_req, res) => svc().fleet.maintenance((res.locals.valid as CodeParams).params.code)),
   );
 
-  // ---- Map (EXT-MAP-01…04) and chargers (EXT-OCM-02) ----
+  // ---- Map and chargers ----
   r.get('/map/meta', any, validate({ query: noQuery }), wrap(async () => svc().map.meta()));
   r.get('/map/in-use', D, validate({ query: noQuery }), wrap(async () => svc().map.inUse()));
   r.get(
@@ -140,7 +140,7 @@ export function fleetRouter(deps: { auth: AuthOptions; services: () => FleetServ
   );
   r.get('/chargers', D, validate({ query: noQuery }), wrap(async () => svc().charging.chargers()));
 
-  // ---- Driver app (EXT-DRV-01…07) ----
+  // ---- Driver app ----
   const vanQuery = z.strictObject({ van: z.string().regex(VAN_CODE).optional() });
   r.get(
     '/driver/state',

@@ -24,7 +24,7 @@ function status(hubs: Record<string, { connectors: number; free: number; queue: 
 const van = (over: Partial<VanNow> = {}): VanNow => ({ code: 'EV-07', x: ORIGIN.x, y: ORIGIN.y, soc: 31, kwhPerKm: 0.14, capacityKwh: 21.3, ...over });
 const hub = (id: string, r: number, c: number): Hub => ({ id, name: `Hub ${id}`, nodeId: gid(r, c), powerKw: null });
 
-describe('one-to-all search tree (EXT-RTE-01)', () => {
+describe('one-to-all search tree', () => {
   it('gives the same routes as A* and Dijkstra on 100 random pairs', () => {
     const r = rng('tree');
     for (let k = 0; k < 100; k++) {
@@ -39,8 +39,8 @@ describe('one-to-all search tree (EXT-RTE-01)', () => {
   });
 });
 
-describe('route optimizer (FR-03, EXT-RTE-02, EXT-OCM-03)', () => {
-  it('scores each real option with the C8 formula from its stored inputs, best first', () => {
+describe('route optimizer', () => {
+  it('scores each real option with the score formula from its stored inputs, best first', () => {
     const hubs = [hub('a', 2, 2), hub('b', 6, 6), hub('c', 0, 10)];
     const opt = new RouteOptimizer(g, { nodeId: gid(13, 13), name: 'Return to depot' }, hubs, status({ a: { connectors: 2, free: 1, queue: 0 }, b: { connectors: 1, free: 0, queue: 1 }, c: { connectors: 2, free: 2, queue: 0 } }));
     const res = opt.options({ van: van(), now: NOW })!;
@@ -59,7 +59,7 @@ describe('route optimizer (FR-03, EXT-RTE-02, EXT-OCM-03)', () => {
     expect(res).toMatchObject({ nearChargers: 3, widened: false });
   });
 
-  it('never invents a charger: with one real charger, exactly one charger row (EXT-OCM-03)', () => {
+  it('never invents a charger: with one real charger, exactly one charger row', () => {
     const opt = new RouteOptimizer(g, { nodeId: gid(13, 13) }, [hub('only', 5, 5)], status({ only: { connectors: 1, free: 1, queue: 0 } }, { freeBays: 0, nextFreeMin: null }));
     const res = opt.options({ van: van(), now: NOW })!;
     expect(res.widened).toBe(true);
@@ -127,7 +127,7 @@ describe('route optimizer (FR-03, EXT-RTE-02, EXT-OCM-03)', () => {
   });
 });
 
-describe('cost of the detour (EXT-INC-09)', () => {
+describe('cost of the detour', () => {
   const drops = [
     { n: 1, nodeId: gid(0, 6), dueAt: NOW + 30 * 60_000, dwellS: 90 },
     { n: 2, nodeId: gid(0, 10), dueAt: NOW + 12 * 60_000, dwellS: 90 },
@@ -157,7 +157,7 @@ describe('cost of the detour (EXT-INC-09)', () => {
     expect(already.lateDrops).toBe(0); // late with or without the detour
   });
 
-  it('a stop after the next drop keeps that drop on time and delays only the rest (EXT-CMD-09)', () => {
+  it('a stop after the next drop keeps that drop on time and delays only the rest', () => {
     const via = { nodeId: gid(4, 6), stopMin: 20 };
     const d = detourCost(g, { fromNodeId: gid(0, 0), now: NOW, drops, via, viaAfter: 1 })!;
     expect(d.newEtas[0]).toBe(d.oldEtas[0]);
@@ -176,7 +176,7 @@ describe('cost of the detour (EXT-INC-09)', () => {
   });
 });
 
-describe('turn instruction (EXT-DRV-02)', () => {
+describe('turn instruction', () => {
   // An L: East Street from A (0, 0) to B (500, 0), then South Street from B to C (500, 400),
   // then a short unnamed spur east to D (650, 400). y points south.
   const edge = (from: number, to: number, a: number[], b: number[], name: string | null) => ({

@@ -64,7 +64,7 @@ describe('seeded history', () => {
     expect(h.events.some((e) => e.type === 'heat_event')).toBe(true);
   });
 
-  describe('ground-truth labels and normal variation (module ⑩, )', () => {
+  describe('ground-truth labels and normal variation', () => {
     const at = (v: string, t: number) => {
       const b = h.minutes.find((m) => m.v === v && m.h.getTime() <= t && t < m.h.getTime() + 3_600_000);
       return b ? b.slim.t[Math.floor((t - b.h.getTime()) / 60_000)]! / 10 : null;

@@ -61,7 +61,7 @@ export function validate<B extends z.ZodType, Q extends z.ZodType, P extends z.Z
   };
 }
 
-/** No fields allowed (data-api §6: unknown fields are rejected), for parts an endpoint does not take. */
+/** No fields allowed (api §6: unknown fields are rejected), for parts an endpoint does not take. */
 export const NO_FIELDS = z.strictObject({});
 
 /** For endpoints that take no query: any query field is a 400. */

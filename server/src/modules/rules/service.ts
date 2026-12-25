@@ -15,7 +15,7 @@ import { AlertRule, DEFAULT_RULES, GUARD_AIR_C, RULE_KEYS, type RuleDef, type Ru
 import type { RuleStore } from './store.js';
 
 /**
- * Settings › Alert rules and Integrations (module ⑩; EXT-ANM-03, EXT-SET-01…06, EXT-SET-10).
+ * Settings › Alert rules and Integrations.
  * Rules are read from the database by the detector's RuleStore; Save writes them, audits the
  * change and reloads the store at once, so new thresholds apply to the next readings.
  */
@@ -32,7 +32,7 @@ export interface RulesServiceEnv {
 /** A user, or the system (id null: the daily demo reset). */
 type Actor = { id: string | null; name: string; requestId?: string | null };
 
-/** Fixed actions of the rules without an action select (Q7): only Battery overheating is editable. */
+/** Fixed actions of the rules without an action select: only Battery overheating is editable. */
 export const FIXED_ACTION: Record<Exclude<RuleKey, 'battery_heat'>, RuleDef['action']> = { low_charge: 'approve', idle: 'alert', telemetry_delay: 'alert' };
 
 export interface RuleInput {
@@ -92,7 +92,7 @@ export class RulesService {
     return { rules, dataSources: await this.dataSources() };
   }
 
-  /** PUT /rules (EXT-SET-01, 03, 04, 05): saved, audited, applied to the next readings. */
+  /** PUT /rules: saved, audited, applied to the next readings. */
   async save(input: RuleInput[], actor: Actor): Promise<{ rules: RuleDef[]; savedAt: string }> {
     const keys = input.map((r) => r.key);
     if (new Set(keys).size !== keys.length) throw new AppError(400, 'VALIDATION', 'Each rule may appear once.');
@@ -154,7 +154,7 @@ export class RulesService {
   }
 
   /**
-   * POST /rules/backtest (EXT-SET-02): the replay at the chosen z with the given limit and window,
+   * POST /rules/backtest: the replay at the chosen z with the given limit and window,
    * plus the hot-day scenario. One replay scores the three sensitivities. It depends only on the
    * history, the limit and the window, so a finished one answers at once; when it is older than
    * 10 minutes a new one starts in the background, and one older than a day is not shown.
@@ -220,7 +220,7 @@ export class RulesService {
     }
   }
 
-  /** GET /integrations (EXT-SET-10): read-only, live. Keys are reported as set / not set only. */
+  /** GET /integrations: read-only, live. Keys are reported as set / not set only. */
   async integrations() {
     const p = this.d.pipeline();
     const src = await this.sources();
@@ -248,7 +248,7 @@ export class RulesService {
   }
 }
 
-/** Settings a rule may carry (requirements §4); the guard and hot-day offsets are not in the UI but may be tuned. */
+/** Settings a rule may carry (api §10); the guard and hot-day offsets are not in the UI but may be tuned. */
 const ALLOWED_PARAMS: Record<RuleKey, (keyof RuleParams)[]> = {
   battery_heat: ['z', 'limitC', 'windowMin', 'guardC', 'guardAirC', 'limitAirC'],
   low_charge: ['pct'],

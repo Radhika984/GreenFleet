@@ -26,9 +26,8 @@ import { seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑦ with the real runtime and in-process simulator: messages (EXT-CMD-12), the bell
- * (EXT-CMD-06), search (EXT-SH-04), work orders (EXT-VEH-08) and Add vehicle (EXT-FLT-07,
- * EXT-SIM-05).
+ * With the real runtime and in-process simulator: messages, the bell,
+ * search, work orders and Add vehicle.
  */
 
 const SECRET = 'test-jwt-secret-'.padEnd(40, 'x');
@@ -109,7 +108,7 @@ afterAll(async () => {
 }, 60_000);
 
 describe('roles', () => {
-  it('a driver gets 403 on module ⑦ dispatcher APIs; no cookie is 401', async () => {
+  it('a driver gets 403 on dispatcher APIs; no cookie is 401', async () => {
     for (const [m, p] of [['get', '/api/notifications'], ['get', '/api/search?q=EV'], ['get', '/api/drivers'], ['get', '/api/vans/EV-07/work-orders/draft']] as const) {
       await request(app)[m](p).set('Cookie', Dr()).expect(403);
       await request(app)[m](p).expect(401);
@@ -119,7 +118,7 @@ describe('roles', () => {
   });
 });
 
-describe('Message driver (EXT-CMD-12)', () => {
+describe('Message driver', () => {
   it('reaches the driver socket within 2 s, persists, is audited, and acknowledges the driver\'s open report', async () => {
     const rep = await request(app).post('/api/driver/reports').set('Cookie', Dr()).send({ type: 'Warning light', note: 'Battery light on' }).expect(200);
     const sentAt = Date.now();
@@ -161,7 +160,7 @@ describe('Message driver (EXT-CMD-12)', () => {
   });
 });
 
-describe('Notifications bell (EXT-CMD-06)', () => {
+describe('Notifications bell', () => {
   it('lists the latest events; the dot clears after Mark all read and comes back on a new event', async () => {
     const before = await request(app).get('/api/notifications').set('Cookie', D()).expect(200);
     expect(before.body.unread).toBeGreaterThan(0);
@@ -190,7 +189,7 @@ describe('Notifications bell (EXT-CMD-06)', () => {
   });
 });
 
-describe('Search (EXT-SH-04)', () => {
+describe('Search', () => {
   const q = async (s: string) => (await request(app).get(`/api/search?q=${encodeURIComponent(s)}`).set('Cookie', D()).expect(200)).body as Record<string, unknown>[];
 
   it('finds a van by code, by plate digits and by plate without spaces', async () => {
@@ -219,7 +218,7 @@ describe('Search (EXT-SH-04)', () => {
   });
 });
 
-describe('Work orders (EXT-VEH-08, A9)', () => {
+describe('Work orders', () => {
   it('drafts with the next number, a task from the incident, the workshops and real slots', async () => {
     const report = await Incident.findOne({ vanId: 'EV-07', type: 'driver_report', state: 'open', 'facts.issue': 'Damage' }).lean();
     const d = await request(app).get(`/api/vans/EV-07/work-orders/draft?incident=${report!.code}`).set('Cookie', D()).expect(200);
@@ -329,7 +328,7 @@ describe('Work orders (EXT-VEH-08, A9)', () => {
   });
 });
 
-describe('Add vehicle (EXT-FLT-07, EXT-SIM-05)', () => {
+describe('Add vehicle', () => {
   it('normalises plates in the design\'s format', () => {
     expect(normalisePlate('up16 ev 4821')).toBe('UP16 EV 4821');
     expect(normalisePlate('UP16EV4821')).toBe('UP16 EV 4821');

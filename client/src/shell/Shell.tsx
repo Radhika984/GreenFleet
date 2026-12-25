@@ -14,7 +14,7 @@ import './shell.css';
  * opened with a button in the Search button's style. No new visual style.
  */
 
-/** Live open-incident count for the badge (EXT-NAV-02): the list endpoint's counts, refreshed on incident events. */
+/** Live open-incident count for the badge: the list endpoint's counts, refreshed on incident events. */
 function useOpenCount(): number | null {
   const [n, setN] = useState<number | null>(null);
   const load = useCallback(() => {

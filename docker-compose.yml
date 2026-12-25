@@ -1,5 +1,5 @@
 # Local stack. Copy .env.example to .env first (JWT_SECRET, MQTT_SIM_PASS and
-# SIM_DEVICE_TOKEN are required). The client build is added in Phase 8.
+# SIM_DEVICE_TOKEN are required).
 # MQTT stays on Compose's private network: port 1883 is not published to the host.
 name: greenfleet
 

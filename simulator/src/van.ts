@@ -4,7 +4,7 @@ import { SIM } from './config.js';
 import type { ChargePoints } from './chargers.js';
 
 /**
- * One simulated van. It only does what the server tells it (D1): follow the legs of the
+ * One simulated van. It only does what the server tells it: follow the legs of the
  * current route, dwell at drops, plug in and charge where told. It reports the physical
  * world: position, speed, battery and events.
  */
@@ -228,7 +228,7 @@ export class SimVan {
     // Only the distance actually covered (a leg can end part-way through a tick).
     this.odo += (driven - Math.max(0, remaining)) / 1000;
     // kWh/km × km/h = kW. The van's kWh/km is all-in (auxiliary load included, as in the
-    // seeded history; ). Stop-and-go traffic (low factor) costs more
+    // seeded history). Stop-and-go traffic (low factor) costs more
     // per km and free-flowing traffic less, normalised so the average over traffic is exactly 1.
     this.kw = this.kwhPerKm * this.spd * trafficEnergyFactor(this.traffic);
   }

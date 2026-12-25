@@ -1,9 +1,9 @@
 import { IST_OFFSET_MS, factors } from '@greenfleet/shared';
 
 /**
- * Tariff over an interval (EXT-TAR-01…03). UPERC FY 2026-27, LMV-11(3): ₹7.70/kWh, 20 % off
+ * Tariff over an interval. UPERC FY 2026-27, LMV-11(3): ₹7.70/kWh, 20 % off
  * from 09:00 to 16:00 local (end exclusive). Energy drawn at a constant power over an interval
- * that crosses 09:00 or 16:00 is prorated by time on each side (EXT-TAR-03 fixture).
+ * that crosses 09:00 or 16:00 is prorated by time on each side (fixture).
  *
  * Naming: the 09:00–16:00 window is a cheaper GRID tariff (the order calls
  * it the solar hours), not solar generation. "Off-peak" kWh here are grid kWh charged in that

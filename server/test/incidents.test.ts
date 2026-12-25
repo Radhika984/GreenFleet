@@ -28,8 +28,8 @@ import { gid, seedWorld, type World } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑤ end to end: a real injected cooling fault on EV-07 → the detector (module ③) → an
- * incident → Autopilot scores the real hubs (module ④) and reroutes → driver push → the
+ * End to end: a real injected cooling fault on EV-07 → the detector → an
+ * incident → Autopilot scores the real hubs and reroutes → driver push → the
  * simulated phone confirms (timed) → the van arrives, cooling returns → the incident resolves.
  * Then approvals (Autopilot off), the 409 race, override, re-send after a simulator re-init,
  * driver reports and the REST rules.
@@ -119,7 +119,7 @@ afterAll(async () => {
   await db?.stop();
 }, 60_000);
 
-describe('REST rules (module ⑤)', () => {
+describe('REST rules', () => {
   it('requires a dispatcher session; drivers get 403; bad codes get 400; unknown incidents 404', async () => {
     await request(app).get('/api/incidents').expect(401);
     await request(app).get('/api/incidents').set('Cookie', cookie(driverId, 'driver', 'EV-07')).expect(403);
@@ -139,7 +139,7 @@ describe('REST rules (module ⑤)', () => {
     expect(r.body).toEqual({ marginC: 7, decisionS: 0.023, incidentCode: 'INC-2390', seeded: true });
   });
 
-  it('the Autopilot switch persists, is audited and reaches the dispatcher socket (EXT-CMD-05, EXT-AUT-03)', async () => {
+  it('the Autopilot switch persists, is audited and reaches the dispatcher socket', async () => {
     const r = await request(app).put('/api/org/autopilot').set('Cookie', cookie(dispatcherId, 'dispatcher')).send({ enabled: true }).expect(200);
     expect(r.body).toMatchObject({ enabled: true, by: 'Priya Nair' });
     expect((await Org.findById(world.orgId).lean())!.autopilot!.enabled).toBe(true);
@@ -149,7 +149,7 @@ describe('REST rules (module ⑤)', () => {
   });
 });
 
-describe('the incident chart goes on after the detection (Phase 8)', () => {
+describe('the incident chart goes on after the detection', () => {
   it('appends only live points after the saved ones, up to the limit', () => {
     const saved: [number, number][] = [[10, 30], [20, 31]];
     expect(mergeSeries(saved, [[10, 99], [20, 99], [30, 32], [40, 33], [50, 34]], 40)).toEqual([[10, 30], [20, 31], [30, 32], [40, 33]]);
@@ -158,7 +158,7 @@ describe('the incident chart goes on after the detection (Phase 8)', () => {
   });
 });
 
-describe('the arrival of a slowed van (Phase 9)', () => {
+describe('the arrival of a slowed van', () => {
   it('follows the speed really made; no ground covered gives no estimate', () => {
     expect(measuredArrival(6, 2, 60_000, 1_000_000)).toBe(1_000_000 + 180_000);
     expect(measuredArrival(-0.1, 2, 60_000, 1_000_000)).toBe(1_000_000);
@@ -180,7 +180,7 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
     expect(code).toMatch(/^INC-\d{4}$/);
     expect(Number(code.slice(4))).toBeGreaterThan(2400); // numbers start at INC-2401
     // Battery overheating's "Who hears about it" is "Driver and on-duty dispatcher" (design default):
-    // the bell row goes to the dispatcher signed in with the app open (module ⑩, Q4).
+    // the bell row goes to the dispatcher signed in with the app open.
     expect(await until(async () => !!(await Notification.findOne({ refId: code, kind: 'incident_opened' }).lean()), 10_000, 200)).toBe(true);
     const bell = (await Notification.findOne({ refId: code, kind: 'incident_opened' }).lean())!;
     expect((bell.to ?? []).map(String)).toEqual([dispatcherId]);
@@ -223,7 +223,7 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
     expect(seen.some((x) => x.event === 'incident:upsert' && (x.payload as { code: string }).code === code)).toBe(true);
   }, 200_000);
 
-  it('a later confirmation does not change the time (EXT-SIM-04)', async () => {
+  it('a later confirmation does not change the time', async () => {
     const inc = (await Incident.findOne({ code }).lean())!;
     const before = (inc.facts as { ackMs: number }).ackMs;
     const r = await rt.incidents.ack(inc.reroute!.pushId!, 'EV-07', 'driver app', clock.now());
@@ -300,12 +300,12 @@ describe('Autopilot: an injected overheat on EV-07, end to end', () => {
   }, 260_000);
 });
 
-describe('approvals: Autopilot off (EXT-AUT-02), the 409 race, override, re-send after a simulator re-init', () => {
+describe('approvals: Autopilot off, the 409 race, override, re-send after a simulator re-init', () => {
   let code = '';
 
   it('with Autopilot off, a heat incident waits for approval and no route is sent', async () => {
     await request(app).put('/api/org/autopilot').set('Cookie', cookie(dispatcherId, 'dispatcher')).send({ enabled: false }).expect(200);
-    // A battery_heat detection (the same event module ③ emits), so this test does not wait for a second fault.
+    // A battery_heat detection (the same event the detector emits), so this test does not wait for a second fault.
     const routesBefore = await Route.countDocuments({ v: 'EV-03', purpose: 'reroute' });
     rt.bus.emit('detection', {
       kind: 'battery_heat', v: 'EV-03', at: nowMs(),
@@ -370,7 +370,7 @@ describe('approvals: Autopilot off (EXT-AUT-02), the 409 race, override, re-send
   }, 40_000);
 });
 
-describe('driver reports (EXT-DRV-08)', () => {
+describe('driver reports', () => {
   it('a driver reports a problem with their van; a dispatcher view is read-only; bad input is 400', async () => {
     const r = await request(app).post('/api/driver/reports').set('Cookie', cookie(driverId, 'driver', 'EV-07')).send({ type: 'Warning light', note: 'Amber light on the dash' }).expect(200);
     const inc = (await Incident.findOne({ code: r.body.incidentCode }).lean())!;
@@ -389,7 +389,7 @@ describe('driver reports (EXT-DRV-08)', () => {
 });
 
 describe('low charge and the driver app', () => {
-  it('a real low-charge detection on EV-12 waits for approval; Approve plan sends it to the chosen charger (EXT-CMD-09)', async () => {
+  it('a real low-charge detection on EV-12 waits for approval; Approve plan sends it to the chosen charger', async () => {
     // EV-12 starts at 14 % with drops left (the design's start of day); the rule's action is "approve".
     expect(await until(async () => !!(await Incident.findOne({ vanId: 'EV-12', type: 'low_charge', state: 'open' }).lean()), 60_000, 500)).toBe(true);
     const inc = (await Incident.findOne({ vanId: 'EV-12', type: 'low_charge', state: 'open' }).lean())!;
@@ -405,7 +405,7 @@ describe('low charge and the driver app', () => {
     expect(chosen.optionId).toBe(pick);
     const routeId = r.body.incident.reroute.routeId as string;
 
-    // Module ⑧ (EXT-CMD-09): EV-12 is never on a delivery trip here (at 14 % no trip plus the way back fits
+    // EV-12 is never on a delivery trip here (at 14 % no trip plus the way back fits
     // above the 10 % reserve, so operations sends it in to charge), so its stop goes now. The other branch,
     // a stop after the next drop, is tested on EV-03 in charging.test.ts (both every run).
     expect(before?.purpose ?? null).not.toBe('drops');
@@ -424,7 +424,7 @@ describe('low charge and the driver app', () => {
     expect(rt.ingest.positions().find((p) => p.id === 'EV-12')!.status).toBe('watch');
   }, 150_000);
 
-  it('Start navigation in the Driver app confirms the push as "driver app" (EXT-DRV-04)', async () => {
+  it('Start navigation in the Driver app confirms the push as "driver app"', async () => {
     const drv = ioClient(`http://127.0.0.1:${port}`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: cookie(driverId, 'driver', 'EV-07') } });
     sockets.push(drv);
     await until(() => drv.connected, 5_000, 50);
@@ -440,7 +440,7 @@ describe('low charge and the driver app', () => {
   });
 });
 
-describe('module ⑤ decisions', () => {
+describe('incident rules', () => {
   it('discharge and voltage-sag detections go on the van timeline only, never the incident list', async () => {
     const before = await Incident.countDocuments();
     rt.bus.emit('detection', { kind: 'voltage_sag', v: 'EV-16', at: nowMs(), facts: { metric: 'sagPerKw', z: 3.4, ruleZ: 3, mode: 'drive', baseline: 'van', kw: 6, spd: 30 } });
@@ -471,7 +471,7 @@ describe('module ⑤ decisions', () => {
   });
 });
 
-describe('DEMO_MODE off (module ⑪): no demo behaviour at all', () => {
+describe('DEMO_MODE off: no demo behaviour at all', () => {
   it('no Shift + O endpoint, no auto-inject on Command, no reset, no demo time on the injected incident', async () => {
     expect(rt.demo).toBe(null);
     await request(app).post('/api/demo/inject').set('Cookie', cookie(dispatcherId, 'dispatcher')).send({}).expect(404);
@@ -486,7 +486,7 @@ describe('DEMO_MODE off (module ⑪): no demo behaviour at all', () => {
     expect((await Login.findOne({ jti }).lean())!.autoInjectDone).toBe(false);
     expect(await Audit.countDocuments({ action: { $in: ['demo.inject', 'demo.reset'] } })).toBe(0);
     expect(await DemoState.countDocuments()).toBe(0);
-    // The module ⑤ run injected a fault directly: it ran in real time, and says so.
+    // The run injected a fault directly: it ran in real time, and says so.
     const inc = (await Incident.findOne({ injected: true }).lean())!;
     expect((inc.facts as { demoPace?: unknown }).demoPace).toBeUndefined();
     expect(inc.events.some((e) => e.kind === 'note' && /Demo time/.test(e.text))).toBe(false);
@@ -498,7 +498,7 @@ describe('DEMO_MODE off (module ⑪): no demo behaviour at all', () => {
   }, 20_000);
 });
 
-describe('resolved list items use short phrases, as the design list (visual review, 22 Dec 2026)', () => {
+describe('resolved list items use short phrases, as the design list (found in review)', () => {
   it('maps the long resolutions to the short forms and keeps short ones', () => {
     expect(shortResolution('Charge back above the threshold')).toBe('topped up');
     expect(shortResolution('Temperature back to normal')).toBe('back to normal');

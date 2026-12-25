@@ -43,7 +43,7 @@ afterAll(async () => {
   await db.stop();
 });
 
-describe('module ① seed (fixtures)', () => {
+describe('seed (fixtures)', () => {
   let first: Awaited<ReturnType<typeof runSeed>>;
 
   it('seeds graph, layers, org, bays, users, vans, chargers and history', async () => {
@@ -196,7 +196,7 @@ describe('module ① seed (fixtures)', () => {
     const real = await TelemetryMin.findOne({ v: 'EV-03' }).lean();
     await TelemetryMin.updateOne({ _id: real!._id }, { $set: { seeded: false, n: 7 } });
     // Live daily, fleet-daily and health rows on seeded days: a re-seed must not collide
-    // with them (it did: E11000 on vanDaily after the module ② live runs) or replace them.
+    // with them (it did: E11000 on vanDaily after the live runs) or replace them.
     const day = (await VanDaily.findOne({ v: 'EV-03' }).sort({ d: -1 }).lean())!;
     await VanDaily.deleteOne({ _id: day._id });
     const { _id: _drop, ...rest } = day;

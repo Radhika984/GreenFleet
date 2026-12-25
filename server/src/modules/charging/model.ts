@@ -1,7 +1,7 @@
 import { Schema, model } from 'mongoose';
 
 /**
- * Charging sessions (data-api §2, module ⑧): planned by the scheduler, then started and ended
+ * Charging sessions (api §2): planned by the scheduler, then started and ended
  * by the vans (plugged / unplugged events).
  * - `planned`: the scheduler's current plan (replaced on every re-plan, `planVersion`);
  * - `active`: the van is plugged in (actualStart);

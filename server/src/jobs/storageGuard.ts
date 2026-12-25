@@ -8,7 +8,7 @@ import { Org } from '../models/org.js';
 import { retryingJob } from './retry.js';
 
 /**
- * Storage guard (owner addition G1, docs/data-api.md §3.1).
+ * Storage guard (docs/api.md §3.1).
  *
  * Above 85 % of the storage limit it deletes the oldest per-minute telemetry buckets
  * (`telemetryMin`, oldest hour first, in batches) until usage is at or below 80 %.

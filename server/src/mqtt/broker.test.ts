@@ -23,7 +23,7 @@ const connect = (opts: mqtt.IClientOptions) =>
     });
   });
 
-describe('MQTT broker ACL (EXT-SEC-01)', () => {
+describe('MQTT broker ACL', () => {
   const bus = new Bus();
   const log = createMemoryLogger();
   let broker: Broker;

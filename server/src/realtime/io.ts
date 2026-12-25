@@ -10,8 +10,8 @@ import type { Logger } from '../core/log.js';
 import type { Ingest } from '../modules/telemetry/ingest.js';
 
 /**
- * socket.io (docs/data-api.md §5).
- * Handshake: the session cookie's JWT (dispatchers and drivers; sessions are issued in M6),
+ * socket.io (docs/api.md §5).
+ * Handshake: the session cookie's JWT (dispatchers and drivers; issued by the auth module),
  * or the simulator's device token (simulated phones: one van room, driver:ack only).
  * Rooms: org (dispatchers), van:<code>, user:<id>.
  */
@@ -41,21 +41,21 @@ export interface RealtimeOptions {
   jwtSecret: string;
   deviceToken: string;
   clientOrigin: string;
-  /** Records a driver confirmation (module ⑤); the reply tells the app whether it was the first. */
+  /** Records a driver confirmation; the reply tells the app whether it was the first. */
   onAck?: (a: { pushId: string; device: string; vanCode: string; at: Date }) => Promise<{ firstAck: boolean; ackAt: string; arriveAt: string | null } | null>;
-  /** Revocation check of a session (module ⑥): its `logins` document exists and the user still matches. */
+  /** Revocation check of a session: its `logins` document exists and the user still matches. */
   sessionValid?: (s: { userId: string; role: string; jti: string | null }) => Promise<boolean>;
-  /** Command loaded for a dispatcher session (`command:opened`): the demo auto-inject check (module ⑪). */
+  /** Command loaded for a dispatcher session (`command:opened`): the demo auto-inject check. */
   onCommandOpened?: (s: { userId: string; jti: string | null }) => Promise<unknown>;
 }
 
 export interface Realtime {
   io: Server;
-  /** Disconnects every socket of a signed-out session (EXT-AUTH-11). */
+  /** Disconnects every socket of a signed-out session. */
   endSession(jti: string): void;
-  /** Whether the van's driver app or simulated phone is connected now (message delivery, M7). */
+  /** Whether the van's driver app or simulated phone is connected now (message delivery). */
   driverConnected(van: string): Promise<boolean>;
-  /** Dispatchers on duty: signed in with the app open now (Alert rules audience, Q4). */
+  /** Dispatchers on duty: signed in with the app open now (Alert rules audience). */
   onDutyDispatchers(): Promise<string[]>;
   stop(): Promise<void>;
 }
@@ -165,7 +165,7 @@ export function startRealtime(o: RealtimeOptions): Realtime {
     });
 
     // A driver (own van) or a simulated phone confirms a push. The server times the first
-    // confirmation (push sent → first ack, EXT-SIM-04) and names the device.
+    // confirmation (push sent → first ack) and names the device.
     socket.on('driver:ack', (payload: unknown, cb?: unknown) => {
       const p = ackSchema.safeParse(payload);
       const van = user.kind === 'device' ? user.van : user.role === 'driver' ? user.van : null;

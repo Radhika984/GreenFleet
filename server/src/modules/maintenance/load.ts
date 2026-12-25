@@ -10,7 +10,7 @@ export interface VanMaintenance {
 }
 
 /**
- * Gathers the vans' inputs from the database and predicts their maintenance (EXT-VEH-05), in a
+ * Gathers the vans' inputs from the database and predicts their maintenance, in a
  * fixed number of queries whatever the fleet size (Fleet table, fleet summary). `codes` null = all.
  */
 export async function maintenanceForMany(codes: string[] | null, now: Date): Promise<Map<string, VanMaintenance>> {

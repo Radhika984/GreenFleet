@@ -13,7 +13,7 @@ import { Van } from '../vans/model.js';
 import { Invite, Login } from './model.js';
 
 /**
- * Sign-in and sessions (module ⑥; EXT-AUTH-01…11, EXT-SET-08; docs/data-api.md §6.1, §8).
+ * Sign-in and sessions (docs/api.md §6.1, §8).
  *
  * A session is an HS256 JWT {sub, role, vanId?, jti} in the httpOnly cookie `gf_session`, and
  * a `logins` document with the same jti. Both must be valid: signing out deletes the document,
@@ -207,7 +207,7 @@ export class AuthService {
     return { google: cfg.google, microsoft: cfg.microsoft, demo: this.o.demo.enabled };
   }
 
-  // ---- Team and roles (EXT-SET-08, Q8) ----
+  // ---- Team and roles ----
 
   async listUsers(s: SessionUser) {
     const me = await User.findById(s.userId, { orgId: 1 }).lean();
@@ -226,7 +226,7 @@ export class AuthService {
   }
 
   /**
-   * Creates the invited user and a one-time link. Nothing is emailed (no paid services, Q8):
+   * Creates the invited user and a one-time link. Nothing is emailed (no paid services):
    * the link is returned once and only its SHA-256 hash is stored.
    */
   async invite(
@@ -284,7 +284,7 @@ export class AuthService {
     const inv = await Invite.findOne({ tokenHash: hashToken(token), usedAt: null }).lean();
     if (!inv || inv.expiresAt <= this.o.clock.now()) throw new AppError(404, 'NOT_FOUND', 'This invite link has expired or was already used.');
     const u = await User.findById(inv.userId).lean();
-    // An invited user, or an active account that has never had a password (the seeded owner).
+    // An invited user, or an active account that has never had a password (the seeded administrator).
     if (!u || !(u.status === 'invited' || (u.status === 'active' && !u.passwordHash))) throw new AppError(404, 'NOT_FOUND', 'This invite link has expired or was already used.');
     return { inv, u };
   }

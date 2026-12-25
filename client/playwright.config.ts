@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /**
- * Phase 8 e2e: the real server on an in-memory MongoDB seeded from the cached OSM / OCM downloads
+ * End-to-end tests: the real server on an in-memory MongoDB seeded from the cached OSM / OCM downloads
  * (server/test/e2e/stack.ts, port 4100), and Vite on 5174 proxying to it. Widths 390, 768 and
  * 1440 px are covered inside the specs. Runs one worker: every spec shares one
  * live simulation, as the hosted demo does.
@@ -11,7 +11,7 @@ import { defineConfig, devices } from '@playwright/test';
  * an iPhone and an Android device running the phone tests (tagged @mobile).
  */
 const API_PORT = 4100;
-// When this run started (read by the teardown: the in-memory MongoDB folders created since; ).
+// When this run started (read by the teardown: the in-memory MongoDB folders created since).
 // Set once by the runner; the workers inherit it.
 process.env.GF_E2E_RUN_START ??= String(Date.now());
 const WEB_PORT = 5174;

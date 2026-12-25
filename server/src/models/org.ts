@@ -16,13 +16,13 @@ const orgSchema = new Schema(
       changedAt: { type: Date, default: null },
     },
     chargingPolicy: {
-      // Values are set by the seed (module ①) and edited in Settings › Charging policy.
+      // Values are set by the seed and edited in Settings › Charging policy.
       targetPct: { type: Number, required: true, min: 50, max: 100 },
       preferSolar: { type: Boolean, required: true },
       maxBays: { type: Number, required: true, min: 1, max: 8 },
       maxKw: { type: Number, required: true, min: 1 },
     },
-    /** Smart scheduling switch on Charging (EXT-CHS-03, module ⑧); on unless turned off. */
+    /** Smart scheduling switch on Charging; on unless turned off. */
     smartCharging: {
       enabled: { type: Boolean, required: true, default: true },
       changedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },

@@ -1,7 +1,7 @@
 import { baseRate, intervalCost } from './tariff.js';
 
 /**
- * Charging scheduler (EXT-CHS-03, data-api §7 "Scheduler"). A pure function over 15-minute
+ * Charging scheduler (api §7 "Scheduler"). A pure function over 15-minute
  * slots from now to the horizon (the next shift start, 08:00 local).
  *
  * Each van's state of charge is forecast slot by slot: a working van draws its measured
@@ -31,7 +31,7 @@ import { baseRate, intervalCost } from './tariff.js';
  *   already charging) are placed first and never move.
  *   `preferSolar = false` drops the tariff from the choice (cost is still computed at the
  *   real tariff).
- *   Never worse than unmanaged: the unmanaged plan of the same inputs is itself a
+ * Never worse than unmanaged: the unmanaged plan of the same inputs is itself a
  *   plan, so its timing is the smart plan when it is better in this strict order: (1) fewer vans short
  *   of a target or below the 10 % reserve, (2) then the lower peak, (3) then the lower net cost (only
  *   when the policy prefers the solar hours). It must stay within the policy's bay and kW limits. Reason: the search caps whole bays at full bay
@@ -318,7 +318,7 @@ const COST_EPS_RS = 1e-6;
 /** The unmanaged plan of the same inputs is a better smart plan: lower peak, or the same peak for less. */
 export function preferUnmanaged(input: SchedInput, smart: SchedResult, u: SchedResult): boolean {
   // Within the policy's limits (unmanaged uses every physical bay), or no more than the search already
-  // uses in that slot (fixed sessions hold their bays in both plans). The owner's limits come before all.
+  // uses in that slot (fixed sessions hold their bays in both plans). The policy limits come before all.
   const bayCap = Math.min(input.bays, input.maxBays);
   if (u.baysUsed.some((k, i) => k > Math.max(bayCap, smart.baysUsed[i]!))) return false;
   if (u.depotKw.some((kw, i) => kw > Math.max(input.maxKw, smart.depotKw[i]!) + 1e-9)) return false;

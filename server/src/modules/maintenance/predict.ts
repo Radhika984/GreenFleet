@@ -1,5 +1,5 @@
 /**
- * Predicted maintenance (EXT-VEH-05, docs/data-api.md §7). Every constant is an assumption
+ * Predicted maintenance (docs/api.md §7). Every constant is an assumption
  * and is labelled so in the UI and the methodology.
  */
 export const MAINT = {

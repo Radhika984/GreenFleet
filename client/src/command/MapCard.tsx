@@ -64,7 +64,7 @@ const NSS = { vectorEffect: 'non-scaling-stroke' } as const;
 /**
  * Labels as designed (11/600, uppercase, letter-spacing 2.4): the river and OSM places (road names are
  * the Driver map's), ≤ 18 characters, overlaps dropped by priority with a gap that keeps the
- * design's sparse density (the set shown is decided in Phase 8).
+ * design's sparse density.
  */
 function placeLabels(labels: MapLabel[], w2s: (x: number, y: number) => [number, number], cw: number, ch: number, overlays: Box[] = []) {
   // Design density (the Command design: 4 places and the river on the map): wide gaps, at most 6 places,
@@ -360,7 +360,7 @@ export function MapCard(p: Props) {
           {vans.filter((v) => group(v.a.status) === 'moving').map((v) => { const t = trail(v.a, v.pos); return t ? <polyline key={v.id} points={t} /> : null; })}
         </g>
         <g style={{ opacity: op.moving }}>{vans.filter((v) => group(v.a.status) === 'moving').map((v) => vanUse(v.id, v.pos, VAN_COLOUR.moving))}</g>
-        {/* Reroute targets above the vans, so no marker covers the target tile or its label (visual review, 22 Dec 2026). */}
+        {/* Reroute targets above the vans, so no marker covers the target tile or its label (found in review). */}
         <g style={{ opacity: op.charging }}>{p.chargers.filter((ch) => targetNames.has(ch.name)).map((ch) => chargerTile(ch, true))}</g>
         {targetLabels.map((t) => (
           <g key={`label-${t.vanId}`} aria-hidden="true" data-target-label={t.vanId} fontFamily="var(--sans)" fontSize="11" fill="#4A505A" style={{ opacity: op.charging }}>

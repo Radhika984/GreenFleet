@@ -16,7 +16,7 @@ import { AirMin, FleetDaily, HealthMonthly, SLIM_RETENTION_DAYS, TelemetryHour, 
 import { retryingJob, type RetryingJob } from '../../jobs/retry.js';
 
 /**
- * Telemetry ingest (EXT-SIM-02, FR-01, docs/data-api.md §2.3 and §7).
+ * Telemetry ingest (docs/api.md §2.3 and §7).
  *
  * MQTT → validated message → in-memory cache (live map, tiles, status)
  *   → telemetryRaw: one insertMany per second (TTL 1 h)
@@ -28,9 +28,9 @@ import { retryingJob, type RetryingJob } from '../../jobs/retry.js';
 export type VanStatus = 'moving' | 'charging' | 'depot' | 'watch' | 'critical';
 export type Activity = 'driving' | 'at_drop' | 'idle' | 'queued' | 'charging' | 'depot' | 'stopped';
 
-export const STALE_MS = 3 * 60_000; // Alert rule default; the rule value comes from settings in M10
+export const STALE_MS = 3 * 60_000; // Alert rule default; the rule value comes from Settings
 export const DEPOT_RADIUS_M = 150;
-export const DEFAULT_KWH_PER_KM = 0.138; // before 14 days of data exist (data-api §7)
+export const DEFAULT_KWH_PER_KM = 0.138; // before 14 days of data exist (api §7)
 const MAX_GAP_S = 5; // longer gaps between messages count no energy (lost samples)
 const MAX_KM_STEP = 2; // a larger odometer jump between messages is ignored
 const OCV_MARGIN_PCT = 2; // the OCV fit is used up to 2·sd + 2 % SoC beyond its mean
@@ -77,7 +77,7 @@ interface DayTotals {
   dropsOnTime: number;
 }
 
-/** Linear open-circuit-voltage fit on rest samples (sag = expected OCV − measured, data-api §7). */
+/** Linear open-circuit-voltage fit on rest samples (sag = expected OCV − measured, api §7). */
 export class OcvFit {
   n = 0;
   sx = 0;
@@ -95,7 +95,7 @@ export class OcvFit {
    * Expected OCV at soc, or null until the fit has ≥ 60 rest samples spread over ≥ 5 % SoC,
    * and only near the SoC range it was fitted on: mean ± (2·sd + 2) %. Extrapolating far
    * outside it tilts with the 0.1 V rounding of the voltage: a fit at 66 ± 2.2 % read 0.33 V
-   * high at 36 % and raised two false voltage-sag alarms in the M3 re-run (EV-08).
+   * high at 36 % and raised two false voltage-sag alarms in a live re-run (EV-08).
    */
   at(soc: number): number | null {
     if (this.n < 60) return null;
@@ -148,7 +148,7 @@ export interface IngestOptions {
   log: Logger;
   clock: Clock;
   depot: { x: number; y: number };
-  /** Open-incident severity per van (M5). */
+  /** Open-incident severity per van. */
   attention?: (code: string) => 'critical' | 'watch' | null;
   capacityKwh?: number;
   /** "Telemetry delayed" threshold (Alert rules); default 3 min. */
@@ -431,7 +431,7 @@ export class Ingest {
     return Math.hypot(live.x - this.o.depot.x, live.y - this.o.depot.y) <= DEPOT_RADIUS_M && live.last.spd < 1;
   }
 
-  /** Status (data-api §7, A3): critical > watch > charging > depot > moving. Stale only changes the colour. */
+  /** Status (api §7): critical > watch > charging > depot > moving. Stale only changes the colour. */
   status(live: VanLive): VanStatus {
     const att = this.o.attention?.(live.code) ?? null;
     if (att) return att;
@@ -600,7 +600,7 @@ export class Ingest {
     await this.writeDays(days);
   }
 
-  /** Fleet air per minute (module ⑩): the median of the vans' ambient readings that minute. */
+  /** Fleet air per minute: the median of the vans' ambient readings that minute. */
   private async writeAir(minutes: { code: string; m: MinuteAcc }[]): Promise<void> {
     const byMin = new Map<number, number[]>();
     for (const { m } of minutes) if (m.ambN > 0) byMin.set(m.start, [...(byMin.get(m.start) ?? []), m.ambSum / m.ambN]);
@@ -688,7 +688,7 @@ export class Ingest {
     if (ops.length) await VanState.bulkWrite(ops, { ordered: false });
   }
 
-  /** Measured kWh/km over the last 14 complete days (EXT-FLT-05); 0.138 until a van has 20 km. */
+  /** Measured kWh/km over the last 14 complete days; 0.138 until a van has 20 km. */
   private async refreshKwhPerKm(): Promise<void> {
     const today = localDay(this.o.clock.now());
     const from = localDay(this.o.clock.now().getTime() - 14 * 86_400_000);

@@ -4,9 +4,8 @@ import { z } from 'zod';
 
 /**
  * Environment, validated once at start-up. Fails fast with the names of the bad keys only:
- * values are never printed. Keys of modules not yet built are optional here and become
- * required when their module lands (see .env.example): the MQTT and simulator keys are
- * required since module ②.
+ * values are never printed. Optional keys are marked in .env.example; the MQTT and simulator
+ * keys are required.
  */
 
 const bool = z
@@ -29,7 +28,7 @@ export const envSchema = z.object({
   JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
   STORAGE_LIMIT_MB: z.coerce.number().positive().default(512),
 
-  /** The owner's admin account (seeded as an active dispatcher with no password). */
+  /** The administrator's account (seeded as an active dispatcher with no password). */
   ADMIN_EMAIL: optionalText.pipe(z.email('must be an email address').optional()),
 
   DEMO_MODE: bool,
@@ -111,7 +110,7 @@ const SECRET_KEYS: ReadonlySet<keyof Env> = new Set<keyof Env>([
   'OCM_API_KEY',
   'GOOGLE_CLIENT_SECRET',
   'MICROSOFT_CLIENT_SECRET',
-  // The owner's own address (personal data): never in logs.
+  // The administrator's own address (personal data): never in logs.
   'ADMIN_EMAIL',
 ]);
 

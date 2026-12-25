@@ -17,7 +17,7 @@ describe('MQTT schemas', () => {
     expect(telemetrySchema.safeParse({ ...msg, id: 'VAN-7' }).success).toBe(false);
     expect(telemetrySchema.safeParse({ ...msg, soc: 120 }).success).toBe(false);
   });
-  it('telemetry ranges follow requirements §4: the area ± 0.01°, speed ≤ 120, temperatures −10…90, voltage ≤ 500', () => {
+  it('telemetry ranges follow api §10: the area ± 0.01°, speed ≤ 120, temperatures −10…90, voltage ≤ 500', () => {
     for (const bad of [{ lat: 28.59 }, { lat: 28.691 }, { lon: 77.314 }, { lon: 77.451 }, { spd: 121 }, { tp: 91 }, { tp: -11 }, { volt: 501 }, { mt: [...msg.mt.slice(1), 90.5] }]) {
       expect(telemetrySchema.safeParse({ ...msg, ...bad }).success, JSON.stringify(bad)).toBe(false);
     }
@@ -37,7 +37,7 @@ describe('MQTT schemas', () => {
   });
 });
 
-describe('range (EXT-FLT-05)', () => {
+describe('range', () => {
   it('31 % at 0.138 kWh/km → 48 km', () => expect(rangeKm(31, 0.138)).toBe(48));
   it('falls back to the starting value when unmeasured', () => expect(rangeKm(31, null)).toBe(48));
 });

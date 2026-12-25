@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CHARGER_SCORE_CAPTION, chargerScore, hubWaitMin } from './routing.js';
 
-describe('charger score (EXT-RTE-02, C8)', () => {
-  it('weights distance 50 %, wait 30 %, arrival 20 % with the C8 normalisation', () => {
+describe('charger score', () => {
+  it('weights distance 50 %, wait 30 %, arrival 20 % with its normalisation', () => {
     expect(chargerScore({ distanceKm: 0, waitMin: 0, arrivalPct: 40 }).score).toBeCloseTo(1, 10);
     expect(chargerScore({ distanceKm: 8, waitMin: 30, arrivalPct: 10 }).score).toBeCloseTo(0, 10);
     // 1.6 km, 0 min, 39 %: 0.5·0.8 + 0.3·1 + 0.2·(29/30)

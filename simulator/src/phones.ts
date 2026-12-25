@@ -2,7 +2,7 @@ import { io, type Socket } from 'socket.io-client';
 import { SIM } from './config.js';
 
 /**
- * One simulated driver phone per van with a driver (EXT-SIM-04). It connects to the
+ * One simulated driver phone per van with a driver. It connects to the
  * server like the real Driver app would, receives `driver:push`, and confirms with
  * `driver:ack` after a human-like delay (lognormal, median 20 s, 6–90 s). The server
  * times the first confirmation; the phone only reports which device it is.

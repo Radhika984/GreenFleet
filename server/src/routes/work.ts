@@ -14,7 +14,7 @@ import type { VanService } from '../modules/vans/service.js';
 import type { WorkOrderService } from '../modules/workorders/service.js';
 
 /**
- * Module ⑦ (docs/data-api.md §6.3, §6.5, §6.7): messages, notifications, search, work orders,
+ * Messages, notifications, search, work orders,
  * Add vehicle and the driver list. D = dispatcher, Dr = driver.
  */
 
@@ -51,7 +51,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
     return s;
   };
 
-  // ---- Messages (EXT-CMD-12) ----
+  // ---- Messages ----
   r.post(
     '/messages',
     D,
@@ -77,7 +77,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
     }),
   );
 
-  // ---- Notifications (EXT-CMD-06) ----
+  // ---- Notifications ----
   r.get(
     '/notifications',
     D,
@@ -98,7 +98,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
     }),
   );
 
-  // ---- Search (EXT-SH-04) ----
+  // ---- Search ----
   r.get(
     '/search',
     D,
@@ -110,7 +110,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
     }),
   );
 
-  // ---- Work orders (EXT-VEH-08) ----
+  // ---- Work orders ----
   r.get(
     '/vans/:code/work-orders/draft',
     D,
@@ -167,7 +167,7 @@ export function workRouter(deps: { auth: AuthOptions; services: () => WorkServic
     }),
   );
 
-  // ---- Add vehicle (EXT-FLT-07) and drivers ----
+  // ---- Add vehicle and drivers ----
   r.post(
     '/vans',
     D,

@@ -20,7 +20,7 @@ import {
 import type { AuthService, IssuedSession } from '../modules/auth/service.js';
 
 /**
- * Auth, session, OAuth, invites and the team list (docs/data-api.md §6.1, §6.2; module ⑥).
+ * Auth, session, OAuth, invites and the team list (docs/api.md §6.1, §6.2).
  */
 
 export const OAUTH_COOKIE = 'gf_oauth';
@@ -54,7 +54,7 @@ const emailOf = (req: Request): string => {
 };
 
 /**
- * EXT-AUTH-02: failed sign-ins 5 / 5 min per email+IP, 20 / 15 min per email (any IP),
+ * Failed sign-ins 5 / 5 min per email+IP, 20 / 15 min per email (any IP),
  * 30 / 15 min per IP (any email). Only failures count (a successful sign-in is not counted).
  */
 export function loginLimiters(): RateLimitRequestHandler[] {
@@ -137,7 +137,7 @@ export function authRouter(d: AuthRouterDeps): Router {
     res.json(d.service.providers({ google: !!d.oauth.google, microsoft: !!d.oauth.microsoft }));
   });
 
-  // ---- OAuth (EXT-AUTH-05, 06) ----
+  // ---- OAuth ----
   const providerParam = z.strictObject({ provider: z.enum(PROVIDERS as [Provider, ...Provider[]]) });
   const stateClaims = z.object({ p: z.enum(['google', 'microsoft']), s: z.string().min(20), v: z.string().min(20) });
   const oauthCookie: CookieOptions = { httpOnly: true, sameSite: 'lax', secure: d.isProd, path: OAUTH_PATH };
@@ -194,7 +194,7 @@ export function authRouter(d: AuthRouterDeps): Router {
     })().catch(next);
   });
 
-  // ---- Invites (Q8) ----
+  // ---- Invites ----
   const tokenParam = z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 
   r.get('/invites/:token', validate({ query: NO_FIELDS, params: tokenParam }), wrap(async (_req, res) => {
@@ -214,7 +214,7 @@ export function authRouter(d: AuthRouterDeps): Router {
     }),
   );
 
-  // ---- Team and roles (EXT-SET-08) ----
+  // ---- Team and roles ----
   const D = requireRole(d.auth, 'dispatcher');
   r.get('/users', D, noInput(), wrap(async (_req, res) => d.service.listUsers(userOf(res))));
   r.post(

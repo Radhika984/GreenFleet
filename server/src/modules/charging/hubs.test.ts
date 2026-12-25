@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { chargerSource, costNoteFor, hubAssumptionTitle, peakNoteFor, hubAssumptionsText, hubsCaption, sessionProfile } from './service.js';
 
 /** Each public hub shows its real source and licence; the caption names only the sources shown. */
-describe('public hub source and licence (EXT-CHS-05)', () => {
+describe('public hub source and licence', () => {
   const ODBL = '© OpenStreetMap contributors. Data available under the Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright';
 
   it('an OSM hub links to its OSM element and keeps its ODbL licence', () => {
@@ -46,7 +46,7 @@ describe('charger assumptions on the Charging screen', () => {
   });
 });
 
-describe('the Energy cost note (EXT-CHS-04)', () => {
+describe('the Energy cost note', () => {
   it('smart with a saving, smart without one, and unmanaged', () => {
     expect(costNoteFor(true, 1234)).toBe('saves ₹1,234 today · ≈ ₹37,020 a month');
     expect(costNoteFor(true, 0)).toBe('no saving today against unmanaged');
@@ -55,7 +55,7 @@ describe('the Energy cost note (EXT-CHS-04)', () => {
   });
 });
 
-describe('the Peak depot load note (EXT-CHS-04; )', () => {
+describe('the Peak depot load note', () => {
   it('"spread across the day" only when the smart peak is really below unmanaged', () => {
     expect(peakNoteFor(true, 37, 59.2, '14:30')).toBe('spread across the day');
     expect(peakNoteFor(true, 51.8, 51.9, '14:36')).toBe('at 14:36 · same as unmanaged'); // both read 52 kW

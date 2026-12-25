@@ -2,7 +2,7 @@ import type { MigrationDef } from '../db/migrations.js';
 import { Baseline } from '../modules/anomaly/model.js';
 
 /**
- * Module ③: the temperature baseline is now the pack's excess over the
+ * The temperature baseline is now the pack's excess over the
  * fleet median, not the absolute pack temperature. Saved baselines of the old kind are
  * removed, so the next start rebuilds them once from the stored minute history.
  */

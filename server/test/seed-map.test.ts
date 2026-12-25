@@ -54,7 +54,7 @@ async function everythingElse(): Promise<string> {
 beforeAll(async () => {
   db = await startTestDb();
   const raw = mongoose.connection.db!;
-  // The owner's own data (raw documents: the check is that they are untouched, whatever their shape).
+  // The organization's own data (raw documents: the check is that they are untouched, whatever their shape).
   await raw.collection('users').insertOne({ email: 'admin@example.test', role: 'dispatcher', passwordHash: 'x' });
   await raw.collection('incidents').insertOne({ code: 'INC-2401', state: 'resolved' });
   await raw.collection('telemetrymins').insertOne({ v: 'EV-07', t: new Date(0), tp: 31 });

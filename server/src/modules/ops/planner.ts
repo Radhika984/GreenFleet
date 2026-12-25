@@ -1,7 +1,7 @@
 import { TRAVEL_TIME_FACTOR, type RoadGraph } from '../routing/graph.js';
 
 /**
- * Delivery planner (D1, EXT-SIM-03). Every name comes from OpenStreetMap: drops are real
+ * Delivery planner. Every name comes from OpenStreetMap: drops are real
  * road nodes on residential streets near a real place label; the street is the OSM name of
  * the road at the drop (or the nearest named road within 300 m; otherwise none).
  * Parcel counts, dwell times and slack are simulation assumptions (PLAN constants).

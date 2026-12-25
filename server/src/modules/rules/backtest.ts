@@ -6,7 +6,7 @@ import { forecast } from '../anomaly/stats.js';
 import { climateAirC, REAL_EVENT_C } from '../../seed/history.js';
 
 /**
- * Alert-rule backtest (module ⑩; EXT-SET-02, data-api §7 "Backtest", A5, Q12).
+ * Alert-rule backtest (api §7 "Backtest").
  *
  * Replays the stored per-minute slim series (pack °C, kW, sag; seeded and live) through the
  * detector's own pieces: a fresh set of baselines learns minute by minute exactly as the bootstrap
@@ -17,7 +17,7 @@ import { climateAirC, REAL_EVENT_C } from '../../seed/history.js';
  * one pass scores every sensitivity (2.5 / 3.0 / 3.5) at once.
  *
  * Window: the last 30 days are scored; the day before them only teaches the baselines (warm-up;
- * the seed stores 31 days, ). With less history, scoring starts 24 h after the
+ * the seed stores 31 days). With less history, scoring starts 24 h after the
  * first minute and the days shown say so.
  *
  * Ground truth: labelled abnormal episodes (`episodeLabels`): the seed's
@@ -249,7 +249,7 @@ export function score(z: Sensitivity, alerts: Alert[], labels: LabelRun[]) {
 export async function runBacktest(data: BacktestData, p: BacktestParams, d: { log: Logger; clock: Clock }): Promise<BacktestResult[]> {
   const now = d.clock.now().getTime();
   const { alerts, guard, labels, scoredFrom } = await replay(data, p, d.log, d.clock);
-  // Days scored: from the end of the warm-up to now ("Replayed on the last n days", A5).
+  // Days scored: from the end of the warm-up to now ("Replayed on the last n days").
   const days = scoredFrom === null ? 0 : Math.min(BACKTEST_DAYS, Math.max(0, Math.round((now - scoredFrom) / 86_400_000)));
   return SENSITIVITIES.map((z) => {
     const s = score(z, alerts[z], labels);

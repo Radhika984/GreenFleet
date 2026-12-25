@@ -1,7 +1,7 @@
 import { Schema, model } from 'mongoose';
 
 /**
- * Demo state that must survive a server restart (module ⑪, ).
+ * Demo state that must survive a server restart.
  *
  * `demoVans`: per van, its active injected fault (module, since, clearing) and its demo pacing
  * (the simulator's time scale for that van, 30 from reroute to close of an injected incident). A

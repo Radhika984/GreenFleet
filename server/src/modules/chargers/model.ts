@@ -1,7 +1,7 @@
 import { Schema, model } from 'mongoose';
 
 /**
- * Real public charging stations only (EXT-OCM-01/03): Open Charge Map, plus OpenStreetMap
+ * Real public charging stations only: Open Charge Map, plus OpenStreetMap
  * amenity=charging_station. Duplicates within 50 m keep the
  * OCM record. Unknown connector counts or power stay null; nothing is invented.
  * In this area OCM has no station, so all three hubs are OSM records (ODbL); each keeps its
@@ -36,7 +36,7 @@ const chargerSchema = new Schema(
 chargerSchema.index({ source: 1, sourceId: 1 }, { unique: true });
 export const Charger = model('Charger', chargerSchema, 'chargers');
 
-/** The depot's own 8 bays (EXT-OCM-04). */
+/** The depot's own 8 bays. */
 const baySchema = new Schema(
   {
     orgId: { type: Schema.Types.ObjectId, ref: 'Org', required: true },

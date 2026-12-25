@@ -9,7 +9,7 @@ import { SimVan, type Emit } from './van.js';
 /**
  * The simulator (architecture §5). It talks to the server only over MQTT (telemetry,
  * events, commands) and socket.io (the simulated phones), exactly like real vans and
- * phones would (D2). It reads the public charger list read-only from MongoDB.
+ * phones would. It reads the public charger list read-only from MongoDB.
  * The same start() runs standalone (`npm run start -w @greenfleet/simulator`) or
  * in-process inside the hosted server (SIMULATOR_MODE=inprocess).
  */
@@ -49,7 +49,7 @@ export interface Simulator {
  * laptop, a stalled event loop) and is more than 2 ticks behind, the missed ticks are skipped
  * and the schedule re-anchored, not replayed back to back: replaying ~1,000 ticks in a few
  * milliseconds published messages whose timestamps barely moved while the vans' state
- * advanced 1,000 s, which the forecast read as a steep fleet-wide rise (M3 run 7).
+ * advanced 1,000 s, which the forecast read as a steep fleet-wide rise (live run 7).
  */
 export function nextTick(start: number, k: number, nowMs: number, tickMs: number): { k: number; delayMs: number; skipped: number } {
   const due = start + (k + 1) * tickMs;

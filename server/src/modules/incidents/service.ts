@@ -25,9 +25,9 @@ import { Van } from '../vans/model.js';
 import { Incident, Push, type IncidentType, type ManagedBy } from './model.js';
 
 /**
- * Incidents, Autopilot and approvals (module ⑤; EXT-AUT-01…03, EXT-INC-01…06, EXT-SIM-04).
+ * Incidents, Autopilot and approvals.
  *
- * A detection (module ③) opens an incident. Its rule's action and the org's Autopilot switch
+ * A detection opens an incident. Its rule's action and the org's Autopilot switch
  * decide who acts:
  *   - alert only (and every rule with no reroute: idle, telemetry, High pack temperature) → managedBy alert;
  *   - reroute automatically, Autopilot on → the optimizer scores the chargers, the van is
@@ -60,7 +60,7 @@ const KIND_TYPE: Partial<Record<DetectionKind, { type: IncidentType; severity: '
   idle: { type: 'idle', severity: 'warning', ruleKey: 'idle' },
   telemetry_delay: { type: 'telemetry_delay', severity: 'warning', ruleKey: 'telemetry_delay' },
 };
-/** Incident types the rule may reroute (the others are alert only, Q7). */
+/** Incident types the rule may reroute (the others are alert only). */
 const REROUTABLE = new Set<IncidentType>(['battery_heat', 'low_charge']);
 /** Hottest-module limit for resolving a heat incident. */
 export const RESOLVE_HOTTEST_BELOW_C = 50;
@@ -88,20 +88,20 @@ export interface IncidentServiceDeps {
   emit: (room: string, event: string, payload: unknown) => void;
   /** Interval of the resolution check, ms (default 1000). */
   checkMs?: number;
-  /** The detector's live series of a van: an open heat incident's chart goes on after the detection (Phase 8). */
+  /** The detector's live series of a van: an open heat incident's chart goes on after the detection. */
   series?: (code: string) => { points: [number, number][]; forecastAt: number | null; trendCPerMin: number | null; timeScale?: number } | null;
-  /** The bell (module ⑦): a row when an incident opens and when it resolves. Must not throw. */
+  /** The bell: a row when an incident opens and when it resolves. Must not throw. */
   notify?: (n: NotifyInput) => Promise<void>;
-  /** The charging plan (module ⑧): each reroute is an urgent session that never moves. */
+  /** The charging plan: each reroute is an urgent session that never moves. */
   charging?: { urgent(u: UrgentStop): Promise<void>; urgentMoved?(incidentCode: string, byMs: number): Promise<void> };
   /**
-   * Demo pacing (EXT-DEMO-04, DEMO_MODE only): an injected heat incident's van runs at 30× from
+   * Demo pacing (DEMO_MODE only): an injected heat incident's van runs at 30× from
    * the reroute to the close. Off: injected incidents run in real time (tests, DEMO_MODE=false).
    */
   demoPacing?: boolean;
 }
 
-/** Timeline notes of the demo pacing (existing timeline items; ). */
+/** Timeline notes of the demo pacing (existing timeline items). */
 export const PACE_NOTE = {
   on: { text: `Demo time ×${DEMO_PACE}`, sub: `Demo pacing: from here this van's simulation runs ${DEMO_PACE}× faster until the incident closes. Decision and acknowledgement times are measured in real time.` },
   off: { text: 'Demo time back to normal', sub: "The van's simulation runs in real time again." },
@@ -117,7 +117,7 @@ export interface UrgentStop {
   toPct?: number;
 }
 
-/** A charging stop: now, or after the van's next drop (low charge, EXT-CMD-09). */
+/** A charging stop: now, or after the van's next drop (low charge). */
 interface StopPlan {
   afterDrop: { n: number; nodeId: number } | null;
   addsMin: number | null;
@@ -202,7 +202,7 @@ export class IncidentService {
     await Promise.all([...this.chains.values()]);
   }
 
-  /** Van status colour from its open incidents (data-api §7, A3). */
+  /** Van status colour from its open incidents (api §7). */
   attention(code: string): 'critical' | 'watch' | null {
     let out: 'critical' | 'watch' | null = null;
     for (const r of this.open.values()) {
@@ -300,7 +300,7 @@ export class IncidentService {
 
     if (managedBy === 'alert') return this.publish(code);
 
-    // Score the chargers (module ④) and act, or wait for a dispatcher.
+    // Score the chargers and act, or wait for a dispatcher.
     const scored = this.score(det.v, typeof det.facts.forecastAt === 'number' ? det.facts.forecastAt : null);
     if (!scored || scored.options.length === 0) {
       await Incident.updateOne({ _id: ref.id }, {
@@ -402,11 +402,11 @@ export class IncidentService {
   }
 
   /**
-   * Module ⑧ (EXT-CMD-09): where each option's stop goes. For low charge, after the van's next
+   * Where each option's stop goes. For low charge, after the van's next
    * drop on its current trip when the charge left still reaches the charger from there with the
    * optimizer's minimum arrival charge; otherwise now. Heat stops are always now. Every stop charges
    * only its top-up (routing/detour.ts topUpPct). The detour is the drops' new ETA chain with the stop
-   * in that place, its wait and that top-up (EXT-INC-09).
+   * in that place, its wait and that top-up.
    */
   private async stopPlans(van: string, type: IncidentType, scored: OptionsResult, options: ChargeOption[]): Promise<Map<string, StopPlan>> {
     const out = new Map<string, StopPlan>();
@@ -475,7 +475,7 @@ export class IncidentService {
   private async dispatch(ref: OpenRef, opt: ChargeOption, scored: OptionsResult, actor: Actor, t0: number): Promise<void> {
     const powerKw = await this.powerKw(opt);
     const createdBy = actor.type === 'autopilot' ? 'autopilot' : actor.id;
-    // Where the stop goes (module ⑧): low charge after the next drop when the charge allows it.
+    // Where the stop goes: low charge after the next drop when the charge allows it.
     const stop = (await this.stopPlans(ref.vanId, ref.type, scored, [opt])).get(opt.optionId)!;
     const { routeId, bayN } = await this.d.ops.reroute(
       ref.vanId, { kind: opt.kind, chargerId: opt.chargerId, name: opt.name, powerKw, path: opt.path, nodeId: opt.nodeId, afterDrop: stop.afterDrop, toPct: stop.toPct }, createdBy,
@@ -492,7 +492,7 @@ export class IncidentService {
       if (r) await Route.updateOne({ routeId }, { $set: { etaAt: new Date(now.getTime() + Math.max(0, r.etaAt.getTime() - now.getTime()) / pace) } });
     }
 
-    // Detour cost (EXT-INC-09): new ETA chain of the remaining drops − old.
+    // Detour cost: new ETA chain of the remaining drops − old.
     const chargeMin = stop.chargeMin;
     const detour = stop.addsMin !== null ? { detourMin: stop.addsMin, lateDrops: stop.lateDrops ?? 0 } : null;
     const after = stop.afterDrop ? ` after drop ${stop.afterDrop.n}` : ' now';
@@ -536,7 +536,7 @@ export class IncidentService {
       after: { van: ref.vanId, optionId: opt.optionId, name: opt.name, routeId, decisionMs: Math.round(decisionMs), afterDrop: stop.afterDrop?.n ?? null, bayN },
       requestId: actor.type === 'user' ? (actor.requestId ?? null) : null,
     }, this.d.clock);
-    // The charging plan: an urgent session that never moves (module ⑧).
+    // The charging plan: an urgent session that never moves.
     await this.d.charging?.urgent({
       vanCode: ref.vanId, kind: opt.kind, chargerId: opt.chargerId, bayN, reason: ref.type === 'battery_heat' ? 'heat' : 'low',
       arriveAt, chargeMin, waitMin: opt.waitMin, powerKw, incidentCode: ref.code, toPct: stop.toPct,
@@ -552,7 +552,7 @@ export class IncidentService {
     return this.d.faults.pace(ref.vanId) > 1 || this.d.faults.isInjected(ref.vanId) ? DEMO_PACE : 1;
   }
 
-  /** Demo pacing on (EXT-DEMO-04): an injected heat incident's van, from its (first) reroute. */
+  /** Demo pacing on: an injected heat incident's van, from its (first) reroute. */
   private async paceOn(ref: OpenRef, at: Date): Promise<void> {
     if (!this.d.demoPacing || ref.type !== 'battery_heat') return;
     const done = await Incident.updateOne(
@@ -589,9 +589,9 @@ export class IncidentService {
     return { pushId, sentAt };
   }
 
-  // ---- driver acknowledgement (EXT-SIM-04, EXT-DRV-04) ----------------------------------------
+  // ---- driver acknowledgement ----------------------------------------
 
-  /** An open Battery overheating incident anywhere in the fleet (demo injection rules, ). */
+  /** An open Battery overheating incident anywhere in the fleet (demo injection rules). */
   heatIncidentOpen(): boolean {
     return [...this.open.values()].some((r) => r.type === 'battery_heat');
   }
@@ -655,7 +655,7 @@ export class IncidentService {
     return `${name} tapped “Start navigation” · ${device}`;
   }
 
-  // ---- dispatcher actions (EXT-CMD-09, EXT-INC-06) -------------------------------------------
+  // ---- dispatcher actions -------------------------------------------
 
   /** Live options for a dispatcher: up to 3 real chargers by score, plus the depot. */
   async optionsFor(code: string) {
@@ -720,7 +720,7 @@ export class IncidentService {
     return this.detail(code);
   }
 
-  // ---- Autopilot switch (EXT-CMD-05) ---------------------------------------------------------
+  // ---- Autopilot switch ---------------------------------------------------------
 
   /** A user, or the system (id null: the daily demo reset). */
   async setAutopilot(enabled: boolean, actor: { id: string | null; name: string; requestId?: string | null }) {
@@ -740,7 +740,7 @@ export class IncidentService {
     return out;
   }
 
-  // ---- driver reports (EXT-DRV-08) -------------------------------------------------------------
+  // ---- driver reports -------------------------------------------------------------
 
   async driverReport(vanCode: string, userId: string, issue: string, note: string): Promise<{ incidentCode: string }> {
     const seq = await nextSeq('INC');
@@ -763,7 +763,7 @@ export class IncidentService {
 
   /**
    * A dispatcher messaged the driver: their open reports are acknowledged.
-   * Called by messages (module ⑦).
+   * Called by messages.
    */
   async acknowledgeReports(vanCode: string, by: { id: string; name: string }): Promise<string[]> {
     const open = await Incident.find({ vanId: vanCode, type: 'driver_report', state: 'open', 'facts.acknowledgedAt': null }, { code: 1 }).lean();
@@ -782,8 +782,8 @@ export class IncidentService {
   }
 
   /**
-   * A work order created from a driver report resolves it and links the work order (owner,
-   * 13 Dec 2026). Called by work orders (module ⑦).
+   * A work order created from a driver report resolves it and links the work order.
+   * Called by work orders.
    */
   async resolveReportByWorkOrder(code: string, workOrderCode: string, by: { id: string; name: string }): Promise<void> {
     const ref = this.open.get(code);
@@ -804,7 +804,7 @@ export class IncidentService {
       if (!inc) return;
       const name = inc.reroute?.optionId === 'depot' ? 'the depot' : (await Incident.findById(ref.id, { candidates: 1 }).lean())?.candidates.find((c) => c.chosen)?.name ?? 'the charger';
       await Incident.updateOne({ _id: ref.id }, { $set: { 'reroute.arrivedAt': at }, $push: { events: { at, kind: 'arrived', text: `Arrived at ${name}`, sub: 'Plugging in to charge' } } });
-      // Demo assumption (module ⑤, for the owner's confirmation): the injected cooling failure is
+      // Demo assumption: the injected cooling failure is
       // repaired once the van is stopped at the charger, so cooling returns.
       if (ref.type === 'battery_heat' && inc.injected) await this.d.faults.clear(van);
       return this.publish(ref.code);
@@ -963,7 +963,7 @@ export class IncidentService {
       tone: item.tone as NotifyInput['tone'],
       href: `/incidents/${code}`,
       at: kind === 'incident_opened' ? new Date(inc.openedAt) : new Date(inc.resolvedAt ?? this.d.clock.now()),
-      // The rule's "Who hears about it" (module ⑩, Q4); incidents without a rule go to everyone.
+      // The rule's "Who hears about it"; incidents without a rule go to everyone.
       audience: inc.ruleKey ? this.d.rules.get(inc.ruleKey as Parameters<RuleStore['get']>[0])?.audience ?? 'all_dispatchers' : 'all_dispatchers',
     });
   }
@@ -1010,7 +1010,7 @@ export class IncidentService {
     return { counts: { open, resolved }, items: items.map(listItem) };
   }
 
-  /** Needs-attention cards: critical first, then newest first (EXT-CMD-07). */
+  /** Needs-attention cards: critical first, then newest first. */
   async attentionCards() {
     const items = await Incident.find({ state: 'open' }, { chart: 0, events: 0 }).lean();
     // The bay a depot stop would get now (the lowest free one; it is reserved on approval).
@@ -1048,7 +1048,7 @@ export class IncidentService {
       driverNow,
       chart: chart && live ? { ...chart, points: mergeSeries(chart.points, live.points, new Date(i.detectedAt ?? i.openedAt).getTime() + CHART_AFTER_MS) } : chart,
       title: INCIDENT_TITLE[i.type as IncidentType],
-      // Demo pacing is declared on the policy line (an existing component), .
+      // Demo pacing is declared on the policy line (an existing component).
       policyText: i.injected ? ((i.facts as { demoPace?: unknown } | null)?.demoPace ? `Injected demo fault · demo time ${DEMO_PACE}×` : 'Injected demo fault') : i.ruleKey ? (RULE_TITLE[i.ruleKey] ?? i.ruleKey) : 'Driver report',
       avoidedCost: i.type === 'battery_heat' ? { value: factors.likelyAvoidedCost.value, unit: factors.likelyAvoidedCost.unit, label: 'A roadside stop and tow', status: factors.likelyAvoidedCost.status } : null,
       events: [...i.events].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime()),
@@ -1088,7 +1088,7 @@ export interface ListSource {
 
 /**
  * The list's short form of a resolution, as the design's list reads ("EV-21 · topped up"); the full
- * sentence stays in the incident's timeline (visual review, 22 Dec 2026: long ones wrapped to 2 lines).
+ * sentence stays in the incident's timeline (found in review: long ones wrapped to 2 lines).
  */
 const SHORT_RESOLUTION: Record<string, string> = {
   'Charge back above the threshold': 'topped up',

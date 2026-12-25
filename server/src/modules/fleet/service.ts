@@ -17,8 +17,8 @@ import { HealthMonthly, TelemetryMin, VanEvent } from '../telemetry/model.js';
 import { Van } from '../vans/model.js';
 
 /**
- * Organization, fleet summary, the Fleet table and the Vehicle page (docs/data-api.md §6.2, §6.3;
- * EXT-SET-07, EXT-DRV-05, EXT-CMD-13, EXT-FLT-01…06, EXT-VEH-01…07). Everything is computed from live
+ * Organization, fleet summary, the Fleet table and the Vehicle page (docs/api.md §6.2,
+ * §6.3). Everything is computed from live
  * telemetry (the ingest) and stored history; nothing is padded.
  */
 
@@ -28,7 +28,7 @@ export interface FleetDeps {
   log: Logger;
   ingest: Ingest;
   graph: RoadGraph;
-  /** Live anomaly band of a van (A2), null before its baseline exists. */
+  /** Live anomaly band of a van, null before its baseline exists. */
   band: (code: string) => { lo: number; hi: number } | null;
   /** Charging-policy target % (bay "to 80%"). */
   targetPct: () => number;
@@ -42,7 +42,7 @@ export interface FleetDeps {
 
 type Actor = { id: string; requestId?: string | null };
 
-/** Fleet pill text per open incident type, most important first (A3: critical before watch). */
+/** Fleet pill text per open incident type, most important first (critical before watch). */
 const INCIDENT_STATUS: [IncidentType, string][] = [
   ['battery_heat', 'Overheating'],
   ['pack_hot', 'High pack temperature'],
@@ -75,7 +75,7 @@ export function median(xs: number[]): number | null {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
 
-/** "Now" / "in 3 days" (Fleet "Next service", A6). */
+/** "Now" / "in 3 days" (Fleet "Next service"). */
 export function dueLabel(days: number | null): string {
   if (days === null) return '—';
   if (days <= 0) return 'Now';
@@ -103,7 +103,7 @@ interface OpenInc {
 export class FleetService {
   constructor(private readonly d: FleetDeps) {}
 
-  // ---- Organization (EXT-SET-07; dispatch number EXT-DRV-05) ------------------------------------------------------------
+  // ---- Organization (dispatch number) ------------------------------------------------------------
 
   async org() {
     const o = await Org.findById(this.d.orgId, { name: 1, depot: 1, timeZone: 1, dispatchPhone: 1 }).lean();
@@ -128,7 +128,7 @@ export class FleetService {
 
   /**
    * PATCH /org (audited). The depot may move only inside the map area and is snapped to the nearest
-   * road node (Q9); the bays move with it and the live pipeline follows at once.
+   * road node; the bays move with it and the live pipeline follows at once.
    */
   async updateOrg(p: { name?: string; depot?: { lat: number; lon: number }; timeZone?: string; dispatchPhone?: string | null }, actor: Actor) {
     const before = await Org.findById(this.d.orgId, { name: 1, depot: 1, timeZone: 1, dispatchPhone: 1 }).lean();
@@ -176,7 +176,7 @@ export class FleetService {
     return out;
   }
 
-  /** The Fleet pill text: the most important open incident, else charging / at depot / on route (A3). */
+  /** The Fleet pill text: the most important open incident, else charging / at depot / on route. */
   private primaryStatus(live: VanLive | undefined, open: OpenInc[]): { text: string; fromIncident: boolean } {
     for (const [type, label] of INCIDENT_STATUS) {
       if (!open.some((i) => i.type === type)) continue;
@@ -220,7 +220,7 @@ export class FleetService {
     return (id) => (id ? (names.get(id) ?? null) : null);
   }
 
-  // ---- Fleet summary (EXT-CMD-13 KPIs, EXT-FLT-01 hero) -------------------------------------------------
+  // ---- Fleet summary (KPIs and hero) -------------------------------------------------
 
   async summary() {
     const counts = this.d.ingest.counts();
@@ -256,7 +256,7 @@ export class FleetService {
     };
   }
 
-  // ---- Fleet table (EXT-FLT-01…06) ---------------------------------------------------------
+  // ---- Fleet table ---------------------------------------------------------
 
   async vans() {
     const vans = await Van.find({}, { code: 1, plate: 1, driverId: 1 }).sort({ code: 1 }).lean();
@@ -295,7 +295,7 @@ export class FleetService {
     return live && this.d.ingest.isStale(live) ? Math.floor((this.d.clock.now().getTime() - live.recvAt) / 60_000) : null;
   }
 
-  // ---- Vehicle page (EXT-VEH-01…07) ---------------------------------------------------------
+  // ---- Vehicle page ---------------------------------------------------------
 
   private async vanDoc(code: string) {
     const van = await Van.findOne({ code }).lean();
@@ -346,7 +346,7 @@ export class FleetService {
     };
   }
 
-  /** Battery health trend (EXT-VEH-03): the van's monthly SoH against the fleet median that month. */
+  /** Battery health trend: the van's monthly SoH against the fleet median that month. */
   async health(code: string, months: number) {
     await this.vanDoc(code);
     const rows = await HealthMonthly.find({ v: code }, { m: 1, soh: 1, cycles: 1, seeded: 1 }).sort({ m: -1 }).limit(months).lean();
@@ -362,7 +362,7 @@ export class FleetService {
     };
   }
 
-  /** Battery temperature today (EXT-VEH-04): per-minute pack °C since local midnight, the normal band and an open incident. */
+  /** Battery temperature today: per-minute pack °C since local midnight, the normal band and an open incident. */
   async temperatureToday(code: string) {
     await this.vanDoc(code);
     const now = this.d.clock.now();
@@ -385,7 +385,7 @@ export class FleetService {
     return { from: from.toISOString(), points, band: b ? { lo: r1(b.lo), hi: r1(b.hi) } : null, incidentCode: open?.code ?? null };
   }
 
-  /** Trips today (EXT-VEH-07): the van's routes that started on the day (org-local). */
+  /** Trips today: the van's routes that started on the day (org-local). */
   async trips(code: string, date: string | undefined) {
     await this.vanDoc(code);
     const now = this.d.clock.now();
@@ -429,7 +429,7 @@ export class FleetService {
     };
   }
 
-  /** Predicted maintenance (EXT-VEH-05) and incident history (EXT-VEH-06). */
+  /** Predicted maintenance and incident history. */
   async maintenance(code: string) {
     await this.vanDoc(code);
     const now = this.d.clock.now();

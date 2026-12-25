@@ -31,7 +31,7 @@ export const SIM = {
    * gets no cooling and its neighbours half, so the temperature keeps rising until the
    * fault is cleared. Other modules keep normal cooling. After clearing, cooling returns.
    * DEMO ASSUMPTION: 10 °C/min, chosen so a driving van alarms within
-   * 60 s for the interview demo with margin (6 °C/min measured 62 s; 8 °C/min 55–61 s,
+   * 60 s for the demo with margin (6 °C/min measured 62 s; 8 °C/min 55–61 s,
    * depending on the van). It sets how severe the simulated fault is, not how it is
    * detected; detection is unchanged. The BMS protection below still caps it at 65 °C.
    */
@@ -65,7 +65,7 @@ export const SIM = {
   phoneMinS: 6,
   phoneMaxS: 90,
   phoneDevice: 'driver app (simulated)',
-  /** Public hubs: connectors when unknown (assumption, see module ④), arrivals and sessions of other drivers. */
+  /** Public hubs: connectors when unknown (assumption), arrivals and sessions of other drivers. */
   hubConnectorsWhenUnknown: 1,
   hubArrivalsPerHourDay: 0.9,
   hubArrivalsPerHourNight: 0.2,

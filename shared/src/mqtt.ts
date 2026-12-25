@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AREA } from './geo.js';
 
 /**
- * MQTT payloads (docs/data-api.md §4). Every message carries `v: 1`. Payloads over 4 KB are
+ * MQTT payloads (docs/api.md §4). Every message carries `v: 1`. Payloads over 4 KB are
  * dropped by the broker before parsing.
  */
 
@@ -19,10 +19,10 @@ export const TOPICS = {
   status: 'sim/status',
 } as const;
 
-/** The bounding box ± 0.01° (requirements §4). */
+/** The bounding box ± 0.01° (api §10). */
 const AREA_MARGIN = 0.01;
 
-/** EXT-SIM-02: one message per van per second. Ranges: requirements §4. */
+/** One message per van per second. Ranges: api §10. */
 export const telemetrySchema = z.strictObject({
   v: z.literal(1),
   id: vanCode,
@@ -32,7 +32,7 @@ export const telemetrySchema = z.strictObject({
   hdg: z.number().min(0).max(360),
   spd: z.number().min(0).max(120), // km/h
   soc: z.number().min(0).max(100), // %
-  tp: z.number().min(-10).max(90), // pack °C = mean of modules (A1)
+  tp: z.number().min(-10).max(90), // pack °C = mean of modules
   mt: z.array(z.number().min(-10).max(90)).length(12),
   kw: z.number().min(-100).max(150), // + discharge, − charge
   volt: z.number().min(0).max(500),
@@ -131,7 +131,7 @@ export type Cmd = z.infer<typeof cmdSchema>;
 export type CmdType = Cmd['type'];
 export const cmdDataSchemas = cmdData;
 
-/** Charger hardware and public-hub queues, every 10 s (queues are estimated, EXT-OCM-02). */
+/** Charger hardware and public-hub queues, every 10 s (queues are estimated). */
 export const simChargersSchema = z.strictObject({
   v: z.literal(1),
   t: z.number().int().positive(),

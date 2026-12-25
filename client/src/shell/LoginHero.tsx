@@ -4,8 +4,8 @@ import { Logo } from './icons';
 /**
  * The dark hero of the Login design, shared by Sign in and Set password. `children` are the three bottom figures.
  * The headline and paragraph max-widths (424, 432 px) give the design's line breaks in IBM Plex
- * ("Catch the problem / before the driver does."; "…routes for / …small problems / before…"; owner,
- * 18 Dec 2026): measured in Plex, the lines fit at 401 and 422 px and the next word overflows at 453 and 442.
+ * ("Catch the problem / before the driver does."; "…routes for / …small problems / before…"):
+ * measured in Plex, the lines fit at 401 and 422 px and the next word overflows at 453 and 442.
  * The map's placement is in base.css (.gf-hero-map).
  */
 export function LoginHero({ children }: { children: ReactNode }) {
@@ -39,7 +39,7 @@ export function LoginHero({ children }: { children: ReactNode }) {
 }
 
 /**
- * Phones (< 600 px; ): the hero map in its own band between the logo and the headline,
+ * Phones (< 600 px): the hero map in its own band between the logo and the headline,
  * where no text sits, so the text stays on the plain dark background. The same elements as the hero
  * map at the same sizes and colours (grid, river, roads, the green trip, the dashed reroute, the
  * charger tile, the red van and its halo), arranged for a 160 px strip. Hidden from 600 px (base.css).

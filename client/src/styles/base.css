@@ -85,7 +85,7 @@ button { cursor: pointer; }
 }
 
 /* Login / Set password hero map (LoginHero). Side by side (>= 960 px) it fills the hero, as in
-   the Login design. Stacked (< 960 px; ) the headline spans the hero, so the map is
+   the Login design. Stacked (< 960 px) the headline spans the hero, so the map is
    anchored below the headline (.gf-hero-anchor, the paragraph's box) and scaled (--w, the map's width)
    so the charger, the dashed route and the van markers (viewBox y 222-494) sit between the headline
    and the stats while the map still covers the hero (its drawing spans viewBox x -20..720, y -20..920).
@@ -106,8 +106,8 @@ button { cursor: pointer; }
 }
 
 /* A phone-width hero (< 600 px) has no room beside the text for the charger, route and van markers,
-   so the map moves into its own 160 px band between the logo and the headline (
-   LoginHero HeroBand), full-bleed, at the hero map's opacity; the text stays on the plain dark
+   so the map moves into its own 160 px band between the logo and the headline
+   (LoginHero HeroBand), full-bleed, at the hero map's opacity; the text stays on the plain dark
    background. The flex gap (40 px) is cut to 24 px around the band. */
 .gf-hero-band { display: none; }
 @media (max-width: 599px) {

@@ -6,7 +6,7 @@ import type { Logger } from '../core/log.js';
 import { OSM_LICENCE, type OsmElement } from './overpass.js';
 
 /**
- * Real public chargers inside the area (EXT-OCM-01/03, ):
+ * Real public chargers inside the area:
  * Open Charge Map, merged with OpenStreetMap amenity=charging_station. Records within
  * 50 m of each other are one station; the OCM record wins. Missing facts stay null.
  */

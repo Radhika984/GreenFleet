@@ -26,7 +26,7 @@ async function lines(page: Page, selector: string): Promise<string[]> {
 }
 
 /**
- * The hero (Login, Set password; ): the design's line breaks where the column is
+ * The hero (Login, Set password): the design's line breaks where the column is
  * wide enough, and when stacked (< 960 px) no marker or the dashed route over the headline or the
  * stats, with the map still covering the whole hero.
  */
@@ -103,7 +103,7 @@ test.describe('Login (01, 01b)', () => {
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     await expect(page.getByText('Try the demo')).toBeVisible(); // DEMO_MODE is on in the e2e stack
     const hero = await (await page.request.get('/api/public/login-hero')).json();
-    // The latest real demo incident (the interview-demo test injects one first), else the latest
+    // The latest real demo incident (the demo test injects one first), else the latest
     // seeded one, flagged as seeded.
     expect(hero.incidentCode).toMatch(/^INC-\d{4}$/);
     expect(typeof hero.seeded).toBe('boolean');

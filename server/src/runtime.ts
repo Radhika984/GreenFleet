@@ -50,15 +50,15 @@ export interface RuntimeOptions {
   jwtSecret: string;
   deviceToken: string;
   clientOrigin: string;
-  /** Ends a user's sessions (module ⑥), used when a driver is given a new van (module ⑦). */
+  /** Ends a user's sessions, used when a driver is given a new van. */
   revokeUser?: (userId: string) => Promise<void>;
-  /** Session revocation check for socket.io (module ⑥). */
+  /** Session revocation check for socket.io. */
   sessionValid?: (s: { userId: string; role: string; jti: string | null }) => Promise<boolean>;
   aroundTheClock: boolean;
-  /** Settings › Integrations (module ⑩): which keys are set (never their values) and server/data/sources.json. */
+  /** Settings › Integrations: which keys are set (never their values) and server/data/sources.json. */
   integrations?: { env: RulesServiceEnv; sourcesPath: string };
   /** Start the simulator in this process (hosted mode, tests). */
-  /** DEMO_MODE (module ⑪): auto-inject, Shift + O, demo pacing and the daily demo reset. Off when absent. */
+  /** DEMO_MODE: auto-inject, Shift + O, demo pacing and the daily demo reset. Off when absent. */
   demo?: { enabled: boolean; timing?: DemoServiceDeps['timing'] };
   simulator?: { mongoUri: string; serverUrl: string; seed?: string; phoneDelayMs?: () => number } | null;
   seed?: string;
@@ -78,20 +78,20 @@ export interface Runtime {
   optimizer: RouteOptimizer;
   planner: Planner;
   faults: DemoFaults;
-  /** Module ⑪: null unless DEMO_MODE. */
+  /** Null unless DEMO_MODE. */
   demo: DemoService | null;
   incidents: IncidentService;
-  /** Module ⑦. */
+  /**. */
   notifications: NotificationService;
   messages: MessageService;
   workOrders: WorkOrderService;
   vanService: VanService;
-  /** Module ⑧. */
+  /**. */
   charging: ChargingService;
-  /** Module ⑨. */
+  /**. */
   carbon: CarbonService;
   rulesService: RulesService;
-  /** Phase 7: organization, fleet, vans, map and the Driver app. */
+  /** Organization, fleet, vans, map and the Driver app. */
   fleet: FleetService;
   map: MapService;
   driver: DriverService;
@@ -206,7 +206,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
     targetPct: () => ops.chargeTargetPct,
     placeOf: (x, y) => planner.placeOf(x, y),
     co2TodayKg: () => carbon.today().netKg,
-    // Settings › Organization moved the depot (Q9): every part of the pipeline that knows it follows.
+    // Settings › Organization moved the depot: every part of the pipeline that knows it follows.
     relocateDepot: async (nodeId, xy) => {
       ingest.setDepot(xy);
       optimizer.setDepotNode(nodeId);
@@ -229,7 +229,7 @@ export async function startRuntime(o: RuntimeOptions): Promise<Runtime> {
       orgId: org._id, clock: o.clock, log: o.log, faults,
       heatIncidentOpen: () => inc.heatIncidentOpen(),
       closeInjected: (reason) => inc.closeInjected(reason),
-      // An injection is a new episode: an old heat alarm still held for the van ends (decisions D-002).
+      // An injection is a new episode: an old heat alarm still held for the van ends.
       newEpisode: (code) => void detector.release(code, 'battery_heat'),
       knownVan: (code) => ingest.vans.has(code),
       restore: async () => (demoHooks.restore ? demoHooks.restore() : { restored: [], vansRemoved: [] }),

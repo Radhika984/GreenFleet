@@ -34,7 +34,7 @@ async function open(page: Page, width = 1440) {
 
 /**
  * The map regions' limit: 1 % on Chromium (the design screenshots' renderer); 1.5 % on Firefox and
- * WebKit, whose anti-aliasing of the live map's thin roads and labels differs (decisions D-005).
+ * WebKit, whose anti-aliasing of the live map's thin roads and labels differs.
  */
 /**
  * Every map callout (reroute-target labels, critical tags) lies wholly inside the map card: none is
@@ -53,7 +53,7 @@ async function calloutsInsideMap(page: Page): Promise<number> {
   }
   // No reroute-target label covers another one, a charger tile, the depot marker and its caption, or
   // the map's overlays
-  // (visual review, 22 Dec 2026: two labels printed over each other and over "Depot").
+  // (found in review: two labels printed over each other and over "Depot").
   const clashes = await page.evaluate(() => {
     const r = (el: Element) => el.getBoundingClientRect();
     const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;

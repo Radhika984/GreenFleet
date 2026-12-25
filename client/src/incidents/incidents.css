@@ -10,8 +10,8 @@
 .gf-why tbody tr:last-child td { border-bottom: 0; }
 
 /*
- * Where the design's flex-wrap would stack the list above the incident, they become two views (owner,
- * 14 Dec 2026: only rearranged): /incidents is the list, /incidents/:id the incident; its
+ * Where the design's flex-wrap would stack the list above the incident, they become two views (only
+ * rearranged): /incidents is the list, /incidents/:id the incident; its
  * "Incidents" breadcrumb leads back.
  */
 @media (max-width: 1071px) {
@@ -32,7 +32,7 @@
 /*
  * The override panel (07): question, options, Cancel + Confirm on one row as designed. With three
  * real options the options wrap inside their own group instead of pushing the buttons onto a new
- * line (visual review, 22 Dec 2026). On a narrow screen the parts stack.
+ * line (found in review). On a narrow screen the parts stack.
  */
 .gf-override { flex-wrap: nowrap !important; }
 .gf-override-opts { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; row-gap: 8px; flex: 0 1 auto; min-width: 0; }

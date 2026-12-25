@@ -2,7 +2,7 @@ import type { MigrationDef } from '../db/migrations.js';
 import { Baseline } from '../modules/anomaly/model.js';
 
 /**
- * Module ③: the temperature baseline is now the load-adjusted excess
+ * The temperature baseline is now the load-adjusted excess
  * (excess − β · load difference), with a β fit per van and mode. Saved baselines learnt on
  * the unadjusted excess are removed, so the next start rebuilds them once from the stored
  * minute history (minutes near heat episodes and derates left out).

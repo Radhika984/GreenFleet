@@ -2,8 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
 /**
- * OAuth 2.0 authorization-code flow with PKCE (S256), written with fetch
- * (EXT-AUTH-05). The provider's userinfo endpoint is read over TLS with the access token,
+ * OAuth 2.0 authorization-code flow with PKCE (S256), written with fetch.
+ * The provider's userinfo endpoint is read over TLS with the access token,
  * so no ID-token signature check is needed. Client IDs and secrets come from .env; a
  * provider without them is "not configured" and its button shows the 01b error box.
  */
@@ -124,7 +124,7 @@ export interface Identity {
   email: string | null;
   /**
    * Whether the email may link a not-yet-linked GreenFleet account (first sign-in).
-   * Google: `email_verified`. Microsoft (nOAuth guard, ): the ID token's
+   * Google: `email_verified`. Microsoft (nOAuth guard): the ID token's
    * `xms_edov` (email domain owner verified) is true, or the account is in the personal-
    * accounts tenant. A subject already linked signs in either way.
    */

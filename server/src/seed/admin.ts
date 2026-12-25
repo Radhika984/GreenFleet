@@ -8,7 +8,7 @@ import { Invite } from '../modules/auth/model.js';
 import { hashToken, INVITE_MS } from '../modules/auth/service.js';
 
 /**
- * The owner's admin account: when ADMIN_EMAIL is set, an active
+ * The administrator's account: when ADMIN_EMAIL is set, an active
  * dispatcher with no password. Google sign-in works for it straight away (verified email);
  * a one-time set-password link, valid 7 days, is returned for the caller to print to the
  * terminal only. It is never logged or written to a file; only its hash is stored.

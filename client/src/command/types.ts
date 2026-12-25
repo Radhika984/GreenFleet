@@ -1,4 +1,4 @@
-/** Command API shapes (docs/data-api.md §5, §6.3–6.5; server modules read for the exact fields). */
+/** Command API shapes (docs/api.md §5, §6.3–6.5; server modules read for the exact fields). */
 
 export type VanStatus = 'moving' | 'charging' | 'depot' | 'watch' | 'critical';
 

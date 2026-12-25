@@ -1,7 +1,7 @@
 import type { PathResult } from './graph.js';
 
 /**
- * Turn instruction for the Driver app (EXT-DRV-02): the next change of street on the route
+ * Turn instruction for the Driver app: the next change of street on the route
  * after the van's position, with the turn direction from the route geometry and the OSM
  * street name. Projected coordinates have y pointing south, so a positive cross product of
  * the heading before and after the turn is a right turn.

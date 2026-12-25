@@ -5,7 +5,7 @@ import { AppError } from '../core/errors.js';
 import { validate, type Validated, NO_FIELDS, noInput } from '../core/validate.js';
 import type { CarbonService, Period } from '../modules/carbon/service.js';
 
-/** Module ⑨ (docs/data-api.md §6.6): Sustainability and the Command CO₂ tile. D = dispatcher. */
+/** Sustainability and the Command CO₂ tile (docs/api.md §6.6). D = dispatcher. */
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) =>

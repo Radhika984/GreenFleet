@@ -31,8 +31,8 @@ export interface BetaPart {
   /** Why this source: the van's own fit, or why it is not used. */
   why: string;
   /**
-   * The last precise β of this source, kept because the current fit is imprecise (owner,
-   * 12 Dec 2026): recent minutes without variation in a load say nothing new about β.
+   * The last precise β of this source, kept because the current fit is imprecise:
+   * recent minutes without variation in a load say nothing new about β.
    */
   held: boolean;
   /** Days since a held β was last precise (null when not held). */
@@ -53,7 +53,7 @@ export interface BetaInfo {
 type Stats = Record<Metric, EwStat>;
 const emptyStats = (): Stats => ({ packExcess: new EwStat(), discharge: new EwStat(), sagPerKw: new EwStat() });
 
-/** Per-van and fleet baselines per mode (data-api §7). */
+/** Per-van and fleet baselines per mode (api §7). */
 export class Baselines {
   private readonly map = new Map<string, { stats: Stats; fit: LoadFit; lastMinute: number; held: Record<LoadPart, number | null>; heldAt: Record<LoadPart, number | null> }>();
   private readonly betaSource = new Map<string, string>(); // last logged "source|reason" per van and mode
@@ -244,7 +244,7 @@ export class Baselines {
   }
 
   /**
-   * Normal band (A2) in °C: the fleet median now + the expected load effect (β · loadDiff) +
+   * Normal band in °C: the fleet median now + the expected load effect (β · loadDiff) +
    * the van's usual adjusted excess ± 2σ, for the mode.
    */
   band(v: string, mode: Mode, medianC: number, loadAdjC = 0): { lo: number; hi: number } | null {
@@ -354,7 +354,7 @@ export class Baselines {
           // a van drives, charges or idles, so the sign rarely changes.
           const parts = loadParts(kw / 10);
           // A gap in a van's minutes (overnight between seeded shifts, a restart) means it stood
-          // parked: its 8-minute loads decay over the gap first (module ⑩, 14 Dec 2026). Without
+          // parked: its 8-minute loads decay over the gap first (14 Dec 2026). Without
           // this the first minute of every shift kept last evening's loads, and the backtest found
           // every van "hot" at 08:00.
           const start0 = b.h.getTime() + i * 60_000;
@@ -364,7 +364,7 @@ export class Baselines {
           // A van's first minute in the history starts from parked (0 kW), as the seeded shifts do
           // and as its pack (at air temperature) shows. Starting from the minute's own kW made
           // every van that set off at once look "fully loaded" in its first minute, so the slower
-          // ones read cooler than their load and the next ones hot (module ⑩, 15 Dec 2026: 11
+          // ones read cooler than their load and the next ones hot (15 Dec 2026: 11
           // vans "hot" at 08:00 on the first Monday of the backtest).
           let d0 = ewD.get(b.v) ?? 0;
           let c0 = ewC.get(b.v) ?? 0;
@@ -409,7 +409,7 @@ export class Baselines {
         flush();
         hour = h;
         // Let the server do its other work between two hours: a month took 22 s in one go, which froze
-        // the map, the simulator and sign-in while Settings replayed its backtest (Phase 8, 21 Dec 2026).
+        // the map, the simulator and sign-in while Settings replayed its backtest.
         await new Promise<void>((r) => setImmediate(r));
       }
       group.push({ v: b.v, h: b.h, slim: b.slim as never, spd: (b.full as { spd?: (number | null)[] } | undefined)?.spd, seeded: b.seeded === true });
@@ -459,7 +459,7 @@ export class Baselines {
 
 /** A stored minute bucket, as replayed into the baselines. */
 /**
- * One replayed minute as the baselines see it (for the seeded incidents, ):
+ * One replayed minute as the baselines see it (for the seeded incidents):
  * passed to replay's observer before the minute is folded in, so a z taken there is against the
  * baseline as it stood before that minute, as live. Minutes near an episode are passed too
  * (excluded: they are not folded in).

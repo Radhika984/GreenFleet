@@ -258,7 +258,7 @@ async function seedChargers(orgId: Types.ObjectId, chargers: ChargerInput[], gra
   if (docs.length) await Charger.insertMany(docs);
 }
 
-/** Collection sizes (data + indexes, uncompressed) for the G2 report. */
+/** Collection sizes (data + indexes, uncompressed) for the size report. */
 export async function collectionSizes(): Promise<{ name: string; count: number; dataMb: number; indexMb: number }[]> {
   const db = mongoose.connection.db!;
   const out = [];

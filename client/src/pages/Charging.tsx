@@ -121,7 +121,7 @@ function Timeline({ plan, now }: { plan: Plan; now: number }) {
         </div>
       </div>
     </div>
-    {/* Outside the scroller, so a phone sees all of it (visual review, 22 Dec 2026). */}
+    {/* Outside the scroller, so a phone sees all of it (found in review). */}
     <div className="gf-plan-legend" style={{ display: 'flex', flexWrap: 'wrap', gap: 16, margin: '10px 0 0 96px', fontSize: 12, color: '#4A505A' }}>
       <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#0B7C8C' }} />Depot bay</span>
       <span style={legend}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#FFFFFF', border: '1.5px solid #0B7C8C' }} />Public hub</span>

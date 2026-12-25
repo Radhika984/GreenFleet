@@ -9,7 +9,7 @@ const base: MaintenanceInput = {
 };
 const item = (r: ReturnType<typeof predictMaintenance>, key: string) => r.items.find((i) => i.key === key);
 
-describe('predicted maintenance (EXT-VEH-05)', () => {
+describe('predicted maintenance', () => {
   it('battery cooling check: 3 heat events in 30 days → now, 2 → soon, older ones ignored', () => {
     const three = predictMaintenance({ ...base, heatEvents: [{ at: day(0), type: 'heat_event' }, { at: day(12), type: 'battery_warm' }, { at: day(25), type: 'battery_warm' }, { at: day(40), type: 'heat_event' }] });
     expect(item(three, 'cooling')).toMatchObject({ urgency: 'now', dueDays: 0, facts: { events: 3 } });

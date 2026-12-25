@@ -10,7 +10,7 @@ import type { DemoFaults } from './faults.js';
 import { DEMO_STATE_ID, DemoState } from './model.js';
 
 /**
- * Demo injection for the hosted demo (module ⑪; ).
+ * Demo injection for the hosted demo.
  * One simulation is shared by every visitor, so every rule is global, not per user:
  *
  * 1. Auto-inject, once per dispatcher sign-in, about 6 s after Command loads: only if no

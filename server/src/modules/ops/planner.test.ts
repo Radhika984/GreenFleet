@@ -4,7 +4,7 @@ import { gid, gridInput, PLACES } from '../../../test/fixtures/world.js';
 import { RoadGraph } from '../routing/graph.js';
 import { PLAN, Planner } from './planner.js';
 
-describe('delivery planner (D1)', () => {
+describe('delivery planner', () => {
   const g = new RoadGraph(gridInput());
   const r = rng('planner');
   const planner = new Planner(g, PLACES, () => r.next());

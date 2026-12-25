@@ -27,7 +27,7 @@ describe('battery', () => {
     expect(b.soc).toBeCloseTo(49, 6);
   });
 
-  it('pack temperature is the mean of the 12 modules (A1) and follows load', () => {
+  it('pack temperature is the mean of the 12 modules and follows load', () => {
     const b = new Battery(21.3, 50, 20, rand);
     for (let i = 0; i < 3600; i++) b.step(6, 1, 20);
     expect(b.packC).toBeCloseTo(b.modules.reduce((s, t) => s + t, 0) / 12, 9);

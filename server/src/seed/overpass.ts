@@ -55,8 +55,8 @@ export const OVERPASS_QUERIES = {
   landuse: `(way["landuse"~"^(residential|commercial|industrial|retail|grass|recreation_ground)$"](${BBOX});relation["landuse"~"^(residential|commercial|industrial|retail|grass|recreation_ground)$"](${BBOX}););out geom;`,
   parks: `(way["leisure"~"^(park|garden)$"](${BBOX});relation["leisure"~"^(park|garden)$"](${BBOX}););out geom;`,
   water: `(way["natural"="water"](${BBOX});relation["natural"="water"](${BBOX});way["waterway"="riverbank"](${BBOX});relation["waterway"="riverbank"](${BBOX});way["waterway"~"^(river|canal)$"](${BBOX}););out geom;`,
-  // Places are mapped as points or as areas (ways, relations): all three, areas at their centre
-  //. Settlement types only; city-level labels are not drawn.
+  // Places are mapped as points or as areas (ways, relations): all three, areas at their centre.
+  // Settlement types only; city-level labels are not drawn.
   places: `nwr["place"~"^(suburb|quarter|neighbourhood|village|hamlet)$"](${BBOX});out center tags;`,
   buildings: `way["building"](${BBOX});out geom;`,
   chargers: `nwr["amenity"="charging_station"](${BBOX});out center tags;`,

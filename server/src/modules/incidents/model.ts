@@ -1,8 +1,8 @@
 import { Schema, model, type InferSchemaType } from 'mongoose';
 
 /**
- * Incidents and driver pushes (docs/data-api.md §2.4, module ⑤).
- * An incident is opened from a detection (module ③) or a driver report; its state changes use
+ * Incidents and driver pushes (docs/api.md §2.4).
+ * An incident is opened from a detection or a driver report; its state changes use
  * conditional updates (§8), so a concurrent approve and override cannot both win.
  */
 
@@ -27,7 +27,7 @@ const candidateSchema = new Schema(
     late: { type: Boolean, default: false },
     free: { type: Number, default: null },
     chosen: { type: Boolean, default: false },
-    /** Module ⑧ (EXT-CMD-09): a low-charge stop after this drop (null: now), and the minutes it adds. */
+    /** A low-charge stop after this drop (null: now), and the minutes it adds. */
     afterDrop: { type: Number, default: null },
     addsMin: { type: Number, default: null },
   },
@@ -79,7 +79,7 @@ const incidentSchema = new Schema(
       pushId: { type: String, default: null },
       sentAt: { type: Date, default: null },
       arrivedAt: { type: Date, default: null },
-      /** Module ⑧: the stop comes after this drop (low charge), and the depot bay reserved for it. */
+      /** The stop comes after this drop (low charge), and the depot bay reserved for it. */
       afterDrop: { type: Number, default: null },
       bayN: { type: Number, default: null },
     },

@@ -5,9 +5,9 @@ import { VAN_CODE } from '@greenfleet/shared';
 import { AppError } from './errors.js';
 
 /**
- * Session check for the REST API (docs/data-api.md §6, §8): the httpOnly cookie `gf_session`
- * carries an HS256 JWT {sub, role, vanId?, jti}. Module ⑥ issues it and adds revocation
- * through `sessionValid`; module ⑤ only reads it. Roles: D = dispatcher, Dr = driver.
+ * Session check for the REST API (docs/api.md §6, §8): the httpOnly cookie `gf_session`
+ * carries an HS256 JWT {sub, role, vanId?, jti}. The auth module issues it and adds revocation
+ * through `sessionValid`. Roles: D = dispatcher, Dr = driver.
  */
 
 export const SESSION_COOKIE = 'gf_session';

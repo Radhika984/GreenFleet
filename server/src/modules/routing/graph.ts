@@ -2,7 +2,7 @@ import { haversineM } from '@greenfleet/shared';
 import { RoadEdge, RoadNode } from '../map/model.js';
 
 /**
- * In-memory road graph for routing (EXT-RTE-01). Loaded once from roadNodes/roadEdges.
+ * In-memory road graph for routing. Loaded once from roadNodes/roadEdges.
  * Nodes are indexed 0..n-1; arcs are directed (two-way edges give two arcs, the reverse arc
  * walks the stored geometry backwards). Costs are metres (shortest path).
  */
@@ -183,7 +183,7 @@ export class RoadGraph {
   }
 
   /**
-   * Dijkstra from one node to every node (EXT-RTE-01, the reference algorithm): one search
+   * Dijkstra from one node to every node (the reference algorithm): one search
    * gives the shortest route to every charger at once.
    */
   tree(fromId: number): PathTree {

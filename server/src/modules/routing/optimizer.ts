@@ -3,13 +3,13 @@ import { CHARGER_SEARCH, chargerScore, type ScoreParts } from '@greenfleet/share
 import { TRAVEL_TIME_FACTOR, type PathResult, type RoadGraph } from './graph.js';
 
 /**
- * Route optimizer (module ④; FR-03, EXT-RTE-01/02, EXT-OCM-03, data-api §7).
+ * Route optimizer (api §7).
  *
  * From the van's position: one Dijkstra over the real road graph gives the route to every
  * candidate. Candidates are the depot (when a bay is free, or frees before the van arrives) and
  * the real public chargers within 5 km by road; if fewer than 3 chargers are that near, every
  * charger in the area. Only real chargers are ever used (never invented). Options arriving
- * below 5 % charge are unreachable and left out. Each option gets the C8 score; for a heat
+ * below 5 % charge are unreachable and left out. Each option gets the charger score; for a heat
  * incident an option arriving after the forecast crossing loses 0.2 and is flagged. Sorted by
  * score, ties to the shorter distance.
  */

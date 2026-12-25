@@ -59,7 +59,7 @@ describe('env', () => {
     expect(d.GOOGLE_CLIENT_SECRET).toBe('not set');
     expect(JSON.stringify(d)).not.toMatch(/hunter2|ocm-key-123|xxxxxxxx/);
   });
-  it('describeEnv shows the owner admin address only as set / not set', () => {
+  it('describeEnv shows the admin address only as set / not set', () => {
     expect(describeEnv(parseEnv({ ...base, ADMIN_EMAIL: 'owner@example.com' })).ADMIN_EMAIL).toBe('set');
     expect(describeEnv(parseEnv(base)).ADMIN_EMAIL).toBe('not set');
     expect(JSON.stringify(describeEnv(parseEnv({ ...base, ADMIN_EMAIL: 'owner@example.com' })))).not.toContain('owner@example.com');

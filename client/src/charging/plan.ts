@@ -57,7 +57,7 @@ export function vanPlans(rows: PlanRow[], now: number, zone: string, order: stri
 /**
  * The label a bar shows: the longest of the whole label, its first part or its last part ("Sahibabad ·
  * heat" → "Sahibabad" → "heat") that fits whole, with the bar's 6 px padding each side; otherwise none.
- * No label is ever cut ("Ba", "Sahibabad · he": visual reviews of 22 and 24 Dec 2026); the bar's title
+ * No label is ever cut ("Ba", "Sahibabad · he": found in review); the bar's title
  * still has the whole session.
  */
 export function fitLabel(label: string, barPx: number, widthOf: (text: string) => number): string | null {

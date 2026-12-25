@@ -107,7 +107,7 @@ function setup(opts: { baseline?: 'steady' | 'wide' | 'none'; others?: string[];
 
 beforeEach(clearDb);
 
-describe('battery anomaly (FR-02, EXT-ANM-01)', () => {
+describe('battery anomaly', () => {
   it('z 2.9 for a minute raises nothing; z 3.0 raises after exactly 10 samples', async () => {
     const s = setup();
     for (let i = 0; i < 60; i++) s.feed({ tp: 31.45 });
@@ -143,7 +143,7 @@ describe('battery anomaly (FR-02, EXT-ANM-01)', () => {
     await s.detector.stop();
   });
 
-  it('a rising trend raises by forecast before z does, and the forecast time is right (EXT-ANM-02)', async () => {
+  it('a rising trend raises by forecast before z does, and the forecast time is right', async () => {
     const s = setup({ baseline: 'wide' }); // σ 4 °C: z stays far under 3 here
     let at = 0;
     // A pack heading for 62 °C with the 8-min time constant: 50 °C at 8·ln(32/12) = 7.85 min.
@@ -338,7 +338,7 @@ describe('load adjustment: a van working harder runs warmer, which is normal', (
     expect(line.heldAgeDays as number).toBeGreaterThan(14);
   });
 
-  it('a load that never varied has no β of its own: the other is fitted alone (fix D)', () => {
+  it('a load that never varied has no β of its own: the other is fitted alone', () => {
     const b = new Baselines(createMemoryLogger(), fixedClock(new Date(T0)));
     for (const m of loadMinutes(V, 600)) b.add({ ...m, loadDiff: { d: m.loadDiff.d, c: 0 }, excess: 1.1 * m.loadDiff.d });
     const f = b.beta(V, 'drive');
@@ -491,7 +491,7 @@ describe('load adjustment: a van working harder runs warmer, which is normal', (
 });
 
 describe('drive, then charge: the load is |kW| averaged over 8 min', () => {
-  it('a van that drives at 3 kW, plugs in at −7.4 kW, then drives off, among cold idle vans, is never grouped with them and does not alarm (M3 run 9, EV-12)', async () => {
+  it('a van that drives at 3 kW, plugs in at −7.4 kW, then drives off, among cold idle vans, is never grouped with them and does not alarm (live run 9, EV-12)', async () => {
     const s = setup({ baseline: 'none' });
     // β from the simulator's pack model: 1.1 °C per kW of driving load; charging heats at half
     // the rate per kW (battery.ts), so β_charge = 0.55 in every mode.
@@ -537,7 +537,7 @@ describe('drive, then charge: the load is |kW| averaged over 8 min', () => {
   });
 });
 
-describe('two loads: driving and charging heat the pack differently (fix D, )', () => {
+describe('two loads: driving and charging heat the pack differently', () => {
   it('a van leaving a 15 kW hub, still in the charge group, is adjusted for its driving heat and does not alarm (sweep 5, hubber)', async () => {
     const s = setup({ baseline: 'none' });
     for (const mode of ['drive', 'idle', 'charge'] as const) for (const m of loadMinutes(V, 300, 1.1, mode)) s.baselines.add(m);
@@ -580,7 +580,7 @@ describe('hot days: guard and forecast target follow the ambient sensor', () => 
     expect(heatTarget(45, null, 14)).toBe(45);
   });
 
-  it('on a 38 °C day the guard is 52 °C (air + 14, ): a fleet at 51.9 °C does not alarm, at 52 °C it does', async () => {
+  it('on a 38 °C day the guard is 52 °C (air + 14): a fleet at 51.9 °C does not alarm, at 52 °C it does', async () => {
     const s = setup();
     for (let i = 0; i < 60; i++) s.feed({ tp: 51.9, mt: mod(51.9), amb: 38 }, {}, { tp: 51.9, mt: mod(51.9), amb: 38 });
     expect(s.opened).toEqual([]);
@@ -678,7 +678,7 @@ describe('relative to the fleet, with an absolute guard', () => {
     await s.detector.stop();
   });
 
-  it('a fleet-wide warm-up that reaches 45 °C still alarms, through the guard, as "High pack temperature" (warning; )', async () => {
+  it('a fleet-wide warm-up that reaches 45 °C still alarms, through the guard, as "High pack temperature" (warning)', async () => {
     const s = setup();
     for (let i = 0; i < 30; i++) s.feed({ tp: 44.9 }, {}, { tp: 44.9 });
     expect(s.opened).toEqual([]);
@@ -762,7 +762,7 @@ describe('thermal mode (pack temperature has memory)', () => {
   });
 });
 
-describe('threshold rules at their boundaries (EXT-ANM-03)', () => {
+describe('threshold rules at their boundaries', () => {
   it('low charge: below 15 % with drops left, not at 15 %, not when plugged in or with no drops left', async () => {
     const s = setup();
     s.feed({ soc: 15 });
@@ -867,7 +867,7 @@ describe('threshold rules at their boundaries (EXT-ANM-03)', () => {
     });
   });
 
-  it('a disabled Battery overheating rule never fires: not by z, the forecast or the guard (EXT-SET-01)', async () => {
+  it('a disabled Battery overheating rule never fires: not by z, the forecast or the guard', async () => {
     const s = setup();
     s.rules.set({ ...s.rules.get('battery_heat'), enabled: false });
     // z far above 3, a steep rise (forecast) and a pack at the guard, for 3 minutes.
@@ -910,7 +910,7 @@ describe('default rules and migration', () => {
   });
 });
 
-describe('a demo injection is a new episode (decisions D-002, 19 Dec 2026)', () => {
+describe('a demo injection is a new episode', () => {
   it('release ends a held heat alarm silently, once; an unknown van or a closed alarm is a no-op', async () => {
     const s = setup();
     s.feed();
@@ -925,7 +925,7 @@ describe('a demo injection is a new episode (decisions D-002, 19 Dec 2026)', () 
   });
 });
 
-describe('baseline persistence (EXT-ANM-04)', () => {
+describe('baseline persistence', () => {
   it('migration 002 removes baselines of the old absolute kind, so the next start rebuilds them', async () => {
     await Baseline.collection.insertOne({ v: V, mode: 'drive', packTemp: { mean: 30, variance: 4, n: 500 }, updatedAt: new Date() });
     await m002BaselinesExcess.up(createMemoryLogger());
@@ -978,7 +978,7 @@ describe('baseline persistence (EXT-ANM-04)', () => {
     const b = new Baselines(createMemoryLogger(), fixedClock(new Date(T0)));
     expect(await b.load()).toEqual({ loaded: 0, bootstrapped: 6 * 59 });
     const st = b.raw(V, 'drive')!;
-    // Each van's first minute in the history starts from parked loads (module ⑩): after one
+    // Each van's first minute in the history starts from parked loads: after one
     // minute at 6 kW its 8-minute average is 0.7 kW, so that minute is idle; driving from the 2nd.
     expect(st.packExcess.n).toBe(58);
     expect(b.raw(V, 'idle')!.packExcess.n).toBe(1);

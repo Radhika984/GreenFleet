@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Error codes of the REST contract (docs/data-api.md §6). */
+/** Error codes of the REST contract (docs/api.md §6). */
 export const ERROR_CODES = [
   'VALIDATION',
   'UNAUTHENTICATED',
@@ -16,7 +16,7 @@ export const ERROR_CODES = [
   'OUT_OF_AREA',
   'RATE_LIMITED',
   'UNAVAILABLE',
-  // Module ⑪ demo injection (POST /demo/inject).
+  // Demo injection (POST /demo/inject).
   'INCIDENT_OPEN',
   'INJECT_PENDING',
   'DEMO_COOLDOWN',
@@ -37,7 +37,7 @@ export const errorBodySchema = z.object({
 });
 export type ErrorBody = z.infer<typeof errorBodySchema>;
 
-/** Live telemetry pipeline (module ②): broker, simulator and ingest counters. */
+/** Live telemetry pipeline: broker, simulator and ingest counters. */
 export const pipelineSchema = z.object({
   broker: z.boolean(),
   simulator: z.enum(['online', 'offline']),

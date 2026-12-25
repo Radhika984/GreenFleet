@@ -1,5 +1,5 @@
 /**
- * Hand-written geometry for the map seed (D4): Douglas–Peucker simplification, multipolygon
+ * Hand-written geometry for the map seed: Douglas–Peucker simplification, multipolygon
  * ring assembly, rectangle clipping and compact SVG path strings. No geometry library.
  * All coordinates are projected metres [x, y].
  */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { rng } from '@greenfleet/shared';
 import { EwStat, FORECAST_MIN_SLOPE, HALF_LIFE_SAMPLES, MODE_GROUP_SETTLE_MS, ModeGroupSettle, dischargeOf, fleetMedian, forecast, modeOf, sagPerKwOf, type Mode } from './stats.js';
 
-describe('baseline statistics (EXT-ANM-01)', () => {
+describe('baseline statistics', () => {
   it('starts as a running mean and variance', () => {
     const s = new EwStat();
     for (const x of [28, 30, 32, 30]) s.add(x);
@@ -37,7 +37,7 @@ describe('baseline statistics (EXT-ANM-01)', () => {
   });
 });
 
-describe('forecast (EXT-ANM-02)', () => {
+describe('forecast', () => {
   const ramp = (from: number, perMin: number, seconds: number, noise = 0, seed = 'f') => {
     const r = rng(seed);
     return Array.from({ length: seconds + 1 }, (_, i) => ({ t: 1_000_000 + i * 1000, c: from + (perMin * i) / 60 + (noise ? r.range(-noise, noise) : 0) }));
@@ -91,7 +91,7 @@ describe('forecast (EXT-ANM-02)', () => {
   });
 });
 
-describe('comparison group join hysteresis (module ⑩, proposed)', () => {
+describe('comparison group join hysteresis', () => {
   const modes = (charge: number, drive = 20): Mode[] => [...Array<Mode>(charge).fill('charge'), ...Array<Mode>(drive).fill('drive')];
   it('a mode group becomes the comparison only after holding 5 vans for 8 minutes; below 5 it drops at once', () => {
     const g = new ModeGroupSettle();
@@ -104,7 +104,7 @@ describe('comparison group join hysteresis (module ⑩, proposed)', () => {
     expect(g.update(modes(5), t1).charge).toBe(false);
     expect(g.update(modes(6), t1 + MODE_GROUP_SETTLE_MS - 1).charge).toBe(false);
     expect(g.update(modes(5), t1 + MODE_GROUP_SETTLE_MS).charge).toBe(true);
-    // One van leaves (4): all vans at once, as the owner's rule says; rejoining starts again.
+    // One van leaves (4): all vans at once, as the rule says; rejoining starts again.
     expect(g.update(modes(4), t1 + 2 * MODE_GROUP_SETTLE_MS).charge).toBe(false);
     expect(g.update(modes(5), t1 + 2 * MODE_GROUP_SETTLE_MS + 1000).charge).toBe(false);
   });

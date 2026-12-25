@@ -2,7 +2,7 @@ import type { MigrationDef } from '../db/migrations.js';
 import { AlertRule } from '../modules/rules/model.js';
 
 /**
- * Module ③: the battery-heat guard and forecast target follow the air
+ * The battery-heat guard and forecast target follow the air
  * temperature on hot days: guard = max(45 °C, air + 12 °C), target = max(50 °C, air + 17 °C).
  * Saved battery_heat rules get the two offsets; a value already saved is kept.
  */

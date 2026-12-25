@@ -1,4 +1,4 @@
-/** Display formats shared by the dispatcher screens. Times are shown in the org time zone (data-api §6). */
+/** Display formats shared by the dispatcher screens. Times are shown in the org time zone (api §6). */
 
 const clockFormats = new Map<string, Intl.DateTimeFormat>();
 

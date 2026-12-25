@@ -1,7 +1,7 @@
 import { Schema, model } from 'mongoose';
 
 /**
- * Delivery plans (planner D1). One document per van per shift; with around-the-clock
+ * Delivery plans (planner). One document per van per shift; with around-the-clock
  * operations a van can run several shifts a day (seq 1, 2, …).
  */
 const dropSchema = new Schema(
@@ -38,8 +38,8 @@ dayPlanSchema.index({ 'shift.start': 1 }, { expireAfterSeconds: 30 * 86400 });
 export const DayPlan = model('DayPlan', dayPlanSchema, 'dayPlans');
 
 /**
- * Routes the simulator drives (EXT-RTE-03). The geometry is kept only while the route is
- * active (it is removed on completion); the rest is the trip record (EXT-VEH-07), kept 30 days.
+ * Routes the simulator drives. The geometry is kept only while the route is
+ * active (it is removed on completion); the rest is the trip record, kept 30 days.
  */
 const routeSchema = new Schema(
   {

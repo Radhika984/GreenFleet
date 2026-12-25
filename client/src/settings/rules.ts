@@ -1,4 +1,4 @@
-/** Settings › Alert rules: the editable values, their ranges (requirements §4) and what is sent to PUT /rules. */
+/** Settings › Alert rules: the editable values, their ranges (api §10) and what is sent to PUT /rules. */
 
 export type RuleKey = 'battery_heat' | 'low_charge' | 'idle' | 'telemetry_delay';
 export interface Rule { key: RuleKey; enabled: boolean; action: 'auto' | 'approve' | 'alert'; audience: 'dispatcher' | 'all_dispatchers'; params: { z?: number; limitC?: number; windowMin?: number; pct?: number; min?: number } }

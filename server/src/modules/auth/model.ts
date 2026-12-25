@@ -1,14 +1,14 @@
 import { Schema, model, type InferSchemaType } from 'mongoose';
 
 /**
- * Sign-in sessions and team invites (docs/data-api.md §2, module ⑥).
+ * Sign-in sessions and team invites (docs/api.md §2).
  *
  * `logins`: one document per issued session cookie, keyed by the JWT's `jti`. A session is
  * valid only while its document exists, so signing out (or removing a user) revokes it at
  * once; the TTL index deletes it when the session expires. `autoInjectDone` is the
- * "once per dispatcher sign-in" flag of the demo auto-inject (module ⑪).
+ * "once per dispatcher sign-in" flag of the demo auto-inject.
  *
- * `invites`: only the SHA-256 hash of the one-time token is stored (Q8); the link is shown
+ * `invites`: only the SHA-256 hash of the one-time token is stored; the link is shown
  * to the inviting dispatcher once.
  */
 

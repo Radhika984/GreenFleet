@@ -4,7 +4,7 @@ import { OcvFit } from './ingest.js';
 // The simulator's open-circuit voltage: 300 V empty → 345 V full, linear in SoC.
 const trueOcv = (soc: number) => 300 + 0.45 * soc;
 
-describe('OCV fit is used only near the SoC range it was fitted on (M3 re-run fix)', () => {
+describe('OCV fit is used only near the SoC range it was fitted on (re-run fix)', () => {
   // EV-08's real fit at the first false voltage-sag alarm (03:47:46 UTC, 11 Dec 2026):
   // 2,115 rest samples at 66.0 ± 2.2 % SoC, voltages rounded to 0.1 V.
   const ev08 = OcvFit.from({ n: 2115, sx: 139663.72, sy: 697316.8, sxx: 9232926.68, sxy: 46051711.931 });

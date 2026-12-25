@@ -13,7 +13,7 @@ import { startTestDb } from './mongo.js';
  * A server restart with incidents open: the detector's open alarms are kept
  * with the incidents and restored before the first sample is scored, so an open incident never
  * gets a second "detected" row; an alarm that really clears and opens again is a new incident.
- * Detections are the events module ③ emits; no simulator, so every step is deterministic.
+ * Detections are the events the detector emits; no simulator, so every step is deterministic.
  */
 
 const SECRET = 'test-jwt-secret-'.padEnd(40, 'x');

@@ -7,7 +7,7 @@ import { SESSION_COOKIE } from '../src/core/auth.js';
 import { createMemoryLogger } from '../src/core/log.js';
 
 /**
- * Phase 7: the common rules of the REST contract (docs/data-api.md §6) checked on every endpoint:
+ * The common rules of the REST contract (docs/api.md §6) checked on every endpoint:
  * sessions (missing, forged, wrong secret, expired → 401), roles (403 FORBIDDEN / READ_ONLY),
  * strict validation (unknown query or body fields, operator keys, invalid JSON → 400), a service
  * that is not up yet (503 UNAVAILABLE) and the error shape. Every check here happens before a
@@ -44,7 +44,7 @@ interface Ep {
 
 const OID = new Types.ObjectId().toString();
 const TOKEN = 'a'.repeat(43);
-// The 60 endpoints of docs/data-api.md §6 (the OAuth redirects and /health are checked apart).
+// The 60 endpoints of docs/api.md §6 (the OAuth redirects and /health are checked apart).
 const EPS: Ep[] = [
   { m: 'post', p: '/api/auth/login', who: 'public', body: { email: 'a@b.co', password: 'x' } },
   { m: 'post', p: '/api/auth/demo', who: 'public', body: { role: 'driver' } },

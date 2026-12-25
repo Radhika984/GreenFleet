@@ -4,7 +4,7 @@ import { TelemetryMin } from '../modules/telemetry/model.js';
 import { retryingJob } from './retry.js';
 
 /**
- * Per-minute retention (docs/data-api.md §2.3): the `full` series of an hour bucket is
+ * Per-minute retention (docs/api.md §2.3): the `full` series of an hour bucket is
  * removed once the hour is 14 days old; the slim series stays until the TTL (31 days).
  * Idempotent, so it simply runs at start-up and every hour; a failed run is retried after
  * 1, 5 and 15 min (jobs/retry.ts).

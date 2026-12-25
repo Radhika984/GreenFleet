@@ -33,8 +33,8 @@ export const BYTES_PER_MB = 1024 * 1024;
 
 /**
  * Database usage in MB = dataSize + indexSize (uncompressed logical size), the measure
- * the storage guard compares with the Atlas M0 limit. To be re-checked against Atlas's
- * own accounting in Phase 12 (G3).
+ * the storage guard compares with the Atlas M0 limit. Atlas's own accounting
+ * may differ slightly.
  */
 export async function getUsageMb(): Promise<number> {
   const db = mongoose.connection.db;

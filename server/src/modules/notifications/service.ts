@@ -4,7 +4,7 @@ import type { Logger } from '../../core/log.js';
 import { Notification } from './model.js';
 
 /**
- * The bell (EXT-CMD-06): the latest 8 events as Incident list-item rows,
+ * The bell: the latest 8 events as Incident list-item rows,
  * an unread count per dispatcher, "Mark all read". New rows go to the `org` room live.
  */
 
@@ -18,7 +18,7 @@ export interface NotifyInput {
   href: string;
   at?: Date;
   /**
-   * The rule's "Who hears about it" (Q4): `dispatcher` = the on-duty dispatcher(s), i.e. those
+   * The rule's "Who hears about it": `dispatcher` = the on-duty dispatcher(s), i.e. those
    * signed in with the app open; every dispatcher when nobody is (so nothing is lost);
    * `all_dispatchers` ("fleet manager") or none = every dispatcher.
    */

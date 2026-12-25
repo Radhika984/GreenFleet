@@ -118,7 +118,7 @@ export function Command() {
   useSocketEvent('incident:upsert', cardsChanged);
   useSocketEvent('incident:closed', cardsChanged);
 
-  // Demo mode: the auto-inject check runs once per sign-in on the server (EXT-DEMO-01).
+  // Demo mode: the auto-inject check runs once per sign-in on the server.
   useEffect(() => { connectSocket().emit('command:opened', {}); }, []);
   useEffect(() => {
     if (!me?.org.demoMode) return;

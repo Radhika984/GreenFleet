@@ -8,7 +8,7 @@ import { Incident } from '../modules/incidents/model.js';
 import type { Actor, IncidentService } from '../modules/incidents/service.js';
 
 /**
- * Incidents, approvals, Autopilot and driver reports (docs/data-api.md §6.4, module ⑤).
+ * Incidents, approvals, Autopilot and driver reports (docs/api.md §6.4).
  * D = dispatcher, Dr = driver.
  */
 
@@ -71,7 +71,7 @@ export function incidentsRouter(deps: { auth: AuthOptions; incidents: () => Inci
     return svc().setAutopilot(body.enabled, await actorOf(res));
   }));
 
-  // A driver reports a problem with their own van (EXT-DRV-08). A dispatcher's Driver view is read-only.
+  // A driver reports a problem with their own van. A dispatcher's Driver view is read-only.
   r.post('/driver/reports', requireRole(deps.auth, 'driver', 'dispatcher'), validate({ query: NO_FIELDS, body: z.strictObject({ type: z.enum(REPORT_TYPES), note: z.string().trim().min(1).max(500) }) }), wrap(async (_req, res) => {
     const u = userOf(res);
     if (u.role !== 'driver') throw new AppError(403, 'READ_ONLY', "This is a read-only view of the driver's app.");
@@ -80,7 +80,7 @@ export function incidentsRouter(deps: { auth: AuthOptions; incidents: () => Inci
     return svc().driverReport(u.vanId, u.userId, body.type, body.note);
   }));
 
-  // Login hero (EXT-AUTH-08): the latest real injected (demo) incident with a decision; until one
+  // Login hero: the latest real injected (demo) incident with a decision; until one
   // exists, the latest seeded incident, flagged seeded.
   r.get('/public/login-hero', noInput(), wrap(async () => {
     const pick = async (q: Record<string, unknown>) =>

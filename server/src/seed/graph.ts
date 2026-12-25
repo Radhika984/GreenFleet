@@ -2,7 +2,7 @@ import { haversineM, inArea, project, type LatLon } from '@greenfleet/shared';
 import type { OsmWay } from './overpass.js';
 
 /**
- * Road graph from OSM ways (EXT-MAP-03).
+ * Road graph from OSM ways.
  * - Drivable ways only; private/no-access and parking aisles/driveways are excluded.
  * - Graph nodes = way ends and nodes shared by two or more drivable ways.
  * - Edges = the way between consecutive graph nodes, with its geometry.

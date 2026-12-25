@@ -33,7 +33,7 @@ const overlapArea = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.
  * Tried in order, nearest first: the preferred side at the anchor's height, the other side, then
  * centred on the anchor (kept inside the map), each at the anchor's height and then 28, 48, 68 and
  * 88 px above or below. The first spot inside the map that covers no obstacle (charger tiles, the
- * depot marker and caption, labels already placed) wins (visual review 22 Dec 2026: two target
+ * depot marker and caption, labels already placed) wins (found in review: two target
  * labels drawn over each other and over the Depot caption; on a 390 px map two hubs beside the
  * depot left no room at its own height). If none is free, the spot covering the least wins.
  */

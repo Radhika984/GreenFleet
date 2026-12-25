@@ -5,7 +5,7 @@ import { expect, type Browser, type Page } from '@playwright/test';
 import { incidentDetail, overheat, signInDemo, test, useServerClock } from './helpers';
 
 /**
- * Phase 9: whole journeys through the screens, from one user's action to the other user's screen and
+ * Whole journeys through the screens, from one user's action to the other user's screen and
  * back, on the real back end. The parts of each screen are tested in 01 to 07.
  */
 
@@ -51,7 +51,9 @@ test('a fault from detection to repair: rerouted, driven to the charger, resolve
   }, { timeout: 480_000, intervals: [1000] }).toBe('arrived');
   expect(late, 'the planned arrival was left in the past (ms)').toBeLessThan(20_000);
   await expect(page.locator('[data-event="arrived"]')).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('[data-event="fault_cleared"]')).toContainText('Cooling restored', { timeout: 60_000 });
+  // Cooling restored is reported once every module is within 1 °C of its normal level: from about
+  // 65 °C with the pack's 8-minute time constant that is about 27 simulated minutes, close to 60 s at 30×.
+  await expect(page.locator('[data-event="fault_cleared"]')).toContainText('Cooling restored', { timeout: 150_000 });
   await expect(page.getByTestId('status-pill')).toHaveText('Resolved', { timeout: 150_000 });
   const done = await incidentDetail(page, inc.code);
   expect(done.state).toBe('resolved');

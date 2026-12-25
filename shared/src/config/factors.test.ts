@@ -10,7 +10,7 @@ describe('cited factors', () => {
     }
   });
 
-  it('uses 100% mineral diesel well-to-tank (C1) and records why', () => {
+  it('uses 100% mineral diesel well-to-tank and records why', () => {
     expect(factors.dieselWellToTank.value).toBe(0.62409);
     expect(factors.dieselWellToTank.note).toMatch(/unblended/);
   });
@@ -45,7 +45,7 @@ describe('cited factors', () => {
   });
 });
 
-describe('tariff (EXT-TAR-01, 02, LMV-11(3))', () => {
+describe('tariff (LMV-11(3))', () => {
   const ist = (hhmm: string) => new Date(`2026-12-10T${hhmm}:00+05:30`);
   it('is ₹7.70/kWh outside 09:00–16:00 IST and 20 % less inside, end exclusive', () => {
     expect(tariffRateAt(ist('08:59'))).toBeCloseTo(7.7, 9);

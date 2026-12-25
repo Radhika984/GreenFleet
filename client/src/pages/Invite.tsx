@@ -7,9 +7,9 @@ import { HeroFigure, LoginHero } from '../shell/LoginHero';
 import { heroFigures, type Hero } from './Login';
 
 /**
- * Set password (/invite/:token): the invite link and the ADMIN_EMAIL set-password link (EXT-AUTH, Q8).
+ * Set password (/invite/:token): the invite link and the ADMIN_EMAIL set-password link.
  * Not drawn in the design; built only from the Login screen's components (hero, .fld, error box,
- * .btn.pri). Shown to the owner for approval in Phase 8.
+ * .btn.pri).
  */
 export default function Invite() {
   const { token = '' } = useParams();

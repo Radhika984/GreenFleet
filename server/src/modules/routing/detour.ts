@@ -1,7 +1,7 @@
 import { TRAVEL_TIME_FACTOR, type RoadGraph } from './graph.js';
 
 /**
- * Cost of a detour (EXT-INC-09, data-api §7): the remaining drops' ETA chain from the van's
+ * Cost of a detour (api §7): the remaining drops' ETA chain from the van's
  * position, without and with a stop at a charger. Detour = the last drop's new ETA − its old
  * ETA (with no drops left: the extra time to get back to the depot is not counted; the detour
  * is the stop itself). Late drops = drops whose new ETA is past their due time and whose old
@@ -53,7 +53,7 @@ export function detourCost(
   graph: RoadGraph,
   r: {
     fromNodeId: number; now: number; drops: readonly DropStop[]; via: { nodeId: number; stopMin: number };
-    /** Module ⑧ (EXT-CMD-09): the stop comes after this many of the drops (default 0: now). */
+    /** The stop comes after this many of the drops (default 0: now). */
     viaAfter?: number;
     /**
      * The stop the van was already going to make without the reroute: a van on its

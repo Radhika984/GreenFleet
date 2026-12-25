@@ -14,7 +14,7 @@ import type { Bus } from '../core/bus.js';
 import type { Logger } from '../core/log.js';
 
 /**
- * MQTT broker (aedes) inside the server (docs/data-api.md §4, EXT-SEC-01).
+ * MQTT broker (aedes) inside the server (docs/api.md §4).
  * - Every client must log in; only the simulator account exists.
  * - The simulator may publish telemetry, events, sim/chargers and sim/status, and may
  *   subscribe only to fleet/+/cmd.

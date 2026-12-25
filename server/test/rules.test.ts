@@ -24,7 +24,7 @@ import { vanProfiles } from '../src/seed/profiles.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑩: Settings › Alert rules (EXT-ANM-03, EXT-SET-01…06, EXT-SET-10) on a database seeded
+ * Settings › Alert rules on a database seeded
  * exactly as `npm run seed` seeds it (31 days of per-minute history with its abnormal episodes,
  * their ground-truth labels, normal variation and the fleet air), on a fixed clock.
  */
@@ -69,7 +69,7 @@ afterAll(async () => {
 /** A replay takes about 2 min on its own; 3× that, so a busy machine never fails it. */
 const BACKTEST_TEST_MS = 360_000;
 
-describe('backtest on the seeded 31 days (EXT-SET-02, A5)', () => {
+describe('backtest on the seeded 31 days', () => {
   // The scored window: the last 30 days; the day before only teaches the baselines.
   const scoredFrom = clock.now().getTime() - BACKTEST_DAYS * 86_400_000;
   const scoredLabels = history.labels.filter((l) => l.from.getTime() >= scoredFrom);
@@ -181,7 +181,7 @@ describe('replay of the minute history (Baselines.replay)', () => {
   });
 });
 
-describe('alert rules API (EXT-SET-01, 03, 04, 05, 06)', () => {
+describe('alert rules API', () => {
   it('the hot-day guard default is air + 14 °C', async () => {
     expect(GUARD_AIR_C).toBe(14);
     const res = await request(app).get('/api/rules').set('Cookie', cookie('dispatcher')).expect(200);
@@ -215,14 +215,14 @@ describe('alert rules API (EXT-SET-01, 03, 04, 05, 06)', () => {
     expect(await Audit.countDocuments({ action: 'rules.update' })).toBe(1);
   });
 
-  it('refuses an action on a rule without an action select (Q7), unknown settings and out-of-range values', async () => {
+  it('refuses an action on a rule without an action select, unknown settings and out-of-range values', async () => {
     const D = cookie('dispatcher', dispatcherId);
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'low_charge', enabled: true, action: 'auto', params: {} }] }).expect(400);
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'low_charge', enabled: true, params: { min: 5 } }] }).expect(400);
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'low_charge', enabled: true, params: { pct: 60 } }] }).expect(400);
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'idle', enabled: true, params: {} }, { key: 'idle', enabled: false, params: {} }] }).expect(400);
     await request(app).put('/api/rules').set('Cookie', cookie('driver')).send({ rules: [{ key: 'idle', enabled: true, params: {} }] }).expect(403);
-    // requirements §4: telemetry delay 1–60 min, idle 1–120 min (one shared field).
+    // api §10: telemetry delay 1–60 min, idle 1–120 min (one shared field).
     const late = await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'telemetry_delay', enabled: true, params: { min: 61 } }] }).expect(400);
     expect(JSON.stringify(late.body)).toContain('Use 1 to 60 minutes.');
     await request(app).put('/api/rules').set('Cookie', D).send({ rules: [{ key: 'telemetry_delay', enabled: true, params: { min: 60 } }] }).expect(200);
@@ -233,7 +233,7 @@ describe('alert rules API (EXT-SET-01, 03, 04, 05, 06)', () => {
   });
 });
 
-describe('integrations (EXT-SET-10)', () => {
+describe('integrations', () => {
   it('reports keys as set / not set only, never their values', async () => {
     const res = await request(app).get('/api/integrations').set('Cookie', cookie('dispatcher')).expect(200);
     expect(res.body).toMatchObject({

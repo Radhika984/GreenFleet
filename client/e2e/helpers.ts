@@ -97,7 +97,7 @@ export async function expectTextLaidOut(page: Page): Promise<void> {
   expect(problems, problems.join('\n')).toEqual([]);
 }
 
-/** Touch targets of at least 44 × 44 px (phones and tablets; ). */
+/** Touch targets of at least 44 × 44 px (phones and tablets). */
 export async function expectTouchTargets(page: Page): Promise<void> {
   const small = await page.evaluate(() => {
     const out: string[] = [];
@@ -128,7 +128,7 @@ export async function layoutChecks(page: Page, width: number): Promise<void> {
   if (width < 1024) await expectTouchTargets(page);
 }
 
-/** Saves a screenshot for the owner's approval batch (client/screens/<group>/…). */
+/** Saves a screenshot for review (client/screens/<group>/…). */
 export async function shot(page: Page, group: string, name: string, fullPage = true): Promise<void> {
   const file = join(here, '../screens', group, `${name}.png`);
   mkdirSync(dirname(file), { recursive: true });
@@ -136,7 +136,7 @@ export async function shot(page: Page, group: string, name: string, fullPage = t
 }
 
 /**
- * Compares the page with a design screenshot (Phase 8; pixel for pixel outside `masks`, which
+ * Compares the page with a design screenshot (pixel for pixel outside `masks`, which
  * cover data values and the map). Both images are decoded and compared in the browser's canvas,
  * so no image library is needed. A pixel differs when any channel differs by more than `tol`.
  * Writes the diff image next to the test's output.

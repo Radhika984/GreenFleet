@@ -495,7 +495,7 @@ export async function runCase(o: CaseOptions): Promise<CaseResult> {
         if (ov.trace.length > 30) ov.trace.shift();
       }
     }
-    // Investigation trace (module ⑩): SWEEP_TRACE=<file> SWEEP_TRACE_CASE=<seed>:<air> SWEEP_TRACE_FROM/TO=<ISO>
+    // Investigation trace: SWEEP_TRACE=<file> SWEEP_TRACE_CASE=<seed>:<air> SWEEP_TRACE_FROM/TO=<ISO>
     // writes, every 10 s in the window, the pack-temperature comparison group of each thermal mode.
     if (TRACE && TRACE.seed === o.seed && TRACE.air === o.airC && now >= TRACE.from && now <= TRACE.to && ticks % 10 === 0) {
       const rows = [...fleet.keys()].map((code) => ({ code, st: detector.state(code), van: fleet.get(code)!.van })).filter((x) => x.st);

@@ -2,7 +2,7 @@ import type { MigrationDef } from '../db/migrations.js';
 import { Baseline } from '../modules/anomaly/model.js';
 
 /**
- * Module ③: the load difference is now the 8-minute average of |kW|
+ * The load difference is now the 8-minute average of |kW|
  * (the thermal mode keeps the signed average), so a van that drives and then charges keeps
  * its load. β fits learnt on the signed load are removed and rebuilt once from the minute
  * history at the next start.

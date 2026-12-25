@@ -1,6 +1,6 @@
 # Multi-stage build: one Node service (API + MQTT broker + simulator). Hosted mode runs the
 # simulator in process (SIMULATOR_MODE=inprocess); Compose runs it as its own service from
-# the same image. The client build stage is added in Phase 8.
+# the same image.
 
 FROM node:24-alpine AS build
 WORKDIR /app

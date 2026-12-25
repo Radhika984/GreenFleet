@@ -1,6 +1,6 @@
 import { Schema, model } from 'mongoose';
 
-/** Dispatcher → driver messages (EXT-CMD-12; docs/data-api.md §2.4). Kept 30 days. */
+/** Dispatcher → driver messages (docs/api.md §2.4). Kept 30 days. */
 const messageSchema = new Schema(
   {
     orgId: { type: Schema.Types.ObjectId, ref: 'Org', required: true },

@@ -160,7 +160,7 @@ export function MessagePanel({ vanId, driver, onClose }: { vanId: string; driver
   );
 }
 
-/** The org time zone for clock texts (data-api §6: the client formats times in it). */
+/** The org time zone for clock texts (api §6: the client formats times in it). */
 export const useZone = () => useSession().me?.org.timeZone ?? 'Asia/Kolkata';
 
 function Box({ children }: { children: ReactNode }) {

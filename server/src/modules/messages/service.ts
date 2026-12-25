@@ -10,7 +10,7 @@ import { Van } from '../vans/model.js';
 import { Message } from './model.js';
 
 /**
- * Message driver (EXT-CMD-12). The message is stored, then pushed to
+ * Message driver. The message is stored, then pushed to
  * the van's room as `driver:push` kind `message` (the Driver app and the simulated phone,
  * which confirms it like any push). `delivered` = the driver's app or phone was connected
  * when it was sent. Messaging a driver acknowledges their open reports.
@@ -73,7 +73,7 @@ export class MessageService {
   /**
    * The latest unread messages for a van's Driver app (Now tab shows 3): only those sent to the
    * van's current driver, so a replacement driver never sees (and cannot dismiss) messages sent
-   * to the previous one (independent review before Phase 8).
+   * to the previous one (found in review).
    */
   async unreadFor(vanCode: string, limit = 3) {
     const van = await Van.findOne({ orgId: this.d.orgId, code: vanCode }, { driverId: 1 }).lean();

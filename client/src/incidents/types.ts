@@ -1,6 +1,6 @@
 import type { ChartData } from './chart';
 
-/** GET /incidents and GET /incidents/:code (docs/data-api.md §6.4; server modules/incidents/service.ts). */
+/** GET /incidents and GET /incidents/:code (docs/api.md §6.4; server modules/incidents/service.ts). */
 
 export interface IncidentItem { code: string; kind: string; title: string; sub: string; status: string; when: string; tone: string }
 

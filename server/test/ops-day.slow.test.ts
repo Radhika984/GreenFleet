@@ -23,7 +23,7 @@ import { gid, gridInput, ORIGIN } from './fixtures/world.js';
 import { startTestDb } from './mongo.js';
 
 /**
- * Module ⑧: a full simulated day with the REAL operations module, in shift
+ * A full simulated day with the REAL operations module, in shift
  * mode (OPS_AROUND_THE_CLOCK=false: new delivery plans only 08:00–20:00), smart and unmanaged.
  *
  * Real: Operations (trips, depot returns, bay requests, the off-duty charging rule, its tick),
@@ -37,7 +37,7 @@ import { startTestDb } from './mongo.js';
  * - The clock is fixed and stepped 5 s at a time (the ingest counts energy for gaps up to 5 s);
  *   operations' tick runs every step (its interval is 5 s), the charging plan every simulated
  *   15 minutes and after each plug-in or unplug (its timer and 1.5 s debounce are real-time).
- * - No detector or incidents (module ⑤'s low-charge reroutes are tested in incidents.test.ts):
+ * - No detector or incidents (the low-charge reroutes are tested in incidents.test.ts):
  *   the vans follow operations' own rules only. Bay hardware faults are switched off
  *   (tested in charging.test.ts). Air temperature is a constant 24 °C.
  * - Operations' and the charging service's work runs on one queue (in production each van has its
@@ -414,7 +414,7 @@ async function runDay(smart: boolean, moveOpts: MoveOpts | null = null): Promise
 
 const quarters = (kw: number[]) => Array.from({ length: 96 }, (_, q) => kw.slice(q * 15, q * 15 + 15).reduce((a, b) => a + b, 0) / 15);
 
-describe('a full simulated day with the real operations module, shift mode (EXT-CHS-03, EXT-CHS-04)', () => {
+describe('a full simulated day with the real operations module, shift mode', () => {
   let smart: DayResult;
   let unmanaged: DayResult;
 
@@ -471,7 +471,7 @@ describe('a full simulated day with the real operations module, shift mode (EXT-
   });
 });
 
-describe('moving the depot with the full 30-van fleet (EXT-SET-07, Q9; )', () => {
+describe('moving the depot with the full 30-van fleet', () => {
   // The rig above, smart charging, from noon. Once at least 2 vans charge at bays, 2 drive to the
   // depot and 10 are on trips (from 13:00), the depot moves 1.5 km in each direction (to the grid
   // centre), exactly as runtime.ts does it after PATCH /org. The run goes on to 12:00 the next day.

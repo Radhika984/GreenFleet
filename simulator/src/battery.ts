@@ -2,7 +2,7 @@ import { SIM } from './config.js';
 
 /**
  * Battery: state of charge, voltage under load, and 12 module temperatures.
- * Pack temperature = mean of the modules (A1). An injected cooling fault is a heat source
+ * Pack temperature = mean of the modules. An injected cooling fault is a heat source
  * that is strongest in one module, with the cooling lost on that module and reduced on its
  * neighbours, so the pack keeps heating until the fault is cleared, up to the BMS
  * protection: from 60 °C the BMS derates power and the faulty module levels off at ≤ 65 °C.

@@ -35,7 +35,7 @@ describe('charging timeline (16: 06–22 h)', () => {
   });
 });
 
-describe('fitLabel: a bar label is shown whole or not at all (visual reviews, 22 and 24 Dec 2026)', () => {
+describe('fitLabel: a bar label is shown whole or not at all (found in review)', () => {
   const w = (t: string) => t.length * 6; // 6 px a character
   it('shows a label that fits its bar', () => { expect(fitLabel('Bay 6', 50, w)).toBe('Bay 6'); });
   it('hides a label in a short bar it does not fit (the "Ba" case)', () => { expect(fitLabel('Bay 6', 20, w)).toBeNull(); expect(fitLabel('Bay 6', 41, w)).toBeNull(); });
